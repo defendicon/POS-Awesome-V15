@@ -234,3 +234,15 @@ The source of visibility remains `useInvoiceItems` and `posawesome_selected_colu
 Selecting many columns or retaining wide Classic column preferences may require horizontal scrolling inside the cart; rows do not wrap or expand. Widths can be adjusted/reset in the existing editor. Long names use ellipsis/title. The browser harness mocks Frappe services; real submission, server permissions, offline replay and physical printing still need a test site. No new dependency, backend/schema migration, push, merge or deployment is included.
 
 Suggested commit: `feat(pos): share Classic column controls with compact Retail cart`.
+
+## Follow-up: professional empty-cart guidance
+
+- `frontend/src/posapp/components/pos/invoice/ItemsTable.vue`: replace the loose sentence above the headers with a centered, accessible empty state below them. Use a subtle cart icon, clear heading and short scan/select guidance. Reuse the shared empty-state strings for Classic and Retail; keep search-empty wording distinct. Colors follow existing theme variables.
+- `frontend/scripts/verify-retail-layout.mjs`: exercise zero items before restoring the populated cart. Verify the message, status semantics and placement below the column headers, and capture empty-cart screenshots across the desktop/dark/RTL matrix.
+- `docs/PR_3167_PORT.md`: record the change and verification.
+
+This is a presentation/copy change. Column preferences and POS Profile permissions retain the existing shared behavior. Item search, quantity/UOM/pricing/discount calculations, stock, totals, payments, invoice payloads, backend/cache/sync, printing/QZ and reports use their existing implementations.
+
+Verification: affected-file ESLint passed; **5 Vitest files / 39 tests passed**. The local Edge matrix passed empty/populated cart, columns, editing, totals, date, resizing, payment forwarding, dark/RTL and Classic fallback checks. Production build includes TypeScript and the Chrome 109 CSS audit. Browser services are mocked; no live site or physical printing was exercised. Screenshots/build outputs remain outside tracked source.
+
+Suggested commit: `style(pos): polish empty cart guidance`.

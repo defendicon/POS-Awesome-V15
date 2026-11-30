@@ -100,6 +100,18 @@ const postingDate=ref('24-11-2026');const invoiceType=ref('Invoice');const disco
 		if (overflow.actual > overflow.expected + 1) console.log(await page.evaluate(() => [...document.querySelectorAll("body *")].filter(el=>el.getBoundingClientRect().right>innerWidth+1).map(el=>({tag:el.tagName,cls:el.className,right:el.getBoundingClientRect().right})).slice(0,15)));
 		assert.ok(overflow.actual <= overflow.expected + 1, JSON.stringify({ width, overflow }));
 		if (width >= 1100) {
+            await page.evaluate(()=>window.__retailCheck.setRows(0));
+            const emptyCart=page.locator('.retail-inline-cart__empty');
+            await emptyCart.waitFor();
+            assert.equal(await emptyCart.getAttribute('role'),'status');
+            assert.match(await emptyCart.innerText(),/Your cart is empty/);
+            assert.match(await emptyCart.innerText(),/Scan a barcode or select an item to begin/);
+            const emptyPosition=await emptyCart.boundingBox();
+            const columnsPosition=await page.locator('.retail-inline-cart__columns').boundingBox();
+            assert.ok(emptyPosition.y>=columnsPosition.y+columnsPosition.height-1,'Empty guidance belongs below column headers');
+            await page.screenshot({path:path.join(output,width+'-empty-cart.png'),fullPage:true});
+            await page.evaluate(()=>window.__retailCheck.setRows(12));
+            await page.waitForFunction(()=>document.querySelectorAll('.posa-cart-item-row--retail').length===12);
             const customerLayout = await page.evaluate(() => {
                 const input = document.querySelector('.customer-autocomplete input').getBoundingClientRect();
                 const type = document.querySelector('.invoice-customer-section--compact > :nth-child(2)').getBoundingClientRect();

@@ -24,7 +24,6 @@
 				<span>{{ items.length }} {{ __("lines") }}</span>
                 <v-btn size="x-small" variant="text" prepend-icon="mdi-tune-variant" :aria-label="__('Cart columns')" @click="workspaceCustomization.open('invoice')">{{ __("Columns") }}</v-btn>
 			</header>
-			<p v-if="!items.length" class="retail-inline-cart__empty">{{ emptyStateSubtitle }}</p>
             <div class="retail-inline-cart__viewport">
             <div class="retail-inline-cart__grid" :style="retailGridStyle">
                 <div class="retail-inline-cart__columns" role="row">
@@ -80,6 +79,13 @@
 			</ul>
             </div>
             </div>
+			<div v-if="!items.length" class="retail-inline-cart__empty" role="status">
+				<span class="retail-inline-cart__empty-icon" aria-hidden="true">
+					<v-icon :icon="emptyStateIcon" size="24" />
+				</span>
+				<strong class="retail-inline-cart__empty-title">{{ emptyStateTitle }}</strong>
+				<p class="retail-inline-cart__empty-description">{{ emptyStateSubtitle }}</p>
+			</div>
 		</div>
 		<v-data-table-virtual v-else
 			ref="virtualTable"
@@ -404,12 +410,12 @@ const invoice_doc = computed(() => invoiceStore.invoiceDoc || {});
 const hasItemSearch = computed(() => !!props.itemSearch?.trim());
 const emptyStateIcon = computed(() => (hasItemSearch.value ? "mdi-text-search" : "mdi-cart-outline"));
 const emptyStateTitle = computed(() =>
-	hasItemSearch.value ? __("No matching items in cart") : __("No items in cart"),
+	hasItemSearch.value ? __("No matching items in cart") : __("Your cart is empty"),
 );
 const emptyStateSubtitle = computed(() =>
 	hasItemSearch.value
 		? __("Try a different search term or clear the cart search.")
-		: __("Add items from the selector to start building this sale."),
+		: __("Scan a barcode or select an item to begin."),
 );
 
 const memoizedIsNegative = computed(() => {
@@ -1382,7 +1388,37 @@ defineExpose({
 	list-style: none;
 }
 .retail-inline-cart__empty {
-	padding: 16px 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 132px;
+	padding: 20px 12px;
+	text-align: center;
+	color: var(--pos-text-primary);
+}
+.retail-inline-cart__empty-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	height: 40px;
+	margin-bottom: 2px;
+	border-radius: 50%;
+	background: var(--pos-surface-muted);
+	color: var(--pos-text-secondary);
+}
+.retail-inline-cart__empty-title {
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.4;
+}
+.retail-inline-cart__empty-description {
+	max-width: 260px;
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
 	color: var(--pos-text-secondary);
 }
 </style>
