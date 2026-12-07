@@ -141,3 +141,11 @@ A task is complete only when:
 3. Existing behavior is not broken.
 4. Build/lint/test commands are run where available.
 5. Risks are documented.
+
+
+## Unified Business Workspace development
+
+For this approved project, read OWNER_SCOPE.md, MASTER_ROADMAP.md, FEATURE_MATRIX.md,
+UI_DESIGN_SYSTEM.md, ACCEPTANCE_CRITERIA.md and DEVELOPMENT_RULES.md.
+Follow the approved scope and phase gates. Production and Payment Recovery are read-only.
+Historical deployment commands in CLAUDE.md do not authorize production changes.

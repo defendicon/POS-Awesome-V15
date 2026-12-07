@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Unified Business Workspace
+
+- Establish approved scope, preservation contracts, sequential roadmap, design and acceptance documents.
+- Record limited source/test baseline; no new product feature or release readiness claimed.
+
+
 All notable changes.
 
 Release 15.36.0 — September 23, 2026

@@ -574,3 +574,9 @@ These commands will rewrite files in-place so the CI checks pass.
 GNU/General Public License (see [license.txt](https://github.com/yrestom/POS-Awesome/blob/master/license.txt))
 
 The POS Awesome code is licensed as GNU General Public License (v3)
+
+### Unified Business Workspace development
+
+The `unified-business-workspace` branch is under development. See the
+[initial baseline](docs/UNIFIED_WORKSPACE_BASELINE.md) and [approved roadmap](MASTER_ROADMAP.md)
+for implemented evidence and pending acceptance. This is not a production release.
