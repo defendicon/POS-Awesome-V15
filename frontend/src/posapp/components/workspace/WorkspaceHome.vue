@@ -1,10 +1,23 @@
 <template>
 	<section :class="{ 'workspace-home': view === 'home' }" :aria-labelledby="headings[view]">
+		<WorkspaceSearch :company="company ?? recoveryDefault" :commands="commands" :shortcut="preferences.shortcut" @command="openCommand" @shortcut="setShortcut" />
 		<h1 v-if="view === 'home'" id="workspace-home-title">{{ translate("Workspace Home") }}</h1>
 		<v-btn v-if="view !== 'home'" variant="text" color="primary" @click="view = 'home'">
 			{{ translate("Back to Workspace Home") }}
 		</v-btn>
 		<template v-else>
+			<div v-if="favorites.length" class="workspace-links" :aria-label="translate('Favorites')">
+				<strong>{{ translate("Favorites") }}</strong>
+				<v-btn v-for="command in favorites" :key="command.key" variant="text" @click="openCommand(command.key)">
+					{{ translate(command.title) }}
+				</v-btn>
+			</div>
+			<div v-if="recent.length" class="workspace-links" :aria-label="translate('Recent modules')">
+				<strong>{{ translate("Recent modules") }}</strong>
+				<v-btn v-for="command in recent" :key="command.key" variant="text" @click="openCommand(command.key)">
+					{{ translate(command.title) }}
+				</v-btn>
+			</div>
 			<v-btn v-if="recoveryCompanies.length" variant="text" color="primary" @click="openRecovery()">
 				{{ translate("Recovery Center") }}
 			</v-btn>
@@ -12,6 +25,10 @@
 			<v-btn v-if="purchaseTypes.length" variant="text" color="primary" @click="openPurchase()">{{ translate("Purchases") }}</v-btn>
 			<v-btn v-if="partyTypes.length" variant="text" color="primary" @click="view = 'parties'">{{ translate("Parties") }}</v-btn>
 		</template>
+		<v-btn v-if="view !== 'home' && preferenceKey" variant="text"
+			:aria-pressed="preferences.favorites.includes(view)" @click="toggleFavorite">
+			{{ translate(preferences.favorites.includes(view) ? "Remove favorite" : "Add favorite") }}
+		</v-btn>
 		<RecoveryCenter v-if="view === 'recovery'" :companies="recoveryCompanies"
 			:default-company="recoveryCompany" :initial-customer="recoveryCustomer" />
 		<InventoryWorkspace v-else-if="view === 'inventory'" :companies="companies" :default-company="company" />
@@ -26,7 +43,7 @@
 				{{ translate("Workspace access could not be loaded.") }}
 				<v-btn variant="text" @click="loadContext">{{ translate("Retry") }}</v-btn>
 			</v-alert>
-			<template v-else-if="companies.length && destinations.length">
+			<template v-else-if="companies.length">
 				<v-select
 					v-model="company"
 					:items="companies"
@@ -36,6 +53,16 @@
 					hide-details
 					class="workspace-company"
 				/>
+				<v-menu v-if="company && quickCreate.length">
+					<template #activator="{ props: menuProps }">
+						<v-btn v-bind="menuProps" variant="tonal" prepend-icon="mdi-plus">{{ translate("Quick create") }}</v-btn>
+					</template>
+					<v-list density="compact">
+						<v-list-item v-for="doctype in quickCreate" :key="doctype" :title="translate(doctype)" @click="createDraft(doctype)" />
+					</v-list>
+				</v-menu>
+				<WorkspaceDrafts v-if="company" :key="`drafts-${company}`" :company="company" />
+				<p v-if="draftNotice" role="status">{{ draftNotice }}</p>
 				<v-list v-if="company" density="compact" nav>
 					<v-list-item
 						v-for="destination in destinations"
@@ -52,9 +79,14 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, ref, watch } from "vue";
+import WorkspaceDrafts from "./WorkspaceDrafts.vue";
+import WorkspaceSearch from "./WorkspaceSearch.vue";
 import api from "../../services/api";
 import { translate } from "../../utils/translate";
+import {
+	readWorkspacePreferences, workspacePreferenceKey, writeWorkspacePreferences, type WorkspaceShortcut,
+} from "../../utils/workspacePreferences";
 
 interface Destination {
 	label: string;
@@ -68,6 +100,7 @@ interface WorkspaceContext {
 	inventory_available: boolean;
 	party_types: ("Customer" | "Supplier")[];
 	purchase_types: string[];
+	quick_create: string[];
 }
 
 const RecoveryCenter = defineAsyncComponent(() => import("./RecoveryCenter.vue"));
@@ -80,6 +113,8 @@ const headings = {
 };
 const view = ref<keyof typeof headings>("home");
 const purchaseTypes = ref<string[]>([]);
+const quickCreate = ref<string[]>([]);
+const draftNotice = ref("");
 const purchaseCompany = ref<string | null>(null);
 const purchaseSupplier = ref("");
 const partyTypes = ref<WorkspaceContext["party_types"]>([]);
@@ -93,6 +128,49 @@ const destinations = ref<Destination[]>([]);
 const company = ref<string | null>(null);
 const loading = ref(true);
 const failed = ref(false);
+
+const commands = computed(() => [
+	{ key: "home", title: "Workspace Home" },
+	...(inventoryAvailable.value ? [{ key: "inventory", title: "Inventory" }] : []),
+	...(partyTypes.value.length ? [{ key: "parties", title: "Parties" }] : []),
+	...(purchaseTypes.value.length ? [{ key: "purchase", title: "Purchases" }] : []),
+	...(recoveryCompanies.value.length ? [{ key: "recovery", title: "Recovery Center" }] : []),
+]);
+const preferenceKey = computed(() => workspacePreferenceKey(globalThis.frappe?.session?.user, company.value ?? recoveryDefault.value));
+const preferences = ref(readWorkspacePreferences(""));
+watch(preferenceKey, (key) => { preferences.value = readWorkspacePreferences(key); }, { immediate: true });
+const favorites = computed(() => allowedPreferences(preferences.value.favorites));
+const recent = computed(() => allowedPreferences(preferences.value.recent));
+function allowedPreferences(keys: string[]) {
+	return keys.flatMap((key) => commands.value.filter((command) => command.key === key && key !== "home"));
+}
+function updatePreferences() {
+	writeWorkspacePreferences(preferenceKey.value, preferences.value);
+}
+function toggleFavorite() {
+	const key = view.value;
+	if (key === "home" || !preferenceKey.value) return;
+	preferences.value.favorites = preferences.value.favorites.includes(key)
+		? preferences.value.favorites.filter((entry) => entry !== key)
+		: [key, ...preferences.value.favorites].slice(0, 8);
+	updatePreferences();
+}
+function setShortcut(shortcut: WorkspaceShortcut) {
+	preferences.value.shortcut = shortcut;
+	updatePreferences();
+}
+watch(view, (key) => {
+	if (key === "home" || !preferenceKey.value) return;
+	preferences.value.recent = [key, ...preferences.value.recent.filter((entry) => entry !== key)].slice(0, 8);
+	updatePreferences();
+});
+
+function openCommand(key: string) {
+	if (!commands.value.some((command) => command.key === key)) return;
+	if (key === "recovery") openRecovery();
+	else if (key === "purchase") openPurchase();
+	else if (key === "home" || key === "inventory" || key === "parties") view.value = key;
+}
 
 async function loadContext() {
 	loading.value = true;
@@ -108,6 +186,7 @@ async function loadContext() {
 		inventoryAvailable.value = context.inventory_available;
 		partyTypes.value = context.party_types ?? [];
 		purchaseTypes.value = context.purchase_types ?? [];
+		quickCreate.value = context.quick_create ?? [];
 		company.value =
 			context.default_company ??
 			(context.companies.length === 1 ? (context.companies[0] ?? null) : null);
@@ -129,6 +208,17 @@ function openRecovery(company?: string, customer = "") {
 	recoveryCompany.value = company ?? recoveryDefault.value;
 	recoveryCustomer.value = customer;
 	view.value = "recovery";
+}
+
+function createDraft(doctype: string) {
+	draftNotice.value = "";
+	const desk = globalThis.frappe as { new_doc?: (type: string, args?: Record<string, string>) => void };
+	if (!company.value || !quickCreate.value.includes(doctype)) return;
+	if (!navigator.onLine || !desk?.new_doc) {
+		draftNotice.value = translate("Connect to ERPNext Desk to create a document.");
+		return;
+	}
+	desk.new_doc(doctype, ["Purchase Order", "Stock Entry"].includes(doctype) ? { company: company.value } : undefined);
 }
 
 function destinationUrl(path: string) {
@@ -168,4 +258,5 @@ onMounted(() => {
 	max-width: 24rem;
 	margin-block-end: 8px;
 }
+.workspace-links { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 </style>

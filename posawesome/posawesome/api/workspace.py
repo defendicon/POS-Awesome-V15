@@ -18,6 +18,9 @@ DESK_LISTS = (
 )
 
 
+QUICK_CREATE = ("Customer", "Supplier", "Item", "Purchase Order", "Stock Entry")
+
+
 @frappe.whitelist()
 def get_workspace_context():
     """Return readable company choices and ERPNext destinations for this session."""
@@ -42,4 +45,31 @@ def get_workspace_context():
         "inventory_available": bool(companies and can_browse_inventory(user)),
         "party_types": available_party_types(user) if companies else [],
         "purchase_types": available_purchase_types(user) if companies else [],
+        "quick_create": [doctype for doctype in QUICK_CREATE
+                         if companies and frappe.has_permission(doctype, "create", user=user)],
     }
+
+
+DRAFT_DOCUMENTS = (
+    ("Sales Order", "sales-order"), ("Quotation", "quotation"),
+    ("Purchase Order", "purchase-order"), ("Purchase Receipt", "purchase-receipt"),
+    ("Purchase Invoice", "purchase-invoice"), ("Stock Entry", "stock-entry"),
+    ("Stock Reconciliation", "stock-reconciliation"),
+)
+
+
+@frappe.whitelist()
+def list_workspace_drafts(company):
+    """Find the session user's saved, readable ERPNext drafts for this company."""
+    user = get_authenticated_pos_user()
+    frappe.get_doc("Company", company).check_permission("read")
+    drafts = []
+    for doctype, route in DRAFT_DOCUMENTS:
+        if not frappe.has_permission(doctype, "read", user=user):
+            continue
+        rows = frappe.get_list(
+            doctype, filters={"company": company, "docstatus": 0, "owner": user},
+            fields=["name", "modified"], order_by="modified desc, name asc", page_length=5,
+        )
+        drafts.extend({"doctype": doctype, "route": route, "name": row.name, "modified": row.modified} for row in rows)
+    return sorted(drafts, key=lambda row: (row["modified"], row["name"]), reverse=True)[:20]

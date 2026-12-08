@@ -791,3 +791,30 @@ company and supplier. New documents and follow-up actions use the native
 ERPNext forms. Existing POS Profile purchase controls apply to the POS
 purchase workflow. Inventory can filter a page to readable Bin rows
 with nonpositive projected stock.
+
+Workspace Search combines authorized module commands with prefix record
+search in the selected Workspace Home company. Company filters apply to
+transaction records. Master data and transaction results use native read
+permissions. The search requires at least two characters and returns at
+most five records per readable type. Alt+K opens the dialog on the
+operational workspace when focus is outside editable fields. Arrow keys
+and Enter select a result.
+
+Workspace Home stores favorite module IDs, recent module IDs and the
+search shortcut locally by signed-in user and selected Home company.
+Stored modules are intersected with current authorized commands before
+display. Search supports Alt+K, Alt+Shift+K or disabling the shortcut.
+The listener ignores editable fields and active dialogs and only runs
+while Workspace Search is mounted.
+
+Workspace Home offers quick creation for supported DocTypes when the
+session has native create permission. The action opens the native Desk
+form. Recovery users can explicitly save and restore one queue filter
+set per user and company. The filter set includes queue, priority,
+commitment status and date bounds. Customer searches and officer
+identifiers are excluded from local storage.
+
+My Saved Drafts shows up to 20 native ERPNext drafts owned by the current
+user in the selected company, subject to native document permissions.
+It fetches only when opened and links to the original Desk forms.
+These draft links carry no local copy of transaction data.

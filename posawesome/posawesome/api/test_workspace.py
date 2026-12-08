@@ -39,6 +39,7 @@ class TestWorkspaceContext(unittest.TestCase):
         ):
             spec.loader.exec_module(module)
         self.get_context = module.get_workspace_context
+        self.list_drafts = module.list_workspace_drafts
 
     def test_context_uses_company_match_permissions_and_session_doctype_roles(self):
         self.assertEqual(
@@ -50,6 +51,7 @@ class TestWorkspaceContext(unittest.TestCase):
                 "inventory_available": False,
                 "party_types": [],
                 "purchase_types": [],
+                "quick_create": [],
             },
         )
         self.frappe.get_list.assert_called_once_with(
@@ -74,3 +76,16 @@ class TestWorkspaceContext(unittest.TestCase):
         self.frappe.get_list.return_value = []
         self.assertEqual(self.get_context()["destinations"], [])
         self.frappe.has_permission.assert_not_called()
+
+
+    def test_saved_drafts_are_owned_company_scoped_and_readable(self):
+        self.frappe.get_list.return_value = [SimpleNamespace(name="PO-1", modified="2026-12-08")]
+        drafts = self.list_drafts("Allowed Company")
+        self.frappe.get_doc.assert_called_once_with("Company", "Allowed Company")
+        self.frappe.get_doc.return_value.check_permission.assert_called_once_with("read")
+        self.frappe.get_list.assert_called_once_with(
+            "Purchase Order", filters={"company": "Allowed Company", "docstatus": 0, "owner": "buyer"},
+            fields=["name", "modified"], order_by="modified desc, name asc", page_length=5,
+        )
+        self.assertEqual(drafts, [{"doctype": "Purchase Order", "route": "purchase-order", "name": "PO-1",
+                                  "modified": "2026-12-08"}])

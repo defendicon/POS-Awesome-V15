@@ -387,3 +387,24 @@ PENDING isolated v16 Purchases browser verification of document and
 Supplier permissions, return links, pending predicates, native create
 permissions and supplier-prefiltered history. Verify sparse Inventory
 pages when filtering by nonpositive projected stock.
+
+PENDING isolated browser and database validation of Workspace Search for
+mixed-role visibility, document matching, keyboard focus, and responsiveness.
+Capture baseline and changed request counts and timing with synthetic
+catalog and transaction data. The search response includes server elapsed
+milliseconds for that measurement.
+
+PENDING isolated browser checks for configured search shortcuts with
+active editors and Desk dialogs, and favorites and recent modules after
+a role or company change on a shared terminal.
+
+PENDING isolated browser checks for quick create and ERPNext company
+defaults, filter restoration after company changes, and role changes
+with a saved filter.
+
+PENDING isolated draft-resumption checks for shared terminals and denied
+documents. The focused jsdom search check measured one request for four
+rapid typed prefixes and zero for opening command-only search. It did
+not measure database or real-browser timing. Compare navigation and
+search against the pre-Phase 8 checkpoint using repeatable synthetic
+records, request counts, server elapsed time and browser timings.

@@ -15,6 +15,11 @@
 		</div>
 		<details class="recovery-extra-filters">
 			<summary>{{ translate("More filters") }}</summary>
+			<div v-if="filterKey">
+				<v-btn variant="text" size="small" @click="saveFilters">{{ translate("Save filters") }}</v-btn>
+				<v-btn variant="text" size="small" :disabled="!hasSavedFilters" @click="restoreFilters">{{ translate("Restore saved filters") }}</v-btn>
+				<span v-if="filterNotice" role="status">{{ filterNotice }}</span>
+			</div>
 			<div class="recovery-filters">
 				<v-select v-if="officers.length && queue !== 'my-recovery'" v-model="officer" :items="officers"
 					item-title="full_name" item-value="name" :label="translate('Officer')" density="compact" clearable />
@@ -149,6 +154,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import api from "../../services/api";
+import { readRecoveryFilters, workspacePreferenceKey, writeRecoveryFilters } from "../../utils/workspacePreferences";
 import RecoveryTargets from "./RecoveryTargets.vue";
 import RecoveryAutomation from "./RecoveryAutomation.vue";
 import RecoveryReport from "./RecoveryReport.vue";
@@ -225,6 +231,33 @@ const dueTo = ref("");
 const priorities = ["Normal", "High", "Urgent"].map((value) => ({ value, title: translate(value) }));
 const statuses = ["Upcoming", "Due", "Partial", "Completed", "Broken", "Partial Overdue",
 	"Rescheduled", "Cancelled", "Disputed", "Review"].map((value) => ({ value, title: translate(value) }));
+const filterKey = computed(() => workspacePreferenceKey(globalThis.frappe?.session?.user, company.value));
+const hasSavedFilters = ref(false);
+const filterNotice = ref("");
+watch(filterKey, (key) => {
+	hasSavedFilters.value = Boolean(readRecoveryFilters(key));
+	filterNotice.value = "";
+}, { immediate: true });
+function saveFilters() {
+	writeRecoveryFilters(filterKey.value, {
+		queue: queue.value, priority: priority.value, status: status.value,
+		dueFrom: dueFrom.value, dueTo: dueTo.value,
+	});
+	hasSavedFilters.value = Boolean(readRecoveryFilters(filterKey.value));
+	filterNotice.value = translate(hasSavedFilters.value ? "Filters saved for this company." : "Filters could not be saved.");
+}
+function restoreFilters() {
+	const filters = readRecoveryFilters(filterKey.value);
+	if (!filters) return;
+	search.value = "";
+	customerGroup.value = officer.value = null;
+	queue.value = queues.some((entry) => entry.value === filters.queue) ? filters.queue : "my-recovery";
+	priority.value = priorities.some((entry) => entry.value === filters.priority) ? filters.priority : null;
+	status.value = statuses.some((entry) => entry.value === filters.status) ? filters.status : null;
+	dueFrom.value = filters.dueFrom;
+	dueTo.value = filters.dueTo;
+	filterNotice.value = "";
+}
 const accounts = ref<Account[]>([]);
 const selected = ref<Account | null>(null);
 const nextStart = ref<number | null>(null);
