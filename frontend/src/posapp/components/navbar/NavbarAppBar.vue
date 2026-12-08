@@ -17,7 +17,9 @@
 			<v-app-bar-nav-icon
 				ref="navIcon"
 				@click="$emit('nav-click')"
-				:aria-label="__('Toggle navigation drawer')"
+				:aria-label="__('Toggle workspace navigation')"
+				:aria-expanded="navigationExpanded"
+				aria-controls="pos-workspace-navigation"
 				:size="isMobile ? 'default' : 'large'"
 				:class="['pos-text-primary nav-icon', isRtl ? 'rtl-nav-icon' : 'ltr-nav-icon']"
 			/>
@@ -313,6 +315,7 @@ export default {
 		},
 	},
 	props: {
+		navigationExpanded: Boolean,
 		posProfile: {
 			type: Object,
 			default: () => ({}),

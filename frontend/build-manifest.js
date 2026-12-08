@@ -30,9 +30,7 @@ function getCssAssetFileName(bundle) {
 	// asset to be robust to either naming scheme.
 	const cssAssets = Object.values(bundle || {}).filter(
 		(entry) =>
-			entry?.type === "asset" &&
-			typeof entry?.fileName === "string" &&
-			entry.fileName.endsWith(".css"),
+			entry?.type === "asset" && typeof entry?.fileName === "string" && entry.fileName.endsWith(".css"),
 	);
 	if (!cssAssets.length) return null;
 	cssAssets.sort((a, b) => (b.source?.length || 0) - (a.source?.length || 0));
@@ -45,15 +43,14 @@ function getCriticalFontAssetFileNames(bundle) {
 			(entry) =>
 				entry?.type === "asset" &&
 				typeof entry?.fileName === "string" &&
-				/materialdesignicons-webfont.*\.(?:woff2?|ttf|eot)$/i.test(
-					entry.fileName,
-				),
+				/materialdesignicons-webfont.*\.(?:woff2?|ttf|eot)$/i.test(entry.fileName),
 		)
 		.map((entry) => entry.fileName)
 		.sort();
 }
 
 export function buildVersionPayload(version, bundle = {}) {
+	const workspaceFile = getChunkFileName(bundle, "workspace");
 	const loaderFile = getChunkFileName(bundle, "loader");
 	const posawesomeFile = getChunkFileName(bundle, "posawesome");
 	const offlineIndexFile = getChunkFileName(bundle, "offline/index");
@@ -63,6 +60,7 @@ export function buildVersionPayload(version, bundle = {}) {
 	return {
 		version,
 		assets: {
+			...(workspaceFile ? { workspace: toVersionedPublicAssetUrl(workspaceFile, version) } : {}),
 			loader: loaderFile
 				? toVersionedPublicAssetUrl(loaderFile, version)
 				: toVersionedPublicAssetUrl("loader.js", version),

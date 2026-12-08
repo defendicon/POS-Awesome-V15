@@ -78,6 +78,7 @@ export default defineConfig({
 				posawesome: path.resolve(__dirname, "src/posawesome.bundle.ts"),
 				"offline/index": path.resolve(__dirname, "src/offline/index.ts"),
 				loader: path.resolve(__dirname, "src/loader.ts"),
+				workspace: path.resolve(__dirname, "src/workspace.bundle.ts"),
 			},
 			external: ["socket.io-client"],
 			output: {

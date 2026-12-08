@@ -7,6 +7,7 @@
 		<!-- Use the modular NavbarAppBar component -->
 		<NavbarAppBar
 			:pos-profile="posProfile"
+			:navigation-expanded="dockedNavigation ? !railCollapsed : drawer"
 			:cashier-name="currentCashierDisplay"
 			:pending-invoices="pendingInvoices"
 			:loading-progress="loadingProgress"
@@ -95,13 +96,13 @@
 		<!-- Use the modular NavbarDrawer component -->
 		<NavbarDrawer
 			v-model:drawer="drawer"
-			v-model:item="item"
+			:collapsed="railCollapsed"
+			:docked="dockedNavigation"
 			:company="company"
 			:company-img="companyImg"
 			:items="items"
 			:footer-action="drawerFooterAction"
 			@open-settings="openSettingsPanel"
-			@change-page="changePage"
 		/>
 		<NavbarSettingsPanel
 			v-model="settingsPanelOpen"
@@ -155,6 +156,7 @@
 
 <script>
 import { defineAsyncComponent } from "vue";
+import { getWorkspaceNavigation, usesWorkspaceRail, workspaceRailPreferenceKey } from "../config/workspaceModules";
 import NavbarAppBar from "./navbar/NavbarAppBar.vue";
 import NavbarDrawer from "./navbar/NavbarDrawer.vue";
 import NavbarMenu from "./navbar/NavbarMenu.vue";
@@ -309,15 +311,7 @@ export default {
 	data() {
 		return {
 			drawer: false,
-			mini: true,
-			item: 0,
-			baseItems: [
-				{ text: "POS", icon: "mdi-network-pos", to: "/pos" },
-				{ text: "Payments", icon: "mdi-credit-card", to: "/payments" },
-				{ text: "Purchase Order", icon: "mdi-cart-plus", to: "/orders" },
-				{ text: "Barcode Printing", icon: "mdi-barcode", to: "/barcode" },
-			],
-			items: [],
+			railCollapsed: true,
 			company: POS_BRAND_NAME,
 			companyImg: posLogo,
 			showAboutDialog: false,
@@ -347,12 +341,18 @@ export default {
 			deep: true,
 			immediate: true,
 		},
-		posProfile: {
-			handler() {
-				this.updateNavigationItems();
-			},
-			deep: true,
+		railPreferenceKey: {
 			immediate: true,
+			handler(key) {
+				try {
+					this.railCollapsed = !key || localStorage.getItem(key) !== "expanded";
+				} catch {
+					this.railCollapsed = true;
+				}
+			},
+		},
+		dockedNavigation() {
+			this.drawer = false;
 		},
 		posProfileName: {
 			handler() {
@@ -367,14 +367,18 @@ export default {
 			deep: true,
 			immediate: true,
 		},
-		currentCashier: {
-			handler() {
-				this.updateNavigationItems();
-			},
-			deep: true,
-		},
 	},
 	computed: {
+		items() {
+			return getWorkspaceNavigation(this.posProfile, Boolean(this.currentCashier?.is_supervisor))
+				.map((item) => ({ ...item, text: this.__(item.text) }));
+		},
+		dockedNavigation() {
+			return Boolean(this.$vuetify?.display?.lgAndUp && usesWorkspaceRail(this.$route?.path));
+		},
+		railPreferenceKey() {
+			return workspaceRailPreferenceKey(globalThis.frappe?.session?.user, this.posProfileName);
+		},
 		posProfileName() {
 			return String(this.posProfile?.name || "").trim();
 		},
@@ -509,7 +513,6 @@ export default {
 		},
 	},
 	mounted() {
-		this.updateNavigationItems();
 		this.initializeNavbar();
 		this.setupEventListeners();
 		this.syncOfflineStatusSurface();
@@ -568,31 +571,6 @@ export default {
 					}
 				}
 			}
-		},
-		updateNavigationItems() {
-			const items = this.baseItems.map((item) => ({ ...item, text: this.__(item.text) }));
-			if (this.posProfile?.posa_use_gift_cards) {
-				items.splice(2, 0, {
-					text: this.__("Gift Cards"),
-					icon: "mdi-card-account-details-outline",
-					to: "/gift-cards",
-				});
-			}
-			if (this.currentCashier?.is_supervisor) {
-				items.splice(1, 0, {
-					text: this.__("Awesome Dashboard"),
-					icon: "mdi-view-dashboard-outline",
-					to: "/dashboard",
-				});
-			}
-			if (this.posProfile?.posa_enable_cash_movement) {
-				items.push({
-					text: this.__("Cash Movement"),
-					icon: "mdi-cash-sync",
-					to: "/cash-movement",
-				});
-			}
-			this.items = items;
 		},
 		async fetchTerminalEmployees() {
 			const profileName = this.posProfileName;
@@ -845,8 +823,22 @@ export default {
 			}
 		},
 		handleNavClick() {
-			this.drawer = !this.drawer;
+			if (this.dockedNavigation) {
+				this.setRailCollapsed(!this.railCollapsed);
+			} else {
+				this.drawer = !this.drawer;
+			}
 			this.$emit("nav-click");
+		},
+		setRailCollapsed(collapsed) {
+			this.railCollapsed = collapsed;
+			try {
+				if (this.railPreferenceKey) {
+					localStorage.setItem(this.railPreferenceKey, collapsed ? "collapsed" : "expanded");
+				}
+			} catch {
+				// The toggle still works when browser storage is unavailable.
+			}
 		},
 		openSettingsPanel() {
 			this.drawer = false;
@@ -1191,14 +1183,6 @@ export default {
 					this.companyImg = data.company_image;
 				}
 			}
-		},
-		handleMouseLeave() {
-			if (!this.drawer) return;
-			clearTimeout(this._closeTimeout);
-			this._closeTimeout = setTimeout(() => {
-				this.drawer = false;
-				this.mini = true;
-			}, 250);
 		},
 		__(text, args = []) {
 			return translate(text, args);

@@ -25,6 +25,7 @@ const completeBuildFiles = {
 		version: "test-build",
 		assets: {
 			loader: "/assets/posawesome/dist/js/loader.js",
+			workspace: "/assets/posawesome/dist/js/workspace-ABCD.js",
 			posawesome: "/assets/posawesome/dist/js/posawesome.js",
 			css: "/assets/posawesome/dist/js/posawesome.css",
 			offlineIndex: "/assets/posawesome/dist/js/offline/index-AbCd1234.js",
@@ -34,6 +35,7 @@ const completeBuildFiles = {
 		},
 	}),
 	"posawesome/public/dist/js/loader.js": "console.log('loader');",
+	"posawesome/public/dist/js/workspace-ABCD.js": "export function mountWorkspace() {}",
 	"posawesome/public/dist/js/posawesome.js": "console.log('app');",
 	"posawesome/public/dist/js/posawesome.css": "body{}",
 	"posawesome/public/dist/js/offline/index-AbCd1234.js": "console.log('offline');",
@@ -67,7 +69,7 @@ test("verifies POS loader assets and writes sha256 checksums", async () => {
 		);
 		const checksums = await readFile(checksumPath, "utf8");
 
-		assert.equal(result.checkedFiles.length, 9);
+		assert.equal(result.checkedFiles.length, 10);
 		assert.match(checksums, / {2}version\.json$/m);
 		assert.match(checksums, / {2}loader\.js$/m);
 		assert.match(checksums, / {2}materialdesignicons-webfont-ICONS\.woff2$/m);

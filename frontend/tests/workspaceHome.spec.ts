@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+
+import { flushPromises, mount } from "@vue/test-utils";
+import { defineComponent, h } from "vue";
+import { describe, expect, it, vi } from "vitest";
+import WorkspaceHome from "../src/posapp/components/workspace/WorkspaceHome.vue";
+import api from "../src/posapp/services/api";
+
+vi.mock("../src/posapp/services/api", () => ({
+	default: { call: vi.fn() },
+}));
+
+function mountHome() {
+	return mount(WorkspaceHome, {
+		global: {
+			components: {
+				VProgressLinear: () => h("div"),
+				VSelect: () => h("div"),
+				VList: (_, { slots }) => h("div", slots.default?.()),
+				VListItem: defineComponent({
+					props: { href: String, title: String },
+					setup(props) {
+						return () => h("a", { href: props.href }, props.title);
+					},
+				}),
+			},
+		},
+	});
+}
+
+describe("Workspace Home", () => {
+	it("opens the permitted Desk list scoped to the available company", async () => {
+		vi.mocked(api.call).mockResolvedValueOnce({
+			companies: ["Test & Co"],
+			default_company: null,
+			destinations: [{ label: "Purchase Order", path: "/app/purchase-order" }],
+		});
+		const wrapper = mountHome();
+		await flushPromises();
+		expect(wrapper.get("a").attributes("href")).toBe("/app/purchase-order?company=Test+%26+Co");
+		expect(wrapper.findAll("a")).toHaveLength(1);
+		expect(api.call).toHaveBeenCalledWith(
+			"posawesome.posawesome.api.workspace.get_workspace_context",
+			{},
+			{ type: "GET", freeze: false },
+		);
+		wrapper.unmount();
+	});
+});

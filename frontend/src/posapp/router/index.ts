@@ -1,3 +1,4 @@
+import { workspaceModules } from "../config/workspaceModules";
 import { createRouter, createWebHistory } from "vue-router";
 import {
 	startRouteLoading,
@@ -13,25 +14,30 @@ import OfflineRouteUnavailable from "../components/system/OfflineRouteUnavailabl
 const OFFLINE_ROUTE_UNAVAILABLE_NAME = "offline-route-unavailable";
 
 const routes = [
-	{ path: "/", redirect: "/pos" },
+	{ path: "/", redirect: workspaceModules.sales.to },
 	{
-		path: "/pos",
+		path: workspaceModules.home.to,
+		component: () => import("../components/workspace/WorkspaceHome.vue"),
+		meta: { title: "Workspace Home", layout: "default" },
+	},
+	{
+		path: workspaceModules.sales.to,
 		component: () => import("../components/pos/shell/Pos.vue"),
 		meta: { title: "POS", layout: "default", loadingMessage: "Loading POS..." },
 	},
 	{
-		path: "/orders",
+		path: workspaceModules.purchase.to,
 		component: () =>
 			import("../components/pos/purchase/PurchaseOrders.vue"),
 		meta: { title: "Orders", layout: "default", loadingMessage: "Loading orders..." },
 	},
 	{
-		path: "/payments",
+		path: workspaceModules.payments.to,
 		component: () => import("../components/pos/shell/PayView.vue"),
 		meta: { title: "Payments", layout: "default", loadingMessage: "Loading payments..." },
 	},
 	{
-		path: "/gift-cards",
+		path: workspaceModules.giftCards.to,
 		component: () => import("../components/pos/wallet/GiftCardsView.vue"),
 		meta: {
 			title: "Gift Cards",
@@ -40,7 +46,7 @@ const routes = [
 		},
 	},
 	{
-		path: "/dashboard",
+		path: workspaceModules.dashboard.to,
 		component: () => import("@/posapp/components/reports/Reports.vue"),
 		meta: {
 			title: "Awesome Dashboard",
@@ -49,12 +55,12 @@ const routes = [
 		},
 	},
 	{
-		path: "/reports",
+		path: workspaceModules.reports.to,
 		component: () => import("@/posapp/components/reports/Reports.vue"),
 		meta: { title: "Reports", layout: "default", loadingMessage: "Loading reports..." },
 	},
 	{
-		path: "/barcode",
+		path: workspaceModules.barcode.to,
 		component: () => import("../components/pos/shell/BarcodePrinting.vue"),
 		meta: {
 			title: "Barcode Printing",
@@ -63,7 +69,7 @@ const routes = [
 		},
 	},
 	{
-		path: "/cash-movement",
+		path: workspaceModules.cash.to,
 		component: () => import("../components/pos/cash/CashMovementView.vue"),
 		meta: {
 			title: "Cash Movement",
@@ -102,7 +108,7 @@ const routes = [
 	},
 	{
 		path: "/:pathMatch(.*)*",
-		redirect: "/pos",
+		redirect: workspaceModules.sales.to,
 	},
 ];
 

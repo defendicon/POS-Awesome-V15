@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const DIST_RELATIVE_DIR = path.join("posawesome", "public", "dist", "js");
 const PUBLIC_DIST_PREFIX = "/assets/posawesome/dist/js/";
 
-const REQUIRED_MANIFEST_ASSETS = ["loader", "posawesome", "css", "offlineIndex"];
+const REQUIRED_MANIFEST_ASSETS = ["loader", "posawesome", "css", "offlineIndex", "workspace"];
 const REQUIRED_STATIC_ASSETS = [
 	"posapp/workers/itemWorker.js",
 	"libs/dexie.min.js",

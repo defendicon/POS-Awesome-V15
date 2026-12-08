@@ -93,3 +93,30 @@ Normalized repositories currently cover:
 
 The IndexedDB schema and persistence worker must always declare the same latest
 Dexie version.
+
+## Workspace navigation
+
+`frontend/src/posapp/config/workspaceModules.ts` supplies route paths and grouped
+navigation for the existing workspaces. The shared navbar reads the active terminal
+cashier for supervisor entries and the loaded POS Profile for Gift Cards and Cash
+Movement. Frappe Page access and each API's authorization remain the security
+boundary. Dashboard requests still validate the profile, company and server-resolved
+cashier through the existing backend.
+
+The drawer uses the Vuetify layout to reserve desktop space on workspace routes.
+The POS route, including Counter Grid, uses the temporary drawer, as do smaller
+screens. The customer display keeps its separate layout. The expansion preference
+is browser-local and keyed to the authenticated session user and current POS Profile.
+Route changes do not remount the shared layout or change the cart recovery scope.
+
+Workspace Home is available in the POS sidebar and as the Workspace Home shortcut
+in the POS Awesome Desk workspace. The shortcut opens `/app/posa-workspace`, whose
+Page roles include purchase and stock users and managers. That Page mounts the same
+Vue home using a separately built entry and skips billing bootstrap. The existing
+`posapp` Page roles and default billing route are preserved.
+
+The home API checks access to either Page, then uses Frappe's permission-filtered
+Company list and offers ERPNext lists for readable document types. The company
+selection becomes a list filter. ERPNext authorizes every document read and write.
+The build manifest publishes the independent workspace entry alongside the existing
+POS assets. Desk mounts it on page show and unmounts it on page hide.

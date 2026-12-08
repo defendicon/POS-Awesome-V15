@@ -5,7 +5,7 @@ paths, checks and remaining acceptance below as implementation progresses.
 
 | Area | Existing source | Baseline and remaining work |
 |---|---|---|
-| Router/shell | frontend/src/posapp/router/index.ts; layouts/DefaultLayout.vue; components/Navbar.vue; posawesome/posawesome/page/posapp/posapp.json | Lazy routes use a shared shift-aware layout. Frappe Page roles also gate entry, so future independent roles need both Page access and module authorization. Offline chunk fallback and profile-scoped bootstrap must be preserved. |
+| Router/shell | frontend/src/posapp/config/workspaceModules.ts; router/index.ts; components/navbar/NavbarDrawer.vue; layouts/DefaultLayout.vue; posawesome/posawesome/page/posapp/posapp.json | Grouped navigation, desktop rail and scoped preference implemented on existing routes. POS uses a temporary drawer. Workspace Home lists permission-filtered company and ERPNext document destinations without a shift for existing Page roles. Dedicated Desk entry allows purchase and stock roles without expanding the POS Page. Browser and database validation remain pending. |
 | Theme | plugins/vuetify.ts; config/brandPalette.ts; styles/theme.css | Existing light/dark/automatic/RTL; preserve tokens and billing customization |
 | Sales | components/pos/shell/Pos.vue; posawesome/posawesome/api/invoice.py | POS, returns/exchange, invoice management present; detailed preservation/integration verification pending |
 | Payments | components/pos/shell/PayView.vue; api/payments.py | Existing receipt/allocation flows; verify scope and outgoing/employee workflows |

@@ -6,6 +6,8 @@
 - Complete the practical source/development baseline with reviewed customer-scope and New Item test fixtures.
 - Record pending integration verification separately and prioritize v16 development while preserving v15 compatibility.
 - Continue approved feature implementation without treating unavailable testing infrastructure as a project-wide blocker.
+- Add grouped workspace navigation with a persistent desktop icon rail and a full-width POS billing layout.
+- Add Workspace Home with permission-filtered company and document shortcuts, including a shift-independent Desk entry for purchase and stock roles.
 
 
 All notable changes.

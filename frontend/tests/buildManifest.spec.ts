@@ -4,7 +4,9 @@ import { buildVersionPayload, getEntryFileName } from "../build-manifest.js";
 
 describe("build manifest helpers", () => {
 	it("hashes every entry filename so deploys cannot reuse stale URLs", () => {
-		expect(getEntryFileName({ name: "posawesome" })).toBe("[name]-[hash].js");
+		expect(getEntryFileName({ name: "posawesome" })).toBe(
+			"[name]-[hash].js",
+		);
 		expect(getEntryFileName({ name: "loader" })).toBe("[name]-[hash].js");
 		expect(getEntryFileName({ name: "offline/index" })).toBe(
 			"[name]-[hash].js",
@@ -17,6 +19,12 @@ describe("build manifest helpers", () => {
 				type: "chunk",
 				name: "loader",
 				fileName: "loader-XYZ123.js",
+			},
+			"workspace-HOME123.js": {
+				type: "chunk",
+				name: "workspace",
+				fileName: "workspace-HOME123.js",
+				isEntry: true,
 			},
 			"posawesome-AAA999.js": {
 				type: "chunk",
@@ -57,6 +65,8 @@ describe("build manifest helpers", () => {
 		expect(payload).toEqual({
 			version: "build-2000",
 			assets: {
+				workspace:
+					"/assets/posawesome/dist/js/workspace-HOME123.js?v=build-2000",
 				loader: "/assets/posawesome/dist/js/loader-XYZ123.js?v=build-2000",
 				posawesome:
 					"/assets/posawesome/dist/js/posawesome-AAA999.js?v=build-2000",

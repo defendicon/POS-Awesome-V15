@@ -117,6 +117,10 @@
 
 	/* Special Use Cases */
 	--pos-navbar-bg: #ffffff;
+	--pos-workspace-nav-bg: #122440;
+	--pos-workspace-nav-fg: #f3f7ff;
+	--pos-workspace-nav-active: #275a9e;
+	--pos-workspace-nav-divider: #355071;
 	--pos-sidebar-bg: #f8f7f4;
 	--pos-invoice-bg: #ffffff;
 	--pos-table-header-bg: #f8f7f4;
@@ -221,6 +225,9 @@
 
 	/* Special Use Cases */
 	--pos-navbar-bg: #15171a;
+	--pos-workspace-nav-bg: #0c192e;
+	--pos-workspace-nav-active: #244d85;
+	--pos-workspace-nav-divider: #2c4260;
 	--pos-sidebar-bg: #0b0c0e;
 	--pos-invoice-bg: #15171a;
 	--pos-table-header-bg: #1c1f23;

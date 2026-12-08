@@ -92,6 +92,17 @@ After clearing site data go to browser settings and delete cache and images data
 
 ---
 
+### Workspace Home
+
+Open **Workspace Home** from the POS Awesome Desk workspace or from the POS app
+sidebar. Purchase and Stock users can use the Desk shortcut without opening a
+billing shift. Choose a company to open the ERPNext lists available to your
+account. ERPNext applies its document permissions when you open each list.
+
+At desktop widths the POS app sidebar can switch between labeled navigation and
+an icon rail. The app remembers the preference for your account and POS Profile.
+Billing and Counter Grid keep their full width and open navigation from the header.
+
 ### Project Structure (Modernized)
 
 Key folders in the modernized POS app:

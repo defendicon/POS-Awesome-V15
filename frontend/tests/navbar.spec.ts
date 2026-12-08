@@ -91,6 +91,28 @@ describe("Navbar supervisor access", () => {
 		wrapper.unmount();
 	});
 
+	it("persists desktop rail expansion without opening the billing drawer", async () => {
+		const wrapper = shallowMount(Navbar, {
+			global: {
+				stubs: { NavbarAppBar: true, NavbarDrawer: true, NavbarMenu: true },
+				mocks: {
+					$route: { path: "/payments" },
+					__: (value: string) => value,
+					$vuetify: { display: { lgAndUp: true } },
+					$theme: { isDark: { value: false } },
+				},
+			},
+		});
+		const bar = wrapper.findComponent({ name: "NavbarAppBar" });
+		expect(bar.props("navigationExpanded")).toBe(false);
+		bar.vm.$emit("nav-click");
+		await nextTick();
+		expect(bar.props("navigationExpanded")).toBe(true);
+		expect(localStorage.getItem("posa_workspace_rail:cashier%40example.com:")).toBe("expanded");
+		expect(wrapper.findComponent({ name: "NavbarDrawer" }).props("drawer")).toBe(false);
+		wrapper.unmount();
+	});
+
 	it("shows the dashboard drawer item only for POS supervisors", async () => {
 		const employeeStore = useEmployeeStore();
 		employeeStore.setCurrentCashier({

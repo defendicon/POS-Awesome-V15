@@ -90,20 +90,23 @@ const darkTheme = {
 	colors: { ...darkPalette },
 };
 
-export default createVuetify({
-	components,
-	directives,
-	locale: {
-		rtl:
-			typeof frappe !== "undefined" && frappe.utils
-				? frappe.utils.is_rtl()
-				: false,
-	} as any,
-	theme: {
-		defaultTheme: resolveInitialTheme(),
-		themes: {
-			light: lightTheme,
-			dark: darkTheme,
+export const createPosVuetify = () =>
+	createVuetify({
+		components,
+		directives,
+		locale: {
+			rtl:
+				typeof frappe !== "undefined" && frappe.utils
+					? frappe.utils.is_rtl()
+					: false,
+		} as any,
+		theme: {
+			defaultTheme: resolveInitialTheme(),
+			themes: {
+				light: lightTheme,
+				dark: darkTheme,
+			},
 		},
-	},
-});
+	});
+
+export default createPosVuetify();
