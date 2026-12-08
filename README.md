@@ -103,6 +103,17 @@ At desktop widths the POS app sidebar can switch between labeled navigation and
 an icon rail. The app remembers the preference for your account and POS Profile.
 Billing and Counter Grid keep their full width and open navigation from the header.
 
+Open **Sales Documents** to search invoices, orders, quotations, and delivery
+queues in your POS Profile's scope. Use a document preview to print a submitted
+receipt or open an unsaved Sales Order or Delivery Note from an eligible source.
+ERPNext opens the draft for review before any save or submission.
+
+Use **Awesome Dashboard** for today's sales and draft invoices in the current
+POS Profile, low-stock items, and device sync review. Managers whose profile
+allows company scope also see payment totals and pending document counts. Each
+count opens the corresponding filtered ERPNext list. Open **Reports** for the
+detailed dashboard reports.
+
 ### Project Structure (Modernized)
 
 Key folders in the modernized POS app:

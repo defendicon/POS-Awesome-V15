@@ -130,6 +130,10 @@ export function useBarcodePrintQueue() {
 		const existingItem = items.value.find(
 			(i) =>
 				i.item_code === item.item_code &&
+				(i.reference_docname || "") === (item.reference_docname || "") &&
+				(i.reference_doctype || "") === (item.reference_doctype || "") &&
+				(i.batch_no || "") === (item.batch_no || "") &&
+				(i.warehouseLocation || "") === (item.warehouseLocation || "") &&
 				(i.uom || "") === (item.uom || "") &&
 				String(i.barcode || "").trim() === normalizedBarcode,
 		);
@@ -145,7 +149,7 @@ export function useBarcodePrintQueue() {
 			return existingItem;
 		}
 
-		const itemToAdd = { ...item, qty: normalizedQty } as BarcodePrintItem;
+		const itemToAdd = { ...item, _row_id: item._row_id ?? nextRowId.value++, qty: normalizedQty } as BarcodePrintItem;
 		items.value.unshift(itemToAdd);
 		logDebug(`${logPrefix}:added-new`, {
 			item_code: itemToAdd?.item_code || "",

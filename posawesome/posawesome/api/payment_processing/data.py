@@ -572,6 +572,91 @@ def get_unallocated_payments(
     return unallocated_payment
 
 
+@frappe.whitelist(methods=["GET"])
+def get_payment_history(party_type, party, pos_profile=None, payment_type=None, page=0, document_type=None):
+    """List recorded payments or party journals in the authorized company."""
+    from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
+
+    party_type = _coerce_text_filter(party_type, _("Party Type"))
+    party = _coerce_text_filter(party, _("Party"))
+    payment_type = _coerce_text_filter(payment_type, _("Payment Type"))
+    document_type = _coerce_text_filter(document_type, _("Document Type"))
+    if party_type not in {"Customer", "Supplier", "Employee"} or not party:
+        frappe.throw(_("Select a customer, supplier or employee."))
+    if payment_type not in {None, "Receive", "Pay"}:
+        frappe.throw(_("Unsupported payment type."))
+    if document_type not in {None, "Payment Entry", "Journal Entry"}:
+        frappe.throw(_("Unsupported payment history document type."))
+
+    profile = get_authorized_pos_profile(pos_profile)
+    company = profile.get("company")
+    if not company:
+        frappe.throw(_("The POS Profile must have a company."))
+    party_doc = frappe.get_doc(party_type, party)
+    party_doc.check_permission("read")
+    if party_type == "Employee" and party_doc.get("company") != company:
+        frappe.throw(_("The employee is outside the selected company."), frappe.PermissionError)
+
+    page_size = 25
+    paging = {
+        "order_by": "posting_date desc, name desc",
+        "limit_start": _coerce_non_negative_int(page) * page_size,
+        "limit_page_length": page_size + 1,
+    }
+    payment_available = bool(frappe.has_permission("Payment Entry", "read"))
+    journal_available = bool(frappe.has_permission("Journal Entry", "read"))
+    rows = []
+    if document_type == "Journal Entry":
+        if not journal_available:
+            frappe.throw(_("You do not have permission to read Journal Entries."), frappe.PermissionError)
+        rows = frappe.get_list(
+            "Journal Entry",
+            filters=[
+                ["company", "=", company],
+                ["docstatus", "in", [1, 2]],
+                ["Journal Entry Account", "party_type", "=", party_type],
+                ["Journal Entry Account", "party", "=", party],
+            ],
+            fields=["name", "posting_date", "docstatus", "voucher_type"],
+            distinct=True,
+            **paging,
+        )
+    elif payment_available:
+        rows = frappe.get_list(
+            "Payment Entry",
+            filters={
+                "company": company,
+                "party_type": party_type,
+                "party": party,
+                "docstatus": ["in", [1, 2]],
+                "payment_type": payment_type or ["in", ["Receive", "Pay"]],
+            },
+            fields=[
+                "name", "posting_date", "payment_type", "mode_of_payment", "status", "docstatus",
+                "paid_amount", "received_amount", "paid_from_account_currency", "paid_to_account_currency",
+            ],
+            **paging,
+        )
+
+    statement_scope = None
+    if frappe.db.exists("Report", "General Ledger"):
+        report = frappe.get_cached_doc("Report", "General Ledger")
+        if (
+            not cint(report.disabled)
+            and report.is_permitted()
+            and frappe.has_permission(report.ref_doctype, "report")
+        ):
+            statement_scope = {"company": company, "party_type": party_type, "party": [party]}
+
+    return {
+        "rows": rows[:page_size],
+        "has_more": len(rows) > page_size,
+        "journal_available": journal_available,
+        "payment_available": payment_available,
+        "statement_scope": statement_scope,
+    }
+
+
 @frappe.whitelist()
 def get_available_pos_profiles(company, currency):
     pos_profiles_list = frappe.get_list(

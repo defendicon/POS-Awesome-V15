@@ -4,6 +4,7 @@ import { useCashMovementValidation } from "./useCashMovementValidation";
 
 export function useCashMovement() {
 	const loading = ref(false);
+	let requestId = 0;
 	const submitting = ref(false);
 	const actionLoading = ref(false);
 	const context = ref<any>(null);
@@ -12,17 +13,28 @@ export function useCashMovement() {
 
 	const { validate } = useCashMovementValidation();
 
+	function resetScope() {
+		requestId++;
+		context.value = null;
+		historyRows.value = [];
+		error.value = "";
+		loading.value = false;
+	}
+
 	async function loadContext(posProfileName: string, posOpeningShiftName: string) {
+		const request = ++requestId;
 		loading.value = true;
 		error.value = "";
 		try {
-			context.value = await cashMovementService.getContext(posProfileName, posOpeningShiftName);
-			return context.value;
+			const result = await cashMovementService.getContext(posProfileName, posOpeningShiftName);
+			if (request !== requestId) return null;
+			context.value = result;
+			return result;
 		} catch (err: any) {
-			error.value = err?.message || __("Failed to load cash movement context.");
-			throw err;
+			if (request === requestId) error.value = err?.message || __("Failed to load cash movement context.");
+			return null;
 		} finally {
-			loading.value = false;
+			if (request === requestId) loading.value = false;
 		}
 	}
 
@@ -34,9 +46,10 @@ export function useCashMovement() {
 			searchText = "",
 		}: { movementType?: string; status?: string; searchText?: string } = {},
 	) {
+		const request = ++requestId;
 		loading.value = true;
 		try {
-			historyRows.value = await cashMovementService.getShiftMovements({
+			const rows = await cashMovementService.getShiftMovements({
 				pos_opening_shift: posOpeningShiftName,
 				movement_type: movementType,
 				status,
@@ -44,9 +57,11 @@ export function useCashMovement() {
 				limit_start: 0,
 				limit_page_length: 200,
 			});
-			return historyRows.value;
+			if (request === requestId) historyRows.value = rows;
+		} catch (err: any) {
+			if (request === requestId) error.value = err?.message || __("Failed to load cash movement history.");
 		} finally {
-			loading.value = false;
+			if (request === requestId) loading.value = false;
 		}
 	}
 
@@ -134,6 +149,7 @@ export function useCashMovement() {
 		context,
 		historyRows,
 		error,
+		resetScope,
 		loadContext,
 		loadHistory,
 		submitMovement,

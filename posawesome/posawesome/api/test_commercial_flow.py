@@ -3,6 +3,7 @@ import pathlib
 import sys
 import types
 import unittest
+from unittest.mock import Mock, patch
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 
@@ -19,7 +20,13 @@ class FakeDoc:
     def as_dict(self):
         return dict(self.__dict__)
 
+    def check_permission(self, permission_type):
+        if permission_type == "read" and getattr(self, "deny_read", False):
+            raise PermissionError("Source read denied")
+
     def save(self, *args, **kwargs):
+        if kwargs.get("ignore_permissions") or self.flags.ignore_permissions:
+            raise AssertionError("Save must enforce normal document permissions")
         self.saved = True
 
     def submit(self):
@@ -58,6 +65,7 @@ def _install_stubs():
 
     frappe_utils = types.ModuleType("frappe.utils")
     frappe_utils.cint = lambda value: int(value or 0)
+    frappe_utils.flt = lambda value: float(value or 0)
     sys.modules["frappe.utils"] = frappe_utils
 
     tax_contracts_name = "posawesome.posawesome.api.tax_contracts"
@@ -333,6 +341,96 @@ class TestCommercialFlowApi(unittest.TestCase):
         self.assertEqual(result["result"]["name"], "DN-0001")
         self.assertEqual(result["result"]["docstatus"], 1)
         self.assertEqual(result["flow_context"]["fulfillment_mode"], "delivery")
+
+    def test_workspace_dispatch_search_uses_profile_scope_and_bounded_page(self):
+        profile = {"company": "Authorized Company", "currency": "PKR"}
+        access = types.SimpleNamespace(get_authorized_pos_profile=Mock(return_value=profile))
+        search = Mock(return_value=[{"name": f"SO-{index}", "docstatus": 1} for index in range(31)])
+        with (
+            patch.dict(sys.modules, {"posawesome.posawesome.api.pos_access": access}),
+            patch.object(self.module, "search_orders", search),
+        ):
+            result = self.module.search_sales_workspace_documents(
+                "order", pos_profile="Main POS", search=" Acme ", page=2, pending_dispatch=1
+            )
+        access.get_authorized_pos_profile.assert_called_once_with("Main POS")
+        search.assert_called_once_with(
+            company="Authorized Company", currency="PKR", order_name="Acme",
+            pending_dispatch=1, include_billed=1, limit_start=60, limit_page_length=31,
+        )
+        self.assertTrue(result["has_more"])
+        self.assertEqual(len(result["rows"]), 30)
+
+    def test_denied_source_cannot_be_prepared_or_dispatched(self):
+        with patch.object(self.frappe, "get_doc", return_value=FakeDoc(deny_read=True)):
+            for operation in (
+                self.module.prepare_document_flow_action, self.module.commit_document_flow_action
+            ):
+                with self.subTest(operation=operation.__name__), self.assertRaises(PermissionError):
+                    operation("order_to_delivery_note", "Sales Order", "SO-1")
+
+    def test_workspace_mapper_returns_unsaved_draft_and_rechecks_scope_and_create(self):
+        profile = {"company": "Authorized Company", "currency": "PKR"}
+        access = types.SimpleNamespace(get_authorized_pos_profile=Mock(return_value=profile))
+        source = FakeDoc(
+            name="SO-1", docstatus=1, company="Authorized Company", currency="PKR", per_delivered=50
+        )
+        draft = FakeDoc(doctype="Delivery Note", docstatus=0, items=[{"item_code": "TEST"}])
+        mapper = Mock(return_value=draft)
+        has_permission = Mock(return_value=True)
+        with (
+            patch.dict(sys.modules, {"posawesome.posawesome.api.pos_access": access}),
+            patch.object(self.frappe, "flags", {"args": {"action": "order_to_delivery_note", "pos_profile": "POS"}}),
+            patch.object(self.frappe, "get_doc", return_value=source),
+            patch.object(self.frappe, "has_permission", has_permission),
+            patch.object(self.module, "_get_mapping_functions", return_value={"order_to_delivery_note": mapper}),
+            patch.object(self.frappe, "throw", side_effect=PermissionError),
+        ):
+            self.assertIs(self.module.map_sales_workspace_document("SO-1"), draft)
+            has_permission.return_value = False
+            with self.assertRaises(PermissionError):
+                self.module.map_sales_workspace_document("SO-1")
+            has_permission.return_value = True
+            source.company = "Different Company"
+            with self.assertRaises(PermissionError):
+                self.module.map_sales_workspace_document("SO-1")
+        mapper.assert_called_once_with("SO-1")
+        self.assertFalse(hasattr(draft, "saved"))
+
+    def test_workspace_invoice_preparation_uses_canonical_mode_and_validates_the_shift(self):
+        profile = {
+            "name": "POS-A", "company": "Test Company", "currency": "PKR",
+            "create_pos_invoice_instead_of_sales_invoice": 1,
+            "custom_allow_select_sales_order": 1,
+        }
+        source = FakeDoc(
+            doctype="Sales Order", name="SO-1", docstatus=1, company="Test Company", currency="PKR"
+        )
+        access = types.SimpleNamespace(get_authorized_pos_profile=Mock(return_value=profile))
+        opening = Mock()
+        cashier = Mock(return_value="verified-cashier")
+        prepare = Mock(return_value={"prepared_doc": {"items": [{"item_code": "TEST-ITEM"}]}})
+        with (
+            patch.dict(sys.modules, {
+                "posawesome.posawesome.api.pos_access": access,
+                "posawesome.posawesome.api.invoice_processing.creation": types.SimpleNamespace(
+                    _validate_invoice_opening_shift=opening,
+                ),
+                "posawesome.posawesome.api.terminal_state": types.SimpleNamespace(
+                    get_active_terminal_cashier=cashier,
+                ),
+            }),
+            patch.object(self.frappe, "get_doc", return_value=source),
+            patch.object(self.module, "prepare_document_flow_action", prepare),
+        ):
+            result = self.module.prepare_workspace_invoice("order_to_invoice", "SO-1", "POS-A", "OPEN-1")
+            opening.assert_called_once_with(profile, {"posa_pos_opening_shift": "OPEN-1"}, required=True)
+            cashier.assert_called_once_with("POS-A")
+            self.assertTrue(result["prepared_doc"]["items"])
+            opening.side_effect = PermissionError
+            with self.assertRaises(PermissionError):
+                self.module.prepare_workspace_invoice("order_to_invoice", "SO-1", "POS-A", "CLOSED-1")
+        prepare.assert_called_once_with("order_to_invoice", "Sales Order", "SO-1", "POS Invoice")
 
     def test_as_dict_ignores_non_callable_as_dict_attribute(self):
         row = {"name": "DN-0002", "as_dict": None, "docstatus": 1}

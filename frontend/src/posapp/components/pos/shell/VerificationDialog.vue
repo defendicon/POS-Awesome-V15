@@ -50,7 +50,11 @@
 					</v-col>
 				</v-row>
 
-				<v-list v-if="logs.length" density="compact" class="border rounded" max-height="300" style="overflow-y: auto;">
+				<v-alert v-if="historyError" type="error" density="compact" variant="tonal">
+					{{ __("Unable to load barcode print history") }}
+				</v-alert>
+				<v-progress-linear v-else-if="historyLoading" indeterminate />
+				<v-list v-else-if="logs.length" density="compact" class="border rounded" max-height="300" style="overflow-y: auto;">
 					<v-list-item v-for="log in logs" :key="log.name" density="compact">
 						<template v-slot:prepend>
 							<v-chip
@@ -143,6 +147,7 @@ interface ScanResult {
 
 const props = defineProps<{
 	modelValue: boolean;
+	posProfile?: string;
 }>();
 
 const emit = defineEmits<{
@@ -156,6 +161,9 @@ const logs = ref<PrintLogEntry[]>([]);
 const stats = ref<{ total: number; verified: number; mismatch: number; unverified: number; failed: number } | null>(null);
 const lastScanResult = ref<ScanResult | null>(null);
 const filterStatus = ref("Unverified");
+const historyError = ref(false);
+const historyLoading = ref(false);
+let historyRequest = 0;
 let focusInterval: ReturnType<typeof setInterval> | undefined;
 
 const maintainFocus = () => {
@@ -165,10 +173,17 @@ const maintainFocus = () => {
 };
 
 const refreshLogs = async () => {
+	const profile = props.posProfile;
+	const request = ++historyRequest;
+	historyLoading.value = true;
+	historyError.value = false;
+	logs.value = [];
+	stats.value = null;
 	try {
 		const res = await frappe.call({
 			method: "posawesome.posawesome.api.barcode_print_log.get_print_logs",
 			args: {
+				pos_profile: profile,
 				filters: {
 					date: frappe.datetime.get_today(),
 					user: frappe.session.user,
@@ -178,16 +193,19 @@ const refreshLogs = async () => {
 			},
 			silent: true,
 		});
+		if (request !== historyRequest) return;
 		logs.value = res.message?.logs || [];
 		stats.value = res.message?.stats || null;
 	} catch {
-		// silent
+		if (request === historyRequest) historyError.value = true;
+	} finally {
+		if (request === historyRequest) historyLoading.value = false;
 	}
 };
 
 const processScan = async () => {
 	const scanned = (scannedInput.value || "").trim();
-	if (!scanned) return;
+	if (!scanned || historyLoading.value || historyError.value) return;
 
 	try {
 		const existing = logs.value.find(
@@ -200,11 +218,20 @@ const processScan = async () => {
 				message: __("Already verified: {0}", [scanned]),
 			};
 		} else if (existing) {
-			await frappe.call({
+			const response = await frappe.call({
 				method: "posawesome.posawesome.api.barcode_print_log.verify_barcode",
-				args: { log_id: existing.name, scanned_barcode: scanned, status: "Verified" },
+				args: { log_id: existing.name, scanned_barcode: scanned },
 				silent: true,
 			});
+			if (response.message?.verification_status !== "Verified") {
+				lastScanResult.value = {
+					type: "error",
+					icon: "mdi-alert-circle",
+					message: __("The saved barcode did not match the scan."),
+				};
+				await refreshLogs();
+				return;
+			}
 			lastScanResult.value = {
 				type: "success",
 				icon: "mdi-check-circle",
@@ -237,6 +264,10 @@ const processScan = async () => {
 	scannedInput.value = "";
 	maintainFocus();
 };
+
+watch(() => props.posProfile, () => {
+	if (dialog.value) void refreshLogs();
+});
 
 watch(dialog, (v) => {
 	emit("update:modelValue", v);

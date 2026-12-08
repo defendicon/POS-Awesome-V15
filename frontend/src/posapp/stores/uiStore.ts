@@ -34,6 +34,13 @@ import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import type { POSProfile } from "../types/models";
 
+export interface PendingSalesConversion {
+  action: "quote_to_invoice" | "order_to_invoice" | "delivery_to_invoice";
+  name: string;
+  profile: string;
+  company: string;
+}
+
 export const useUIStore = defineStore("ui", () => {
   // Loading Overlay State
   const isLoading = ref(false);
@@ -89,6 +96,8 @@ export const useUIStore = defineStore("ui", () => {
     invoiceManagementDraftSource.value = "invoice";
     invoiceManagementCustomer.value = "";
   };
+
+  const pendingSalesConversion = ref<PendingSalesConversion | null>(null);
 
   const paymentRouteTarget = ref<any | null>(null);
 
@@ -300,6 +309,7 @@ export const useUIStore = defineStore("ui", () => {
     invoiceManagementTargetTab,
     invoiceManagementDraftSource,
     invoiceManagementCustomer,
+    pendingSalesConversion,
     paymentRouteTarget,
     setActiveView,
     openPaymentDialog,

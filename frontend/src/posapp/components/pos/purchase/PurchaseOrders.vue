@@ -58,6 +58,7 @@
 						<PurchaseItemsTable
 							:headers="itemHeaders"
 							:items="purchaseItems"
+							:pending-receipts="pendingReceiptQuantities"
 							:currencySymbol="currencySymbol(priceListCurrency || supplierCurrency)"
 							:receiveNow="receiveNow"
 							:formatCurrency="formatCurrency"
@@ -67,6 +68,7 @@
 							@update-rate="({ item, value }) => updateItemRate(item, value)"
 							@update-received-qty="({ item, value }) => updateItemReceivedQty(item, value)"
 							@remove-item="removeItem"
+							@compare-suppliers="comparisonItem = $event"
 						/>
 
 						<v-alert v-if="errorMessage" type="error" density="compact" class="mt-4">
@@ -170,6 +172,12 @@
 			:warehouse-options="warehouseOptions"
 		/>
 
+		<PurchaseSupplierComparison
+			:item="comparisonItem"
+			:profile="pos_profile?.name"
+			@close="comparisonItem = null"
+		/>
+
 		<!-- Supplier Dialog -->
 		<SupplierDialog
 			v-model="supplierDialog"
@@ -182,6 +190,7 @@
 </template>
 
 <script>
+import api from "../../../services/api";
 import format, { normalizeDateForBackend } from "../../../format";
 import { useUIStore } from "../../../stores/uiStore.js";
 import { getOpeningStorage } from "../../../../offline/index";
@@ -195,6 +204,7 @@ import PurchaseManagementDialog from "./PurchaseManagementDialog.vue";
 import SupplierDialog from "../dialogs/purchase/SupplierDialog.vue";
 import PurchaseHeader from "./PurchaseHeader.vue";
 import PurchaseItemsTable from "./PurchaseItemsTable.vue";
+import PurchaseSupplierComparison from "./PurchaseSupplierComparison.vue";
 import { computed, ref, watch, onMounted, onBeforeUnmount, inject } from "vue";
 import {
 	extractPurchaseServerError,
@@ -211,6 +221,7 @@ export default {
 		SupplierDialog,
 		PurchaseHeader,
 		PurchaseItemsTable,
+		PurchaseSupplierComparison,
 	},
 	setup() {
 		const uiStore = useUIStore();
@@ -254,7 +265,31 @@ export default {
 		const supplierLoading = ref(false);
 		const supplierDialog = ref(false);
 		const draftDialog = ref(false);
+		const pendingReceiptQuantities = ref({});
+		const pendingItemCodes = computed(() =>
+			JSON.stringify([...new Set(purchaseItems.value.map((item) => item.item_code).filter(Boolean))].sort()),
+		);
+		watch(
+			[pendingItemCodes, () => warehouse.value || pos_profile.value?.warehouse, () => pos_profile.value?.name],
+			async ([codes, destination, profile], _previous, onCleanup) => {
+				let current = true;
+				onCleanup(() => { current = false; });
+				pendingReceiptQuantities.value = {};
+				if (codes === "[]" || !destination || !profile) return;
+				try {
+					const quantities = await api.call(
+						"posawesome.posawesome.api.purchase_orders.get_pending_purchase_receipt_quantities",
+						{ item_codes: codes, warehouse: destination, pos_profile: profile },
+					);
+					if (current) pendingReceiptQuantities.value = quantities || {};
+				} catch (error) {
+					if (current) console.warn("Unable to load pending purchase receipts", error);
+				}
+			},
+		);
+
 		const managementDialog = ref(false);
+		const comparisonItem = ref(null);
 		const draftSaveLoading = ref(false);
 		const paymentDialog = ref(false);
 		const supplierGroups = ref([]);
@@ -519,12 +554,6 @@ export default {
 				};
 			});
 
-			if (draft.supplier) {
-				const info = await fetchSupplierInfo(draft.supplier);
-				if (info?.buying_price_list) {
-					await itemsStore.updatePriceList(info.buying_price_list);
-				}
-			}
 
 			toastStore.show({ title: __("Purchase Order draft loaded"), color: "success" });
 		};
@@ -577,21 +606,30 @@ export default {
 				},
 				{ immediate: true },
 			);
-			watch(supplier, async (val) => {
-				if (val) {
+			watch([supplier, () => pos_profile.value?.name, () => pos_profile.value?.company],
+				async ([val], _previous, onCleanup) => {
+					let current = true;
+					onCleanup(() => { current = false; });
+					if (!val) {
+						await fetchSupplierInfo(null);
+						if (!current || supplier.value) return;
+						supplierCurrency.value = pos_profile.value?.currency || null;
+						eventBus?.emit?.("update_buying_price_list", null);
+						return;
+					}
+
 					const info = await fetchSupplierInfo(val);
+					if (!current || supplier.value !== val) return;
 					if (info?.buying_price_list) {
 						await itemsStore.updatePriceList(info.buying_price_list);
 					}
+					if (!current || supplier.value !== val) return;
 					eventBus?.emit?.("update_buying_price_list", {
 						price_list: info?.buying_price_list || null,
 						supplier: val,
 					});
-				} else {
-					supplierCurrency.value = pos_profile.value.currency;
-					eventBus?.emit?.("update_buying_price_list", null);
-				}
-			});
+				},
+			);
 
 			try {
 				const { message } = await frappe.call({
@@ -651,6 +689,8 @@ export default {
 			warehouseLoading,
 			draftDialog,
 			managementDialog,
+			pendingReceiptQuantities,
+			comparisonItem,
 			handleSupplierSearch,
 			handleSupplierCreated,
 			openPaymentDialog,

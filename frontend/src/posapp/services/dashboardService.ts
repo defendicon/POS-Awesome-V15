@@ -343,6 +343,11 @@ export interface TaxChargesDayRow {
 }
 
 export interface DashboardResponse {
+	company_payment_metrics?: WorkspaceDocumentMetric[];
+	company_currency?: string;
+	cash_shift_metrics?: WorkspaceDocumentMetric[];
+	company_aging_reports?: Array<{ name: string; filters: { company: string; report_date: string } }>;
+
 	enabled: boolean;
 	profile?: string;
 	scope?: "all" | "current" | "specific";
@@ -687,6 +692,7 @@ export interface DashboardResponse {
 		low_stock_threshold: number;
 	};
 	supplier_overview: {
+		available?: boolean;
 		summary?: SupplierOverviewSummary;
 		purchase_summary: SupplierSummaryRow[];
 		risk_suppliers?: SupplierSummaryRow[];
@@ -732,5 +738,38 @@ export function fetchDashboardData(args: DashboardRequest = {}) {
 	return api.call<DashboardResponse>(
 		"posawesome.posawesome.api.dashboard.get_dashboard_data",
 		args,
+	);
+}
+
+export interface WorkspaceDrilldown {
+	doctype: string;
+	filters: Record<string, string | number | readonly [string, string | number | string[]]>;
+}
+
+export interface WorkspaceDocumentMetric extends WorkspaceDrilldown {
+	label: string;
+	count: number;
+	amount?: number;
+}
+
+export type WorkspaceDashboardResponse = { enabled: false } | {
+	enabled: true;
+	company: string;
+	profile: string;
+	currency: string;
+	today: string;
+	sales: SalesSummaryPayload | null;
+	sales_links: WorkspaceDrilldown[];
+	drafts: WorkspaceDocumentMetric[];
+	company_metrics: WorkspaceDocumentMetric[];
+	low_stock_threshold: number;
+	low_stock: LowStockItem[] | null;
+};
+
+export function fetchWorkspaceDashboard(posProfile: string | undefined, signal: AbortSignal) {
+	return api.call<WorkspaceDashboardResponse>(
+		"posawesome.posawesome.api.dashboard.get_workspace_dashboard",
+		{ pos_profile: posProfile },
+		{ type: "GET", signal },
 	);
 }

@@ -13,6 +13,30 @@ Codex must check this file before changing any related feature.
 - Preferences remain browser-local and scoped to the existing cashier/profile/view keys. No layout preference enters invoice, offline outbox, printing or report payloads.
 - Motion must respect reduced-motion preferences and must never delay live pointer resizing. Automatic narrow-screen layouts remain responsive; explicit card widths can still be edited on narrow POS panes.
 
+## Sales Workspace Contract
+
+- The submitted-invoice workspace uses one server-authorized POS Profile and its company. The invoice query honors Frappe document read permissions and limits each page to 30 results.
+- Sales Invoice and POS Invoice searches use the existing submitted-invoice query and item previews. The compact preview opens the ERPNext document using its original identity.
+- A preview item opens paginated sales history for the authorized profile and company. The shared history query applies Frappe document match conditions to both rows and summary. The POS cart retains its existing company history scope.
+- Orders, customer quotations, pending dispatch, and submitted deliveries awaiting billing reuse the commercial document sources. Their company and currency come from the authorized POS Profile. The pending dispatch queue uses delivery progress and includes orders already billed.
+- The workspace provides previews and links to ERPNext documents. Submitted receipts use the same profile-aware browser/QZ print flow as POS Invoice Management. Raw receipt printing loads the saved server document. POS remains the entry for new sales, returns, and corrections.
+- Sales Documents can open a draft Sales Order from a quotation or a draft Delivery Note from an order in ERPNext. Each mapping rechecks source read access, company, currency, document state, and target creation rights. ERPNext handles draft review, save, and submission.
+- Eligible commercial documents can hand off invoice preparation to POS. Navigation carries only the source identity in memory. A cashier explicitly prepares the invoice after cart recovery in the matching profile, with an empty cart and an unlocked open shift. The server validates the profile's source setting and chooses its configured invoice type.
+- Commercial conversions require source read access. Delivery Note creation and submission retain ERPNext target permissions. Quotation submission uses the selected source quotation.
+
+## Payment History Contract
+
+- PayView requests history for the selected customer, supplier or employee. The server uses the authorized POS Profile's company, checks party read access, and queries Payment Entries with Frappe document permissions.
+- History shows submitted and cancelled Payment Entries with the original paid-from and paid-to currencies. Submitted rows reuse PayView receipt printing and each row opens the ERPNext document.
+- The Journal Entries view matches the selected party on the journal's account rows and uses the same company and parent document permissions. The Party Statement shortcut opens ERPNext General Ledger filtered to that party and company when report access is available. Document links leave cancellation and amendment to ERPNext.
+- Browsing history does not alter payment amounts, allocations, reconciliation, or the current payment form.
+
+## Workspace Dashboard Contract
+
+- Dashboard access uses the existing authorized POS Profile and active terminal supervisor checks. Today's sales use a permission-aware sum of company-currency invoice totals with the same filters as the linked lists. The tile shows Unavailable if no invoice source can be read. Sales and draft links carry the profile, company and relevant date or document status.
+- Company-wide receipts, outgoing payments, outstanding invoice counts and pending order counts require the existing manager scope and profile setting. The drill-down uses the same filters as the permission-aware aggregate.
+- Low-stock rows require a readable profile warehouse in the same company and readable items. The device sync count and review action reuse the existing offline invoice queue.
+
 ---
 
 ## 1. Pricing Contract
@@ -341,3 +365,197 @@ Rules:
 - An in-progress online exchange must survive a same-tab refresh without changing cashier, POS Profile, company, or opening shift scope.
 - A lost submit response must recover the completed exchange by client request ID instead of creating another return or replacement invoice.
 - Persisted exchange state must be cleared when the exchange finishes, is cancelled, expires, or belongs to a different cashier/POS scope.
+
+### Purchase Management read access
+
+Purchase history resolves the authorized purchase-enabled POS Profile and its
+company. Order lists and detail checks use Frappe read permissions. Related
+receipt and invoice links use Frappe list permissions. The payable display
+requires complete read access to the related invoices and advances and shows
+Unavailable when that amount cannot be determined from permitted records.
+
+### Barcode label audit and verification
+
+Label audit writes use the authorized POS Profile, its company, and the
+authenticated operator. The barcode verification dialog uses the active
+profile. History and statistics show that operator's scoped logs. Verification
+checks the stored log scope and compares the submitted scan with the saved
+barcode. Browser, QZ HTML, and raw output continue using the existing print
+pipeline.
+
+### Cash Movement shift context
+
+The cash movement view clears previously loaded context and cash history when
+the profile or opening shift changes. Responses started under the previous
+scope cannot restore those records. The current shift is required for the
+existing posting and reversal workflow, and the device sync queue remains
+available for review after a scope change.
+
+Cash & Shift history reads native submitted opening and closing records under
+the authorized POS Profile and company. Operators see their own shifts;
+profile managers can see other shifts where Frappe grants read access.
+Closing links and totals require read access to the closing record. Totals
+use company currency. Viewing history does not require an active shift.
+
+### Document-sourced labels
+
+Barcode Printing can import accepted items from readable submitted Purchase
+Receipts in the authorized POS Profile company. Returns are excluded. Receipt
+labels match the barcode to the receipt UOM, allowing an unqualified barcode
+for the stock UOM. The import preview accepts positive whole label counts and
+retains the source document, warehouse, and available row batch. The existing
+queue, serialization, and print pipeline handle output. Sales Order, Delivery
+Note, and BOM imports use the same profile scope and native read permissions.
+
+Purchase item rate hints resolve the same authorized purchase-enabled profile
+and company as purchase history. Supplier price hints use readable Item
+Prices for the selected supplier or shared prices in its buying price list.
+Invoice hints use submitted, readable invoices in that company. The frontend
+keys rate hints by profile, company and supplier, and ignores stale responses
+after a scope change.
+
+Purchase lines offer a read-only supplier comparison for the selected item.
+The comparison reuses the last-invoice query and applies the same company and
+invoice permissions, plus Item read permission. It returns up to 50 recent
+supplier, UOM, and currency combinations from submitted non-return invoices,
+with the latest rate and source invoice for each. It does not convert rates
+or apply them to the purchase draft.
+
+### Company aging reports
+
+The Finance report tab links to native Accounts Receivable and Accounts
+Payable for an authorized company-wide reports scope. Each link requires
+the corresponding enabled Report and native report access. The link passes
+the authorized company and the selected period end as the aging date. Native
+ERPNext executes the report and applies its own export permissions.
+
+Purchase Management can prepare native Purchase Returns and Debit Notes from
+linked submitted receipts and invoices. It checks read access to the source,
+create access for the return document type, and the purchase-enabled profile
+company. ERPNext calculates remaining return quantities and opens an unsaved
+Desk draft for review. The workspace action does not post stock or accounting.
+
+Company-wide Sales reports show submitted Payment Entry receipts and outgoing
+payments for the selected period. Counts and company-currency amounts use
+the same permission-aware query and filters as the operational Dashboard.
+The links open the corresponding ERPNext Payment Entry lists, whose native
+permissions also govern exports. POS tender and invoice payment analytics
+remain separate.
+
+Selected purchase lines show pending receipt quantities for the chosen
+destination warehouse. The query applies native Purchase Order read
+permissions and the authorized profile company. It sums the remaining
+quantity from submitted open order lines using the stored stock-unit
+conversion factor, excluding supplier-delivered lines. These quantities
+are informational and do not change receipt or inventory calculations.
+
+The Finance tab reports submitted expenses, deposits, opening shifts and
+closing shifts for the selected month and authorized POS Profiles. Native
+document read permissions apply to each aggregate. Expense and deposit
+totals use the company currency. Each metric opens the same company,
+profile, date and document-status filters in Desk.
+
+Purchase writes resolve the assigned server-side POS Profile and company
+before reading or changing transaction records. The existing feature flags
+still control delegated purchase actions. Updating an existing draft
+requires native write access. Follow-up actions require native read access
+to the submitted order, and invoice payment references must match the same
+company and supplier and be readable. The standard ERPNext posting sequence
+remains authoritative.
+
+Purchase Management applies the pending receipt and pending bill predicates
+before querying a page. It pages in modification and document-name order,
+and cancels superseded results when the active tab or profile changes.
+Payable summaries cover the displayed page and group known amounts by
+document currency.
+
+Purchase Management distinguishes an unbilled order from a fully settled
+linked invoice. It uses a purchase-order advance reference only when there
+are no submitted linked invoices for the same company and supplier.
+An invoiced order with no positive outstanding amount rejects the payment
+action before creating a Payment Entry.
+
+Purchase supplier metadata is applied only while the requested supplier,
+POS Profile and company still match the active draft. Draft restoration
+uses the same supplier lookup as manual selection.
+
+Purchase item and supplier lookup uses native list permissions. UOM
+details are fetched only for visible items. The shared supplier lookup
+also applies these permissions when called from Payments.
+
+The Dashboard low-stock preview applies native Item match conditions before
+limiting the results. Warehouse read access and profile-company validation
+are required before querying stock.
+
+Supplier invoice analytics require company-wide Reports scope and native
+Purchase Invoice read access. Totals, supplier rankings, and daily trends
+all apply the same Purchase Invoice match conditions.
+
+Detailed Reports invoice queries apply native invoice read permissions
+before aggregating across the selected company and profiles. Consolidated
+POS invoices retain the existing exclusion from invoice totals.
+
+Stock movement reporting aggregates ledger rows only from readable
+warehouses in the selected company and profile scope. Native Stock Ledger
+Entry and Item read conditions apply before aggregation. Stock Entry purpose
+and Item labels use native list permissions.
+
+Inventory Status and reorder suggestions derive stock totals from readable
+company warehouses and apply native Item and Bin restrictions before summing.
+Stock Movement shares the warehouse authorization helper.
+
+Sales summaries scope opening balances and closing snapshots to readable
+shift documents. Branch stock totals use readable warehouses, Items, and
+Bins within the report company.
+
+Dashboard and detailed Reports share the low-stock query. It resolves
+readable warehouses in the report company and applies Item and Bin read
+conditions before sorting and limiting the results.
+
+Reorder suggestions show the first readable supplier in the existing
+preference order. A suggestion remains visible when no supplier can be read.
+
+The Reports profile selector and profile-scoped aggregates use enabled POS
+Profiles returned by Frappe's permission-aware list in the authorized company.
+
+Sales Documents clears previous results, pagination and authorized receipt
+context before loading another query or POS Profile.
+
+Payment History distinguishes an empty list from missing Payment Entry read
+permission. Journal history and statement permissions are checked separately.
+
+Purchase Management marks the payable total unavailable when linked invoice
+currencies do not match the order currency. An invoice in a different
+currency must be paid through native ERPNext Payment Entry.
+
+Before creating any simplified purchase payment, the server checks that
+all referenced documents, the supplier payable account and the selected
+tender accounts use one currency. Cross-currency payments use native
+ERPNext Payment Entry.
+
+Purchase invoice settlement credits the payable account recorded on the
+invoice. Order advances use the supplier account for the company. Invoices
+with different payable accounts are settled through native Payment Entry.
+
+Purchase submission and Purchase Management share settlement reference
+selection and tender capping. The cap uses current invoice balances or the
+unbilled order balance after existing advances.
+
+Purchase submission and management check positive tenders against the
+server-loaded POS Profile payment methods before document processing.
+
+Workspace purchase settlement locks the Purchase Order and uses locking
+reads of existing invoice references and advances before capping tenders.
+The surrounding ERPNext transaction owns commit and rollback.
+
+Purchase settlement revalidates submitted status and company after locking
+the order. Closed, cancelled and held orders are unavailable for workspace
+settlement.
+
+Workspace receipt and invoice follow-ups share the purchase order lock and
+status check. Billing uses current billed line quantities while previews
+continue to use ordinary reads.
+
+Purchase Management uses server-provided follow-up eligibility for Receive,
+Bill and Payment actions. Held orders remain visible in All and are
+excluded before paging actionable orders.

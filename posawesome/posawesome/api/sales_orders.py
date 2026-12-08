@@ -5,7 +5,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import cint, flt, getdate, nowdate
 
 from posawesome.posawesome.api.payment_entry import create_payment_entry
 from posawesome.posawesome.api.pos_access import (
@@ -23,14 +23,26 @@ def _payment_entry_job(order_name, payments):
 
 
 @frappe.whitelist()
-def search_orders(company, currency, order_name=None):
+def search_orders(
+    company, currency, order_name=None, limit_start=0, limit_page_length=0, pending_dispatch=0, include_billed=0
+):
     filters = {
         "billing_status": ["in", ["Not Billed", "Partly Billed"]],
         "docstatus": 1,
         "company": company,
         "currency": currency,
     }
-    if order_name:
+    if cint(include_billed) or cint(pending_dispatch):
+        del filters["billing_status"]
+    if cint(pending_dispatch):
+        filters["per_delivered"] = ["<", 100]
+        filters["status"] = ["not in", ["Closed", "Cancelled", "On Hold", "Completed"]]
+    query_options = {}
+    if order_name and cint(include_billed):
+        query_options["or_filters"] = [
+            [field, "like", f"%{order_name}%"] for field in ("name", "customer", "customer_name")
+        ]
+    elif order_name:
         filters["name"] = ["like", f"%{order_name}%"]
     orders_list = frappe.get_list(
         "Sales Order",
@@ -42,14 +54,18 @@ def search_orders(company, currency, order_name=None):
             "customer_name",
             "currency",
             "grand_total",
+            "per_delivered",
+            "per_billed",
             "status",
             "docstatus",
             "owner",
             "modified",
             "modified_by",
         ],
-        limit_page_length=0,
-        order_by="modified desc",
+        limit_start=max(cint(limit_start), 0),
+        limit_page_length=max(cint(limit_page_length), 0),
+        order_by="modified desc, name desc",
+        **query_options,
     )
     return orders_list
 

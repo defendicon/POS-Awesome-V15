@@ -94,6 +94,8 @@ def search_quotations(
     quotation_name=None,
     include_draft=1,
     include_submitted=1,
+    limit_start=0,
+    limit_page_length=0,
 ):
     docstatus_filters = []
     if int(include_draft or 0):
@@ -139,8 +141,9 @@ def search_quotations(
             "modified",
             "modified_by",
         ],
-        limit_page_length=0,
-        order_by="modified desc",
+        limit_start=max(int(limit_start or 0), 0),
+        limit_page_length=max(int(limit_page_length or 0), 0),
+        order_by="modified desc, name desc",
     )
 
     return [_normalize_quotation_row(dict(row)) for row in quotations]

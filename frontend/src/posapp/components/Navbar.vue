@@ -16,7 +16,7 @@
 			:loading-message="loadingMessage"
 			@nav-click="handleNavClick"
 			@go-desk="goDesk"
-			@show-offline-invoices="showOfflineInvoices = true"
+			@show-offline-invoices="openOfflineInvoices"
 			@open-employee-switch="openEmployeeSwitch"
 		>
 			<!-- Slot for status indicator -->
@@ -542,6 +542,7 @@ export default {
 			this.eventBus.off("show_message");
 			this.eventBus.off("set_company", this.handleSetCompany);
 			this.eventBus.off("invoice_submission_failed", this.handleInvoiceSubmissionFailed);
+			this.eventBus.off("open_offline_invoices", this.openOfflineInvoices);
 			if (this.employeeSwitchHandler) {
 				this.eventBus.off("open_employee_switch", this.employeeSwitchHandler);
 			}
@@ -816,11 +817,15 @@ export default {
 			if (this.eventBus) {
 				this.eventBus.on("show_message", (data) => this.toastStore.show(data));
 				this.eventBus.on("invoice_submission_failed", this.handleInvoiceSubmissionFailed);
+				this.eventBus.on("open_offline_invoices", this.openOfflineInvoices);
 				this.employeeSwitchHandler = () => this.openEmployeeSwitch();
 				this.lockPosHandler = () => this.lockPosScreen();
 				this.eventBus.on("open_employee_switch", this.employeeSwitchHandler);
 				this.eventBus.on("lock_pos_screen", this.lockPosHandler);
 			}
+		},
+		openOfflineInvoices() {
+			this.showOfflineInvoices = true;
 		},
 		handleNavClick() {
 			if (this.dockedNavigation) {

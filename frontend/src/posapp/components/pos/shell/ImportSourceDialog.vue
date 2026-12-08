@@ -9,12 +9,13 @@
 				<v-tabs v-model="activeTab" class="mb-4">
 					<v-tab value="Sales Order">{{ __("Sales Order") }}</v-tab>
 					<v-tab value="Delivery Note">{{ __("Delivery Note") }}</v-tab>
+					<v-tab value="Purchase Receipt">{{ __("Purchase Receipt") }}</v-tab>
 					<v-tab value="BOM">{{ __("BOM") }}</v-tab>
 				</v-tabs>
 
 				<v-text-field
 					v-model="searchTerm"
-					:label="__('Search by name or customer')"
+					:label="__('Search by document or party')"
 					prepend-inner-icon="mdi-magnify"
 					density="compact"
 					variant="outlined"
@@ -33,7 +34,7 @@
 					>
 						<v-list-item-title>{{ doc.name }}</v-list-item-title>
 						<v-list-item-subtitle>
-							{{ doc.customer || doc.item }} &bull; {{ formatDate(doc.transaction_date || doc.posting_date) }}
+							{{ doc.customer || doc.supplier || doc.item }} &bull; {{ formatDate(doc.transaction_date || doc.posting_date) }}
 						</v-list-item-subtitle>
 						<template v-slot:append>
 							<v-chip size="small" :color="statusColor(doc.status)">{{ doc.status }}</v-chip>
@@ -53,6 +54,9 @@
 					hide-details
 				/>
 
+				<p v-if="activeTab === 'Purchase Receipt' && previewItems.length" class="text-caption mt-3">
+					{{ __("Receipt labels require a barcode for the received UOM and a whole label quantity.") }}
+				</p>
 				<v-data-table
 					v-if="previewItems.length"
 					:headers="previewHeaders"
@@ -83,11 +87,11 @@
 				<v-btn variant="text" @click="dialog = false">{{ __("Cancel") }}</v-btn>
 				<v-btn
 					color="primary"
-					:disabled="!previewItems.length"
+					:disabled="!importableItems.length"
 					:loading="importing"
 					@click="importItems"
 				>
-					{{ __("Import {0} Items", [previewItems.length]) }}
+					{{ __("Import {0} Items", [importableItems.length]) }}
 				</v-btn>
 			</v-card-actions>
 		</v-card>
@@ -102,6 +106,7 @@ declare const __: (_str: string, _args?: any[]) => string;
 
 const props = defineProps<{
 	modelValue: boolean;
+	posProfile?: string;
 }>();
 
 const emit = defineEmits<{
@@ -122,6 +127,12 @@ const documents = ref<any[]>([]);
 const selectedDoc = ref<any>(null);
 const previewItems = ref<any[]>([]);
 const bomForQty = ref(1);
+const importableItems = computed(() => previewItems.value.filter((item) =>
+	activeTab.value !== "Purchase Receipt" ||
+	(item.barcode && Number.isInteger(Number(item.qty)) && Number(item.qty) > 0),
+));
+let searchRequest = 0;
+let previewRequest = 0;
 
 const sourceTypeLabel = computed(() => {
 	const labels: Record<string, string> = {
@@ -142,6 +153,7 @@ const previewHeaders = [
 
 const searchDocuments = async () => {
 	if (!searchTerm.value.trim()) return;
+	const request = ++searchRequest;
 	searching.value = true;
 	try {
 		const { message } = await frappe.call({
@@ -149,29 +161,33 @@ const searchDocuments = async () => {
 			args: {
 				source_type: activeTab.value,
 				search_term: searchTerm.value,
+				pos_profile: props.posProfile,
 			},
 		});
-		documents.value = Array.isArray(message) ? message : [];
+		if (request === searchRequest) documents.value = Array.isArray(message) ? message : [];
 	} catch {
-		documents.value = [];
+		if (request === searchRequest) documents.value = [];
 	} finally {
-		searching.value = false;
+		if (request === searchRequest) searching.value = false;
 	}
 };
 
 const selectDocument = async (doc: any) => {
+	const request = ++previewRequest;
 	selectedDoc.value = doc;
+	previewItems.value = [];
 
 	const methodMap: Record<string, string> = {
 		"Sales Order": "get_sales_order_items",
 		"Delivery Note": "get_delivery_note_items",
+		"Purchase Receipt": "get_purchase_receipt_items",
 		BOM: "get_bom_items",
 	};
 
 	const method = methodMap[activeTab.value];
 	if (!method) return;
 
-	const args: Record<string, any> = { name: doc.name };
+	const args: Record<string, any> = { name: doc.name, pos_profile: props.posProfile };
 	if (activeTab.value === "BOM") {
 		args.bom = doc.name;
 		args.for_qty = bomForQty.value;
@@ -182,20 +198,21 @@ const selectDocument = async (doc: any) => {
 			method: `posawesome.posawesome.api.label_data_sources.${method}`,
 			args,
 		});
+		if (request !== previewRequest) return;
 		previewItems.value = (Array.isArray(message) ? message : []).map((item: any) => ({
 			...item,
 			_source_doc: doc.name,
 			_source_type: activeTab.value,
 		}));
 	} catch {
-		previewItems.value = [];
+		if (request === previewRequest) previewItems.value = [];
 	}
 };
 
 const importItems = () => {
 	importing.value = true;
 	try {
-		emit("import", previewItems.value);
+		emit("import", importableItems.value);
 		dialog.value = false;
 	} finally {
 		importing.value = false;
@@ -212,7 +229,10 @@ watch(dialog, (val) => {
 	}
 });
 
-watch(activeTab, () => {
+watch([activeTab, () => props.posProfile, dialog], () => {
+	searchRequest++;
+	previewRequest++;
+	searching.value = false;
 	documents.value = [];
 	selectedDoc.value = null;
 	previewItems.value = [];

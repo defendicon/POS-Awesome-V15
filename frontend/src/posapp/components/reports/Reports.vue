@@ -98,6 +98,15 @@
 					/>
 				</template>
 
+				<ReportDocumentMetrics
+					v-if="activeDashboardTab === 'sales' && dashboardScope === 'all' && !loading && !errorMessage && companyPayments.length"
+					:title="__('Company Payment Entries')"
+					:metrics="companyPayments"
+					:currency="dashboardData.company_currency"
+					:format-money="formatMoneyInCurrency"
+					:format-quantity="formatQuantity"
+				/>
+
 				<PaymentBreakdownSection
 					v-if="activeDashboardTab === 'sales'"
 					:range-label="paymentReportRangeLabel"
@@ -140,6 +149,33 @@
 					:format-percent="formatPercent"
 					:format-days="formatDays"
 					:trend-progress="trendProgress"
+				/>
+
+				<v-card
+					v-if="activeDashboardTab === 'finance' && dashboardScope === 'all' && !loading && !errorMessage && agingReports.length"
+					class="my-3"
+					variant="outlined"
+				>
+					<v-card-title>{{ __("Company Aging Reports") }}</v-card-title>
+					<v-card-actions class="flex-wrap">
+						<v-btn
+							v-for="report in agingReports"
+							:key="report.name"
+							:href="agingReportUrl(report)"
+							append-icon="mdi-open-in-new"
+							color="primary"
+							variant="tonal"
+						>{{ __(report.name) }}</v-btn>
+					</v-card-actions>
+				</v-card>
+
+				<ReportDocumentMetrics
+					v-if="activeDashboardTab === 'finance' && !loading && !errorMessage && cashShiftMetrics.length"
+					:title="__('Cash Movements and Shifts')"
+					:metrics="cashShiftMetrics"
+					:currency="dashboardData.company_currency"
+					:format-money="formatMoneyInCurrency"
+					:format-quantity="formatQuantity"
 				/>
 
 				<FinanceSection
@@ -275,7 +311,12 @@
 					:urgency-color="urgencyColor"
 				/>
 
+				<v-alert v-if="activeDashboardTab === 'procurement' && dashboardData.supplier_overview?.available === false"
+					type="info" variant="tonal" density="compact">
+					{{ __("Supplier invoice analytics require company-wide scope and Purchase Invoice read access.") }}
+				</v-alert>
 				<SupplierPurchaseSection
+					v-if="dashboardData.supplier_overview?.available !== false"
 					v-show="activeDashboardTab === 'procurement'"
 					v-model:supplier-search="supplierSearch"
 					:loading="loading"
@@ -357,6 +398,7 @@ import {
 import BranchLocationSection from "./components/BranchLocationSection.vue";
 import CustomerReportSection from "./components/CustomerReportSection.vue";
 import DiscountVoidReturnSection from "./components/DiscountVoidReturnSection.vue";
+import ReportDocumentMetrics from "./components/ReportDocumentMetrics.vue";
 import DashboardHeader from "./components/DashboardHeader.vue";
 import DashboardTabs from "./components/DashboardTabs.vue";
 import FinanceSection from "./components/FinanceSection.vue";
@@ -451,6 +493,13 @@ const profileFilterItems = computed(() =>
 		value: profile.name,
 	})),
 );
+
+const companyPayments = computed(() => dashboardData.value.company_payment_metrics || []);
+const cashShiftMetrics = computed(() => dashboardData.value.cash_shift_metrics || []);
+const agingReports = computed(() => dashboardData.value.company_aging_reports || []);
+function agingReportUrl(report: NonNullable<DashboardResponse["company_aging_reports"]>[number]) {
+	return `/app/query-report/${encodeURIComponent(report.name)}?${new URLSearchParams(report.filters)}`;
+}
 
 const canRenderDashboard = computed(() => isPosSupervisor.value && isDashboardEnabledOnServer.value);
 const disabledReasonText = computed(() => {
@@ -1421,7 +1470,11 @@ function logDashboardError(error: any) {
 	console.groupEnd();
 }
 
+let dashboardRequestId = 0;
+
 function resetDashboardState() {
+	dashboardRequestId++;
+	loading.value = false;
 	dashboardData.value = createEmptyDashboard();
 	errorMessage.value = "";
 	isDashboardEnabledOnServer.value = true;
@@ -1434,6 +1487,7 @@ async function loadDashboard() {
 		return;
 	}
 
+	const request = ++dashboardRequestId;
 	loading.value = true;
 	errorMessage.value = "";
 	logDashboardRequest();
@@ -1462,6 +1516,7 @@ async function loadDashboard() {
 			fast_moving_page_size: fastMovingPageSize.value,
 			fast_moving_search: fastMovingSearch.value || undefined,
 		});
+		if (request !== dashboardRequestId) return;
 		logDashboardResponse(response);
 		dashboardData.value = mergeDashboardPayload(response);
 		if (response.date_context?.report_month) {
@@ -1486,10 +1541,11 @@ async function loadDashboard() {
 		}
 		lastUpdatedAt.value = new Date();
 	} catch (error: any) {
+		if (request !== dashboardRequestId) return;
 		logDashboardError(error);
 		errorMessage.value = error?.message || __("Failed to load dashboard data.");
 	} finally {
-		loading.value = false;
+		if (request === dashboardRequestId) loading.value = false;
 	}
 }
 
@@ -1508,7 +1564,7 @@ watch(
 watch(
 	() => profileName.value,
 	(newProfile, oldProfile) => {
-		if (!newProfile || newProfile === oldProfile) {
+		if (newProfile === oldProfile) {
 			return;
 		}
 		void loadDashboard();

@@ -46,6 +46,7 @@ declare global {
       user: string;
     };
     utils?: { is_rtl: () => boolean };
+    urllib: { get_base_url: () => string };
     realtime: {
       on: (event: string, callback: (...args: any[]) => void) => void;
       off: (event: string, callback?: (...args: any[]) => void) => void;

@@ -206,6 +206,7 @@ export function startCartRecovery(context: any) {
 		async () => {
 			const next = scope();
 			const run = ++version;
+			context.cartRecoveryReady = false;
 			context.cartRecoveryCandidates = [];
 			context.cartRecoveryBusy = false;
 			context.cartRecoveryMessage = "";
@@ -295,6 +296,7 @@ export function startCartRecovery(context: any) {
 			} finally {
 				if (run === version) {
 					paused = false;
+					context.cartRecoveryReady = true;
 					void refreshCandidates();
 				}
 			}

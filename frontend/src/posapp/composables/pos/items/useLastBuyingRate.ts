@@ -28,7 +28,7 @@ const unwrapValue = <T>(source: MaybeRefLike<T> | undefined): T | undefined => {
 };
 
 interface UseLastBuyingRateContext {
-	pos_profile?: MaybeRefLike<{ company?: string } | null>;
+	pos_profile?: MaybeRefLike<{ name?: string; company?: string } | null>;
 	supplier?: MaybeRefLike<any>;
 	displayedItems?: MaybeRefLike<Array<{ item_code?: string }>>;
 	show_last_buying_rate?: MaybeRefLike<boolean>;
@@ -40,6 +40,12 @@ export function useLastBuyingRate(context: UseLastBuyingRateContext = {}) {
 	const lastBuyingRates = ref<LastBuyingRatesMap>({});
 	const lastBuyingRateCache = new Map<string, LastBuyingRatesMap>();
 	const lastBuyingRateLoading = ref(false);
+	const displayedScope = ref("");
+	let requestId = 0;
+	const scopeKey = () => {
+		const profile = unwrapValue(pos_profile);
+		return JSON.stringify([profile?.name, profile?.company, unwrapValue(supplier) || null]);
+	};
 
 	const scheduler = debounce(() => {
 		fetchLastBuyingRates();
@@ -47,11 +53,13 @@ export function useLastBuyingRate(context: UseLastBuyingRateContext = {}) {
 
 	const getLastBuyingRate = (item: any): LastBuyingRate | null => {
 		if (!unwrapValue(show_last_buying_rate)) return null;
-		if (!item?.item_code) return null;
+		if (!item?.item_code || displayedScope.value !== scopeKey()) return null;
 		return lastBuyingRates.value[item.item_code] || null;
 	};
 
 	const fetchLastBuyingRates = async () => {
+		const request = ++requestId;
+		lastBuyingRateLoading.value = false;
 		if (!unwrapValue(show_last_buying_rate)) {
 			lastBuyingRates.value = {};
 			return;
@@ -70,13 +78,15 @@ export function useLastBuyingRate(context: UseLastBuyingRateContext = {}) {
 
 		if (itemCodes.length === 0) return;
 
-		const cacheKey = supplierVal ? `supplier:${supplierVal}` : "supplier:__all__";
+		const cacheKey = scopeKey();
+		const profile = unwrapValue(pos_profile);
 		const cached = lastBuyingRateCache.get(cacheKey);
 		if (cached) {
 			const missingCodes = itemCodes.filter(
 				(code: string) => !(code in cached),
 			);
 			if (missingCodes.length === 0) {
+				displayedScope.value = cacheKey;
 				lastBuyingRates.value = cached;
 				return;
 			}
@@ -84,23 +94,25 @@ export function useLastBuyingRate(context: UseLastBuyingRateContext = {}) {
 
 		lastBuyingRateLoading.value = true;
 		try {
-			const profile = unwrapValue(pos_profile);
 			const { message } = await frappe.call({
 				method: "posawesome.posawesome.api.purchase_orders.get_last_buying_rate",
 				args: {
 					supplier: supplierVal || null,
 					item_codes: JSON.stringify(itemCodes),
 					company: profile?.company || null,
+					pos_profile: profile?.name || null,
 				},
 			});
 
+			if (request !== requestId || cacheKey !== scopeKey()) return;
 			const merged = { ...(cached || {}), ...(message || {}) };
 			lastBuyingRateCache.set(cacheKey, merged);
+			displayedScope.value = cacheKey;
 			lastBuyingRates.value = merged;
 		} catch (e) {
 			console.error("Failed to fetch last buying rates", e);
 		} finally {
-			lastBuyingRateLoading.value = false;
+			if (request === requestId) lastBuyingRateLoading.value = false;
 		}
 	};
 
@@ -113,6 +125,9 @@ export function useLastBuyingRate(context: UseLastBuyingRateContext = {}) {
 	};
 
 	const clearLastBuyingRateCache = () => {
+		requestId++;
+		lastBuyingRateLoading.value = false;
+		displayedScope.value = "";
 		lastBuyingRateCache.clear();
 		lastBuyingRates.value = {};
 	};

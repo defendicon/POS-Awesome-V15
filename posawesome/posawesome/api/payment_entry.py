@@ -16,6 +16,7 @@ from posawesome.posawesome.api.payment_processing.utils import (
 )
 from posawesome.posawesome.api.payment_processing.data import (
     get_outstanding_invoices,
+    get_payment_history,
     get_unallocated_payments,
     get_available_pos_profiles,
     get_unreconciled_entries,

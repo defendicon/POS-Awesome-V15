@@ -544,6 +544,8 @@ def list_submitted_invoices(
     limit_page_length=0,
     pos_profile=None,
     company=None,
+    limit_start=0,
+    search=None,
 ):
     doctype = _normalize_doctype(doctype)
     filters = _loads(filters, {})
@@ -575,12 +577,22 @@ def list_submitted_invoices(
         metadata_fields.append("consolidated_invoice")
 
     requested_fields = list(dict.fromkeys([*fields, *metadata_fields]))
+    search_text = str(search or "").strip()[:100]
+    query_options = {}
+    if search_text:
+        query_options["or_filters"] = [
+            [fieldname, "like", f"%{search_text}%"]
+            for fieldname in ("name", "customer", "customer_name")
+        ]
+    if limit_start:
+        query_options["limit_start"] = max(cint(limit_start), 0)
     rows = frappe.get_list(
         doctype,
         filters=filters,
         fields=requested_fields,
         order_by=order_by,
         limit_page_length=cint(limit_page_length or 0),
+        **query_options,
     )
     attach_document_item_previews(rows, doctype)
     list_context = _build_list_metadata_context(doctype, rows)
@@ -589,6 +601,47 @@ def list_submitted_invoices(
         doc = frappe._dict(row)
         row.update(get_submitted_invoice_edit_metadata(doc, list_context=list_context))
     return rows
+
+
+@frappe.whitelist(methods=["GET"])
+def search_sales_workspace_invoices(doctype="Sales Invoice", pos_profile=None, search=None, page=0):
+    """Search submitted invoices in one authorized POS Profile and company."""
+    from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
+
+    profile = get_authorized_pos_profile(pos_profile)
+    company = profile.get("company")
+    if not company:
+        frappe.throw(_("The POS Profile must have a company."))
+    page = max(cint(page), 0)
+    page_size = 30
+    rows = list_submitted_invoices(
+        doctype=doctype,
+        fields=[
+            "name",
+            "customer",
+            "customer_name",
+            "posting_date",
+            "status",
+            "grand_total",
+            "outstanding_amount",
+            "currency",
+        ],
+        order_by="posting_date desc, posting_time desc, name desc",
+        limit_page_length=page_size + 1,
+        limit_start=page * page_size,
+        pos_profile=profile.get("name"),
+        company=company,
+        search=search,
+    )
+    print_fields = (
+        "name", "company", "print_format_for_online", "print_format", "letter_head",
+        "posa_silent_print", "posa_raw_printing", "posa_raw_print_width", "posa_qz_printer_name",
+    )
+    return {
+        "rows": rows[:page_size],
+        "has_more": len(rows) > page_size,
+        "receipt_profile": {field: profile.get(field) for field in print_fields},
+    }
 
 
 @frappe.whitelist()

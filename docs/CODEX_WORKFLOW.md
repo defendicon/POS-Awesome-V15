@@ -97,3 +97,8 @@ At the end, Codex must report:
 For the unified workspace, apply OWNER_SCOPE.md continuation policy. Run available relevant
 checks; record unavailable integration evidence in PENDING_VERIFICATION.md and continue
 independent implementation. Do not turn infrastructure gaps into new phase gates.
+
+Resource protection is mandatory after restarts: read the 2026-12-08 resource policy in
+OWNER_SCOPE.md and DEVELOPMENT_RULES.md before executing any check. Use the private heavy-task
+guard, one test worker, 384 MiB Node heap, and the verified aggregate development cgroup.
+Full builds/regression/typechecks are deferred to isolated external CI; continue safe source work.

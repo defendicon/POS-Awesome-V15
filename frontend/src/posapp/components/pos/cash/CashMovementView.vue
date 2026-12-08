@@ -25,7 +25,10 @@
 			{{ __("Cash Movement is disabled in current POS Profile.") }}
 		</v-alert>
 
-		<v-row dense>
+		<v-alert v-if="!openingShiftName" type="info" variant="tonal" density="compact">
+			{{ __("Open a POS shift to record or review its cash movements.") }}
+		</v-alert>
+		<v-row v-if="contextLoaded" dense>
 			<v-col cols="12" md="5">
 				<CashMovementForm
 					:context="context"
@@ -55,6 +58,7 @@
 				/>
 			</v-col>
 		</v-row>
+		<ShiftHistory v-if="posProfileName" :profile="posProfileName" />
 	</div>
 </template>
 
@@ -71,6 +75,7 @@ import {
 } from "../../../../offline";
 import CashMovementForm from "./CashMovementForm.vue";
 import CashMovementHistory from "./CashMovementHistory.vue";
+import ShiftHistory from "./ShiftHistory.vue";
 
 const __ = window.__ || ((text: string, _args?: any[]) => text);
 
@@ -84,6 +89,7 @@ const {
 	context,
 	historyRows,
 	error,
+	resetScope,
 	loadContext,
 	loadHistory,
 	submitMovement,
@@ -106,17 +112,21 @@ const posProfileName = computed(() => uiStore.posProfile?.name || "");
 const openingShiftName = computed(() => uiStore.posOpeningShift?.name || "");
 
 async function initialize() {
+	resetScope();
+	contextLoaded.value = false;
+	prefillData.value = null;
+	refreshPendingOfflineCount();
 	if (!posProfileName.value || !openingShiftName.value) {
 		return;
 	}
-	await loadContext(posProfileName.value, openingShiftName.value);
+	const loadedContext = await loadContext(posProfileName.value, openingShiftName.value);
+	if (!loadedContext) return;
 	contextLoaded.value = true;
-	refreshPendingOfflineCount();
 	await refreshHistory();
 }
 
 async function refreshHistory() {
-	if (!openingShiftName.value) {
+	if (!openingShiftName.value || !contextLoaded.value) {
 		return;
 	}
 	await loadHistory(openingShiftName.value, {

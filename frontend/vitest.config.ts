@@ -10,6 +10,10 @@ const testViteConfig = {
 
 export default mergeConfig(testViteConfig, {
 	test: {
+		// Shared VPS: one worker and one file at a time.
+		maxWorkers: 1,
+		minWorkers: 1,
+		fileParallelism: false,
 		include: [
 			"tests/**/*.spec.{js,ts}",
 			"tests/**/*.test.{js,ts}",

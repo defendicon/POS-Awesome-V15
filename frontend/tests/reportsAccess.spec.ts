@@ -283,6 +283,34 @@ describe("Reports supervisor gating", () => {
 		} as any);
 	});
 
+	it("shows only the aging reports returned for the current company scope", async () => {
+		vi.mocked(fetchDashboardData).mockResolvedValue({
+			...dashboardFixture(),
+			date_context: { report_month: currentMonthToken() },
+			company_aging_reports: [{
+				name: "Accounts Receivable",
+				filters: { company: "Company A", report_date: "2026-12-08" },
+			}],
+		});
+		useEmployeeStore().setCurrentCashier({
+			user: "supervisor@example.com",
+			full_name: "Supervisor",
+			is_supervisor: true,
+		});
+
+		const wrapper = mountReports();
+		await flushPromises();
+		wrapper.getComponent({ name: "DashboardTabs" }).vm.$emit("update:activeTab", "finance");
+		await nextTick();
+
+		expect(wrapper.text()).toContain("Accounts Receivable");
+		expect(wrapper.text()).not.toContain("Accounts Payable");
+		wrapper.getComponent({ name: "DashboardHeader" }).vm.$emit("update:dashboardScope", "current");
+		await flushPromises();
+		expect(wrapper.text()).not.toContain("Accounts Receivable");
+		wrapper.unmount();
+	});
+
 	it("blocks non-supervisors from loading the dashboard", async () => {
 		const employeeStore = useEmployeeStore();
 		employeeStore.setCurrentCashier({

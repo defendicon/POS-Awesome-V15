@@ -226,6 +226,74 @@ class TestPosPaymentProcessing(unittest.TestCase):
         self.authorization_patcher.start()
         self.addCleanup(self.authorization_patcher.stop)
 
+    def test_payment_history_limits_results_to_selected_party_and_profile_company(self):
+        profile = AttrDict({"name": "Profile A", "company": "Company A"})
+        access = sys.modules["posawesome.posawesome.api.pos_access"]
+        party_doc = Mock()
+        with (
+            patch.object(access, "get_authorized_pos_profile", return_value=profile) as authorize,
+            patch.object(self.data.frappe, "get_doc", return_value=party_doc) as get_doc,
+            patch.object(self.data.frappe, "get_list", return_value=[{"name": "PAY-A"}] * 26) as get_list,
+            patch.object(self.data.frappe, "has_permission", return_value=True, create=True),
+            patch.object(self.data.frappe.db, "exists", return_value=False, create=True),
+        ):
+            result = self.data.get_payment_history("Supplier", "SUP-A", "Profile A", "Pay", page=2)
+
+        authorize.assert_called_once_with("Profile A")
+        get_doc.assert_called_once_with("Supplier", "SUP-A")
+        party_doc.check_permission.assert_called_once_with("read")
+        self.assertEqual(get_list.call_args.args, ("Payment Entry",))
+        options = get_list.call_args.kwargs
+        self.assertEqual(options["filters"], {
+            "company": "Company A",
+            "party_type": "Supplier",
+            "party": "SUP-A",
+            "docstatus": ["in", [1, 2]],
+            "payment_type": "Pay",
+        })
+        self.assertEqual((options["limit_start"], options["limit_page_length"]), (50, 26))
+        self.assertEqual(len(result["rows"]), 25)
+        self.assertTrue(result["has_more"])
+
+    def test_payment_history_rejects_cross_company_employee_before_query(self):
+        employee = Mock()
+        employee.get.return_value = "Other Company"
+        with (
+            patch.object(self.data.frappe, "get_doc", return_value=employee),
+            patch.object(self.data.frappe, "get_list") as get_list,
+            patch.object(self.data.frappe, "throw", side_effect=PermissionError),
+        ):
+            with self.assertRaises(PermissionError):
+                self.data.get_payment_history("Employee", "EMP-A")
+        get_list.assert_not_called()
+
+    def test_party_journal_history_filters_matching_account_rows_and_exposes_permitted_statement(self):
+        report = Mock(disabled=0, ref_doctype="GL Entry")
+        report.is_permitted.return_value = True
+        with (
+            patch.object(self.data.frappe, "get_doc", return_value=Mock()),
+            patch.object(self.data.frappe, "get_list", return_value=[{"name": "JE-A"}]) as get_list,
+            patch.object(self.data.frappe, "has_permission", return_value=True, create=True),
+            patch.object(self.data.frappe.db, "exists", return_value=True, create=True),
+            patch.object(self.data.frappe, "get_cached_doc", return_value=report),
+        ):
+            result = self.data.get_payment_history("Customer", "CUST-A", document_type="Journal Entry")
+            self.assertEqual(result["statement_scope"], {
+                "company": "Test Company", "party_type": "Customer", "party": ["CUST-A"],
+            })
+            report.is_permitted.return_value = False
+            self.assertIsNone(self.data.get_payment_history("Customer", "CUST-A")["statement_scope"])
+
+        journal_query = get_list.call_args_list[0]
+        self.assertEqual(journal_query.args, ("Journal Entry",))
+        self.assertTrue(journal_query.kwargs["distinct"])
+        self.assertEqual(journal_query.kwargs["filters"], [
+            ["company", "=", "Test Company"],
+            ["docstatus", "in", [1, 2]],
+            ["Journal Entry Account", "party_type", "=", "Customer"],
+            ["Journal Entry Account", "party", "=", "CUST-A"],
+        ])
+
     def _payment_request_data(self, **overrides):
         data = AttrDict(
             {

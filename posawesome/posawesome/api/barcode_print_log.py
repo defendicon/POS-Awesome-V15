@@ -5,10 +5,17 @@
 
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
+
+from .pos_access import get_authorized_pos_profile
 
 
-@frappe.whitelist()
+def _log_scope(pos_profile=None, company=None):
+    profile = get_authorized_pos_profile(pos_profile, company=company)
+    return {"pos_profile": profile.name, "company": profile.company, "actor": frappe.session.user}
+
+
+@frappe.whitelist(methods=["POST"])
 def batch_create_print_logs(entries):
     """Bulk insert print logs using frappe.db.bulk_insert for performance."""
     if not entries:
@@ -19,11 +26,18 @@ def batch_create_print_logs(entries):
 
     docs = []
     now = now_datetime()
+    scopes = {}
     for entry in parsed:
+        if not isinstance(entry, dict):
+            frappe.throw(_("Each print log must be an object"))
+        key = (entry.get("pos_profile") or None, entry.get("company") or None)
+        if key not in scopes:
+            scopes[key] = _log_scope(*key)
+        scope = scopes[key]
         doc = frappe.get_doc({
             "doctype": "Barcode Print Log",
-            "posting_date": entry.get("posting_date") or now.strftime("%Y-%m-%d"),
-            "timestamp": entry.get("timestamp") or now,
+            "posting_date": now.date(),
+            "timestamp": now,
             "item_code": entry.get("item_code"),
             "item_name": entry.get("item_name"),
             "barcode": entry.get("barcode"),
@@ -33,9 +47,15 @@ def batch_create_print_logs(entries):
             "price": entry.get("price", 0),
             "symbology": entry.get("symbology"),
             "label_size": entry.get("label_size"),
-            "user": entry.get("user") or frappe.session.user,
-            "company": entry.get("company"),
-            "pos_profile": entry.get("pos_profile"),
+            "user": scope["actor"],
+            "owner": scope["actor"],
+            "modified_by": scope["actor"],
+            "creation": now,
+            "modified": now,
+            "verification_status": "Unverified",
+            "docstatus": 0,
+            "company": scope["company"],
+            "pos_profile": scope["pos_profile"],
             "print_method": entry.get("print_method"),
             "status": entry.get("status", "Sent"),
             "error_message": entry.get("error_message"),
@@ -45,26 +65,32 @@ def batch_create_print_logs(entries):
             "serial_no": entry.get("serial_no"),
             "warehouse": entry.get("warehouse"),
         })
+        doc.set_new_name()
         docs.append(doc)
 
     _BULK_FIELDS = (
+        "name", "owner", "modified_by", "creation", "modified", "verification_status", "docstatus",
         "posting_date", "timestamp", "item_code", "item_name", "barcode", "barcode_type",
         "qty", "uom", "price", "symbology", "label_size", "user", "company", "pos_profile",
         "print_method", "status", "error_message", "reference_doctype", "reference_docname",
         "batch_no", "serial_no", "warehouse",
     )
     rows = [[d.get(f) for f in _BULK_FIELDS] for d in docs]
-    frappe.db.bulk_insert("Barcode Print Log", fields=list(_BULK_FIELDS), values=rows, ignore_duplicates=True)
+    frappe.db.bulk_insert("Barcode Print Log", fields=list(_BULK_FIELDS), values=rows)
     return [d.name for d in docs]
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def verify_barcode(log_id, scanned_barcode, status="Verified"):
     """Mark a print log as verified or mismatched."""
+    scanned_barcode = str(scanned_barcode or "").strip()
     if not log_id or not scanned_barcode:
         frappe.throw(_("Log ID and scanned barcode are required"))
     doc = frappe.get_doc("Barcode Print Log", log_id)
-    doc.verification_status = status
+    _log_scope(doc.pos_profile, doc.company)
+    if doc.user != frappe.session.user:
+        doc.check_permission("write")
+    doc.verification_status = "Verified" if doc.barcode == scanned_barcode else "Mismatch"
     doc.scanned_barcode = scanned_barcode
     doc.verified_at = now_datetime()
     doc.verified_by = frappe.session.user
@@ -73,14 +99,15 @@ def verify_barcode(log_id, scanned_barcode, status="Verified"):
 
 
 @frappe.whitelist()
-def get_print_logs(filters=None, limit=50, offset=0):
+def get_print_logs(filters=None, limit=50, offset=0, pos_profile=None):
     """Return filtered print logs with stats."""
     filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
-    limit = min(int(limit or 50), 500)
-    offset = int(offset or 0)
+    limit = max(1, min(cint(limit or 50), 500))
+    offset = max(0, cint(offset))
 
-    conditions = []
-    values = {}
+    scope = _log_scope(pos_profile)
+    conditions = ["pos_profile = %(pos_profile)s", "company = %(company)s", "`user` = %(actor)s"]
+    values = scope.copy()
 
     if filters.get("user"):
         conditions.append("`user` = %(user)s")
@@ -139,12 +166,13 @@ def get_print_logs(filters=None, limit=50, offset=0):
 
 
 @frappe.whitelist()
-def get_print_stats(filters=None):
+def get_print_stats(filters=None, pos_profile=None):
     """Aggregate print statistics for dashboard."""
     filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
 
-    conditions = []
-    values = {}
+    scope = _log_scope(pos_profile)
+    conditions = ["pos_profile = %(pos_profile)s", "company = %(company)s", "`user` = %(actor)s"]
+    values = scope.copy()
     if filters.get("user"):
         conditions.append("`user` = %(user)s")
         values["user"] = filters["user"]

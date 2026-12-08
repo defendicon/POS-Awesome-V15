@@ -11,8 +11,17 @@
 		<template v-slot:item.item_name="{ item }">
 			<div class="py-1">
 				<div class="font-weight-bold">{{ item.item_name }}</div>
+				<v-btn
+					size="x-small"
+					variant="text"
+					@click.stop="$emit('compare-suppliers', item)"
+				>{{ __("Compare Suppliers") }}</v-btn>
 				<div class="text-caption text-medium-emphasis">
 					{{ item.item_code }}
+				</div>
+				<div v-if="pendingReceipts[item.item_code]" class="text-caption text-medium-emphasis">
+					{{ __("Pending receipt") }} ·
+					{{ pendingReceipts[item.item_code].map((row) => `${formatNumber(row.qty)} ${row.uom || ""}`).join(", ") || formatNumber(0) }}
 				</div>
 			</div>
 		</template>
@@ -163,6 +172,7 @@
 <script>
 export default {
 	props: {
+		pendingReceipts: { type: Object, default: () => ({}) },
 		headers: Array,
 		items: Array,
 		currencySymbol: String,
@@ -170,7 +180,7 @@ export default {
 		formatCurrency: Function,
 		formatNumber: Function,
 	},
-	emits: ["update-uom", "update-qty", "update-rate", "update-received-qty", "remove-item"],
+	emits: ["update-uom", "update-qty", "update-rate", "update-received-qty", "remove-item", "compare-suppliers"],
 	methods: {
 		changeUom(item, direction) {
 			if (!item.item_uoms || item.item_uoms.length <= 1) return;

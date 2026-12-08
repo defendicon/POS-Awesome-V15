@@ -26,6 +26,12 @@ export const workspaceModules = {
 		group: "Operations",
 		fullWidth: true,
 	},
+	salesDocuments: {
+		to: "/sales",
+		text: "Sales Documents",
+		icon: "mdi-receipt-text-outline",
+		group: "Operations",
+	},
 	payments: {
 		to: "/payments",
 		text: "Payments",

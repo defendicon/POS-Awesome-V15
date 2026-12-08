@@ -4,6 +4,7 @@ import sys
 import types
 import unittest
 from datetime import datetime
+from unittest.mock import Mock, patch
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 _ORIGINAL_MODULES = dict(sys.modules)
@@ -238,6 +239,48 @@ class TestInvoicesApi(unittest.TestCase):
             )
         finally:
             self.invoices.frappe.__version__ = original_version
+
+    def test_workspace_search_uses_canonical_scope_and_bounded_page(self):
+        module = sys.modules["posawesome.posawesome.api.submitted_invoice_edits"]
+        access = types.SimpleNamespace(
+            get_authorized_pos_profile=Mock(
+                return_value={"name": "Canonical POS", "company": "Company 1"}
+            )
+        )
+        query = Mock(return_value=[{"name": f"INV-{number}"} for number in range(31)])
+        with (
+            patch.dict(sys.modules, {"posawesome.posawesome.api.pos_access": access}),
+            patch.object(module.frappe, "get_list", query),
+            patch.object(module, "attach_document_item_previews"),
+            patch.object(module, "_build_list_metadata_context", return_value={}),
+            patch.object(module, "get_submitted_invoice_edit_metadata", return_value={}),
+        ):
+            result = module.search_sales_workspace_invoices("POS Invoice", "Requested POS", "Acme", 2)
+
+        access.get_authorized_pos_profile.assert_called_once_with("Requested POS")
+        self.assertEqual(query.call_args.args, ("POS Invoice",))
+        options = query.call_args.kwargs
+        self.assertEqual(
+            options["filters"], {"docstatus": 1, "pos_profile": "Canonical POS", "company": "Company 1"}
+        )
+        self.assertEqual((options["limit_start"], options["limit_page_length"]), (60, 31))
+        self.assertEqual(
+            options["or_filters"],
+            [[field, "like", "%Acme%"] for field in ("name", "customer", "customer_name")],
+        )
+        self.assertEqual(len(result["rows"]), 30)
+        self.assertTrue(result["has_more"])
+
+    def test_workspace_search_rejects_denied_profile_before_querying_invoices(self):
+        module = sys.modules["posawesome.posawesome.api.submitted_invoice_edits"]
+        access = types.SimpleNamespace(get_authorized_pos_profile=Mock(side_effect=PermissionError))
+        with (
+            patch.dict(sys.modules, {"posawesome.posawesome.api.pos_access": access}),
+            patch.object(module.frappe, "get_list") as query,
+        ):
+            with self.assertRaises(PermissionError):
+                module.search_sales_workspace_invoices(pos_profile="Denied POS")
+        query.assert_not_called()
 
     def test_list_submitted_invoices_blocks_return_invoice_editing(self):
         self.invoices.frappe.get_list = lambda *args, **kwargs: [

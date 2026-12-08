@@ -156,3 +156,8 @@ verification gaps must not stop independently actionable product work. Maintain
 still requires mandatory verification. ERPNext/Frappe v16 is the primary development target;
 read installed source/dependencies safely without production writes. Preserve v15 compatibility
 and defer its runtime tests to final compatibility validation; do not install v15 now.
+
+Resource protection is mandatory after restarts: read the 2026-12-08 resource policy in
+OWNER_SCOPE.md and DEVELOPMENT_RULES.md before executing any check. Use the private heavy-task
+guard, one test worker, 384 MiB Node heap, and the verified aggregate development cgroup.
+Full builds/regression/typechecks are deferred to isolated external CI; continue safe source work.

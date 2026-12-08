@@ -79,7 +79,7 @@
 							color="white"
 							@click="importDialog = true"
 							:title="__('Import from Document')"
-							:aria-label="__('Import items from Sales Order, Delivery Note or BOM')"
+							:aria-label="__('Import items from a document')"
 						></v-btn>
 						<v-btn
 							icon="mdi-upload"
@@ -549,7 +549,7 @@
 		<TemplateLibrary v-model="templateLibraryDialog" @load="loadTemplateFromLibrary" />
 
 		<!-- Barcode Verification Dialog -->
-		<VerificationDialog v-model="verificationDialog" />
+		<VerificationDialog v-model="verificationDialog" :pos-profile="uiStore.posProfile?.name" />
 
 		<!-- Add Item Quantity Dialog -->
 		<v-dialog v-model="addItemDialog" max-width="400">
@@ -740,7 +740,7 @@
 			</v-card>
 		</v-dialog>
 
-		<ImportSourceDialog v-model="importDialog" @import="onImportFromSource" />
+		<ImportSourceDialog v-model="importDialog" :pos-profile="uiStore.posProfile?.name" @import="onImportFromSource" />
 
 		<!-- SSCC-18 Shipping Label Generator Dialog -->
 		<v-dialog v-model="ssccDialog" max-width="550">

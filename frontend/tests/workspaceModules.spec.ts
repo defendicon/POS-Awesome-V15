@@ -8,7 +8,7 @@ import {
 describe("workspace navigation", () => {
 	it("keeps sales available while profile and terminal cashier load", () => {
 		expect(getWorkspaceNavigation(null, false).map(({ to }) => to)).toEqual(
-			["/workspace", "/pos", "/payments", "/orders", "/barcode"],
+			["/workspace", "/pos", "/sales", "/payments", "/orders", "/barcode"],
 		);
 	});
 
@@ -29,6 +29,7 @@ describe("workspace navigation", () => {
 
 	it("keeps billing, customer display and closing full width", () => {
 		expect(usesWorkspaceRail("/payments")).toBe(true);
+		expect(usesWorkspaceRail("/sales")).toBe(true);
 		for (const path of [
 			"/pos",
 			"/closing",

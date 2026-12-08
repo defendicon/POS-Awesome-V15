@@ -1,6 +1,14 @@
 <template>
 	<div fluid :class="rtlClasses">
 		<AppLoadingOverlay :visible="isPaymentRouteLocked" :message="paymentsLoadingMessage" />
+		<PayHistoryDialog
+			v-if="paymentHistoryOpen && customer_name && pos_profile?.name"
+			:party="customer_name"
+			:party-type="partyType"
+			:pos-profile="pos_profile.name"
+			:print-payment="load_print_page"
+			@close="paymentHistoryOpen = false"
+		/>
 		<v-row v-show="!dialog">
 			<v-col md="8" cols="12" class="pb-2 pr-0">
 				<v-card
@@ -85,6 +93,11 @@
 							/>
 						</v-col>
 					</v-row>
+					<div v-if="customer_name && pos_profile?.name" class="d-flex justify-end">
+						<v-btn size="small" variant="text" prepend-icon="mdi-history" @click="paymentHistoryOpen = true">
+							{{ __("Payment History") }}
+						</v-btn>
+					</div>
 					<v-divider></v-divider>
 
 					<PayInvoicesTable
@@ -259,6 +272,7 @@ import PayInvoicesTable from "../../pos_pay/PayInvoicesTable.vue";
 import PayUnallocatedTable from "../../pos_pay/PayUnallocatedTable.vue";
 import PayMpesaSection from "../../pos_pay/PayMpesaSection.vue";
 import PayTotalsSidebar from "../../pos_pay/PayTotalsSidebar.vue";
+import PayHistoryDialog from "../../pos_pay/PayHistoryDialog.vue";
 import PayActionButtons from "../../pos_pay/PayActionButtons.vue";
 import PayPartySelector from "../../pos_pay/PayPartySelector.vue";
 import AppLoadingOverlay from "../../ui/LoadingOverlay.vue";
@@ -288,6 +302,7 @@ export default {
 		PayMpesaSection,
 		PayTotalsSidebar,
 		PayActionButtons,
+		PayHistoryDialog,
 		PayPartySelector,
 		AppLoadingOverlay,
 	},
@@ -313,6 +328,7 @@ export default {
 		const pos_opening_shift = ref("");
 		const paymentEntryType = ref("Receive");
 		const partyType = ref("Customer");
+		const paymentHistoryOpen = ref(false);
 		const customer_name = ref("");
 		const postingDate = ref(getTodayDate());
 		const supplierOptions = ref([]);
@@ -424,7 +440,7 @@ export default {
 			let url =
 				frappe.urllib.get_base_url() +
 				"/printview?doctype=Payment%20Entry&name=" +
-				payment_name +
+				encodeURIComponent(payment_name) +
 				"&trigger_print=1";
 			url = appendDebugPrintParam(url, debugPrint);
 			const printOptions = { allowOfflineFallback: isOffline(), triggerPrint: "1", debugPrint };
@@ -1310,6 +1326,8 @@ export default {
 			paymentSectionTitle,
 			customer_name,
 			postingDateDisplay,
+			paymentHistoryOpen,
+			load_print_page,
 			currentPartyOptions,
 			partySearchLoading,
 			company,

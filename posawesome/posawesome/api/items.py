@@ -9,6 +9,7 @@ implementation work to `posawesome.posawesome.api.item_processing` modules.
 
 import json
 from frappe import _, as_json
+from frappe.desk.reportview import get_match_cond
 import frappe
 from frappe.utils import cint, flt, get_datetime
 
@@ -248,26 +249,32 @@ def _normalize_item_sales_doctype_filter(value):
     return "All"
 
 
-def _item_sales_source_sql(doctype, item_code, company, search, from_date, to_date):
+def _item_sales_source_sql(doctype, item_code, company, search, from_date, to_date, profile_name=None):
     child_doctype = "POS Invoice Item" if doctype == "POS Invoice" else "Sales Invoice Item"
+    # Frappe match conditions refer to the original parent table name.
+    parent_ref = f"`tab{doctype}`"
+    match_conditions = get_match_cond(doctype)
     conditions = [
-        "inv.docstatus = 1",
-        "ifnull(inv.is_return, 0) = 0",
-        "inv.company = %s",
+        f"{parent_ref}.docstatus = 1",
+        f"ifnull({parent_ref}.is_return, 0) = 0",
+        f"{parent_ref}.company = %s",
         "item.item_code = %s",
     ]
     params = [company, item_code]
+    if profile_name:
+        conditions.append(f"{parent_ref}.pos_profile = %s")
+        params.append(profile_name)
 
     if from_date:
-        conditions.append("inv.posting_date >= %s")
+        conditions.append(f"{parent_ref}.posting_date >= %s")
         params.append(from_date)
     if to_date:
-        conditions.append("inv.posting_date <= %s")
+        conditions.append(f"{parent_ref}.posting_date <= %s")
         params.append(to_date)
     if search:
         like_value = f"%{search}%"
         conditions.append(
-            "(inv.name like %s or inv.customer like %s or ifnull(inv.customer_name, '') like %s)"
+            f"({parent_ref}.name like %s or {parent_ref}.customer like %s or ifnull({parent_ref}.customer_name, '') like %s)"
         )
         params.extend([like_value, like_value, like_value])
 
@@ -275,12 +282,12 @@ def _item_sales_source_sql(doctype, item_code, company, search, from_date, to_da
     query = f"""
         select
             '{doctype}' as doctype,
-            inv.name as invoice,
-            inv.customer,
-            inv.customer_name,
-            inv.posting_date,
-            inv.posting_time,
-            inv.currency,
+            {parent_ref}.name as invoice,
+            {parent_ref}.customer,
+            {parent_ref}.customer_name,
+            {parent_ref}.posting_date,
+            {parent_ref}.posting_time,
+            {parent_ref}.currency,
             sum(item.qty) as qty,
             case
                 when sum(item.qty) = 0 then 0
@@ -292,17 +299,17 @@ def _item_sales_source_sql(doctype, item_code, company, search, from_date, to_da
                 else sum(item.discount_percentage * abs(item.qty)) / sum(abs(item.qty))
             end as discount_percentage,
             sum(item.amount) as amount,
-            max(inv.creation) as creation
-        from `tab{doctype}` inv
-        inner join `tab{child_doctype}` item on item.parent = inv.name
-        where {where_clause}
+            max({parent_ref}.creation) as creation
+        from {parent_ref}
+        inner join `tab{child_doctype}` item on item.parent = {parent_ref}.name
+        where {where_clause}{match_conditions}
         group by
-            inv.name,
-            inv.customer,
-            inv.customer_name,
-            inv.posting_date,
-            inv.posting_time,
-            inv.currency
+            {parent_ref}.name,
+            {parent_ref}.customer,
+            {parent_ref}.customer_name,
+            {parent_ref}.posting_date,
+            {parent_ref}.posting_time,
+            {parent_ref}.currency
     """
     return query, params
 
@@ -318,6 +325,7 @@ def get_item_sales_history(
     limit_start=0,
     limit_page_length=25,
     pos_profile=None,
+    profile_only=0,
 ):
     """Return submitted non-return invoice history for one item across POS doctypes."""
 
@@ -329,6 +337,9 @@ def get_item_sales_history(
     profile_doc = get_authorized_pos_profile(pos_profile, company=company)
     get_authorized_pos_item(item_code, profile_doc)
     company = profile_doc.get("company")
+    profile_name = profile_doc.get("name") if cint(profile_only) else None
+    if cint(profile_only) and not profile_name:
+        frappe.throw(_("A POS Profile is required for scoped item history."))
 
     doctype_filter = _normalize_item_sales_doctype_filter(doctype_filter)
     doctypes = (
@@ -353,6 +364,7 @@ def get_item_sales_history(
             search,
             from_date,
             to_date,
+            profile_name,
         )
         source_queries.append(query)
         params.extend(query_params)

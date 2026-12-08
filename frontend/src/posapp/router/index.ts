@@ -26,6 +26,11 @@ const routes = [
 		meta: { title: "POS", layout: "default", loadingMessage: "Loading POS..." },
 	},
 	{
+		path: workspaceModules.salesDocuments.to,
+		component: () => import("../components/workspace/SalesWorkspace.vue"),
+		meta: { title: "Sales Documents", layout: "default" },
+	},
+	{
 		path: workspaceModules.purchase.to,
 		component: () =>
 			import("../components/pos/purchase/PurchaseOrders.vue"),
@@ -47,7 +52,7 @@ const routes = [
 	},
 	{
 		path: workspaceModules.dashboard.to,
-		component: () => import("@/posapp/components/reports/Reports.vue"),
+		component: () => import("../components/workspace/WorkspaceDashboard.vue"),
 		meta: {
 			title: "Awesome Dashboard",
 			layout: "default",

@@ -65,7 +65,11 @@ export function usePurchaseOrder(options: {
 		return `po_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 	};
 
-	const fetchSupplierInfo = async (supplierName: string) => {
+	let supplierInfoRequest = 0;
+	const fetchSupplierInfo = async (supplierName: string | null) => {
+		const request = ++supplierInfoRequest;
+		const profileName = posProfile.value?.name;
+		const company = posProfile.value?.company;
 		if (!supplierName) {
 			supplierPriceList.value = null;
 			priceListCurrency.value = null;
@@ -76,6 +80,11 @@ export function usePurchaseOrder(options: {
 				method: "posawesome.posawesome.api.purchase_orders.get_supplier_info",
 				args: { supplier: supplierName },
 			});
+			if (
+				request !== supplierInfoRequest || supplier.value !== supplierName ||
+				posProfile.value?.name !== profileName || posProfile.value?.company !== company
+			) return null;
+
 			if (message) {
 				supplierPriceList.value = message.buying_price_list || null;
 				priceListCurrency.value = message.price_list_currency || null;

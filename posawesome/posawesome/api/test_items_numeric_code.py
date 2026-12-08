@@ -74,6 +74,33 @@ class TestNumericItemCodes(FrappeTestCase):
 
 
 class TestItemSalesHistory(unittest.TestCase):
+    def setUp(self):
+        match = patch("posawesome.posawesome.api.items.get_match_cond", return_value="")
+        self.match_conditions = match.start()
+        self.addCleanup(match.stop)
+
+    def test_workspace_history_uses_profile_and_document_match_conditions(self):
+        company = "Test Company"
+        profile = {"name": "Main POS", "company": company}
+        self.match_conditions.return_value = " and (`tabSales Invoice`.owner = 'user@example.test')"
+        sql = Mock(return_value=[])
+        with (
+            patch("posawesome.posawesome.api.items.frappe", SimpleNamespace(db=SimpleNamespace(sql=sql))),
+            patch("posawesome.posawesome.api.items.get_authorized_pos_profile", return_value=profile),
+            patch("posawesome.posawesome.api.items.get_authorized_pos_item"),
+            patch("posawesome.posawesome.api.items.assert_doctype_read_permission"),
+        ):
+            get_item_sales_history(
+                item_code="TEST-ITEM", company=company, doctype_filter="Sales Invoice",
+                pos_profile="Main POS", profile_only=1,
+            )
+        self.assertEqual(sql.call_count, 2)
+        for call in sql.call_args_list:
+            query, params = call.args
+            self.assertIn("`tabSales Invoice`.pos_profile = %s", query)
+            self.assertIn(self.match_conditions.return_value, query)
+            self.assertEqual(params[:3], (company, "TEST-ITEM", "Main POS"))
+
     def test_item_sales_history_uses_submitted_non_return_sales_and_pos_invoices(self):
         calls = []
 
@@ -131,8 +158,8 @@ class TestItemSalesHistory(unittest.TestCase):
         history_query = calls[0][0]
         self.assertIn("`tabSales Invoice`", history_query)
         self.assertIn("`tabPOS Invoice`", history_query)
-        self.assertIn("inv.docstatus = 1", history_query)
-        self.assertIn("ifnull(inv.is_return, 0) = 0", history_query)
+        self.assertIn("`tabSales Invoice`.docstatus = 1", history_query)
+        self.assertIn("ifnull(`tabSales Invoice`.is_return, 0) = 0", history_query)
         self.assertIn("item.item_code = %s", history_query)
 
     def test_item_sales_history_respects_pos_invoice_filter(self):

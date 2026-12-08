@@ -118,3 +118,22 @@ describe("cash movement history loading", () => {
 		historySpy.mockRestore();
 	});
 });
+
+it("discards cash history requested before a shift change", async () => {
+	let resolveHistory!: (rows: any[]) => void;
+	const response = new Promise<any[]>((resolve) => { resolveHistory = resolve; });
+	const history = vi.spyOn(cashMovementService, "getShiftMovements").mockReturnValueOnce(response);
+	try {
+		const movement = useCashMovement();
+		const pending = movement.loadHistory("old-shift");
+		movement.resetScope();
+		resolveHistory([{ name: "old-expense" }]);
+		await pending;
+
+		expect(movement.historyRows.value).toEqual([]);
+		expect(movement.context.value).toBeNull();
+		expect(movement.loading.value).toBe(false);
+	} finally {
+		history.mockRestore();
+	}
+});

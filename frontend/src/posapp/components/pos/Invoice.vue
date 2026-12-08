@@ -7,6 +7,13 @@
 	>
 		<v-alert v-if="cartRecoveryError" type="error" variant="tonal" data-test="cart-recovery-error">{{ cartRecoveryError }}</v-alert>
 		<v-alert v-else-if="cartRecoveryMessage" type="info" variant="tonal" closable @click:close="cartRecoveryMessage = ''">{{ cartRecoveryMessage }}</v-alert>
+		<v-alert v-if="uiStore.pendingSalesConversion" type="info" variant="tonal">
+			{{ __("Prepare invoice from {0}", [uiStore.pendingSalesConversion.name]) }}
+			<div v-if="!canPrepareSalesConversion">{{ __("Use the matching POS Profile with an unlocked open shift and an empty cart.") }}</div>
+			<v-btn size="small" variant="text" :loading="salesConversionBusy" :disabled="!canPrepareSalesConversion"
+				@click="prepareSalesConversion">{{ __("Prepare invoice") }}</v-btn>
+			<v-btn size="small" variant="text" :disabled="salesConversionBusy" @click="uiStore.pendingSalesConversion = null">{{ __("Dismiss") }}</v-btn>
+		</v-alert>
 		<SavedCartRecovery
 			:candidates="cartRecoveryCandidates"
 			:warning="cartRecoveryReviewWarning"
@@ -351,6 +358,7 @@ import shortcutMethods from "./invoice/invoiceShortcuts";
 import { useInvoiceStore } from "../../stores/invoiceStore.js";
 import { useItemsStore } from "../../stores/itemsStore";
 import { useCustomersStore } from "../../stores/customersStore.js";
+import { canPrepareSalesConversion, prepareSalesConversion } from "./invoice_utils/salesConversion";
 import { useEmployeeStore } from "../../stores/employeeStore";
 import { useToastStore } from "../../stores/toastStore.js";
 import { useUIStore } from "../../stores/uiStore.js";
@@ -475,6 +483,8 @@ export default {
 			cartRecoveryCandidates: [],
 			cartRecoveryReviewWarning: "",
 			cartRecoveryBusy: false,
+			cartRecoveryReady: false,
+			salesConversionBusy: false,
 			is_sharing: false,
 			pos_profile: "",
 			pos_opening_shift: "",
@@ -586,6 +596,9 @@ export default {
 		},
 		paymentVisible() {
 			return this.activeView === "payment" || this.uiStore.paymentDialogOpen;
+		},
+		canPrepareSalesConversion() {
+			return canPrepareSalesConversion(this);
 		},
 		showPriceListDropdown() {
 			return parseBooleanSetting(this.pos_profile?.posa_enable_price_list_dropdown);
@@ -1360,12 +1373,14 @@ export default {
 		handleLoadOrder(data) {
 			this.new_order(data);
 		},
-		handleLoadFlow(flow) {
+		prepareSalesConversion() {
+			return prepareSalesConversion(this);
+		},
+		async handleLoadFlow(flow) {
 			if (!flow?.prepared_doc) {
 				return;
 			}
 
-			this.invoiceStore.setFlowContext?.(flow.flow_context || null);
 			const action = flow?.action || flow?.flow_context?.prepared_action;
 			const targetDoctype = flow?.flow_context?.target_doctype || flow?.prepared_doc?.doctype || "";
 
@@ -1384,7 +1399,8 @@ export default {
 				this.invoiceTypes = ["Invoice", "Order", "Quotation"];
 			}
 
-			this.load_invoice(flow.prepared_doc, { preserveStickies: true });
+			await this.load_invoice(flow.prepared_doc, { preserveStickies: true });
+			this.invoiceStore.setFlowContext?.(flow.flow_context || null);
 		},
 
 		calcProratedReturnDiscount(returnDoc) {
@@ -1748,6 +1764,7 @@ export default {
 		});
 	},
 	beforeUnmount() {
+		this.uiStore.pendingSalesConversion = null;
 		if (typeof this.price_list_rate_dialog_resolver === "function") {
 			this.price_list_rate_dialog_resolver(null);
 			this.price_list_rate_dialog_resolver = null;

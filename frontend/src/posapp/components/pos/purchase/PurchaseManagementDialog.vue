@@ -14,7 +14,7 @@
 						variant="text"
 						prepend-icon="mdi-refresh"
 						:loading="loading"
-						@click="loadOrders"
+						@click="loadOrders()"
 					>
 						{{ __("Refresh") }}
 					</v-btn>
@@ -44,7 +44,7 @@
 						clearable
 						prepend-inner-icon="mdi-magnify"
 						:label="__('Search purchase orders or suppliers')"
-						@keyup.enter="loadOrders"
+						@keyup.enter="loadOrders()"
 					/>
 					<v-text-field
 						v-model="filters.supplier"
@@ -54,7 +54,7 @@
 						clearable
 						prepend-inner-icon="mdi-account-search-outline"
 						:label="__('Supplier')"
-						@keyup.enter="loadOrders"
+						@keyup.enter="loadOrders()"
 					/>
 					<v-select
 						v-model="filters.warehouse"
@@ -83,7 +83,7 @@
 						hide-details
 						:label="__('To Date')"
 					/>
-					<v-btn color="primary" prepend-icon="mdi-filter" :loading="loading" @click="loadOrders">
+					<v-btn color="primary" prepend-icon="mdi-filter" :loading="loading" @click="loadOrders()">
 						{{ __("Apply") }}
 					</v-btn>
 				</div>
@@ -94,7 +94,7 @@
 
 				<div class="purchase-management-summary">
 					<div class="purchase-management-summary__tile">
-						<span>{{ __("Orders") }}</span>
+						<span>{{ __("Orders on this page") }}</span>
 						<strong>{{ orders.length }}</strong>
 					</div>
 					<div class="purchase-management-summary__tile">
@@ -107,7 +107,11 @@
 					</div>
 					<div class="purchase-management-summary__tile">
 						<span>{{ __("To Pay") }}</span>
-						<strong>{{ currencySymbol(posProfile?.currency) }} {{ formatAmount(payableTotal) }}</strong>
+						<strong v-if="payableTotals === null">{{ __("Unavailable") }}</strong>
+						<strong v-else-if="!payableTotals.length">{{ formatAmount(0) }}</strong>
+						<strong v-for="[currency, amount] in payableTotals || []" :key="currency">
+							{{ currency }} {{ formatAmount(amount) }}
+						</strong>
 					</div>
 				</div>
 
@@ -117,7 +121,8 @@
 					:loading="loading"
 					density="compact"
 					class="purchase-management-table"
-					:items-per-page="15"
+					:items-per-page="pageSize"
+					hide-default-footer
 				>
 					<template #item.name="{ item }">
 						<div class="purchase-management-order">
@@ -157,7 +162,10 @@
 						</v-chip>
 					</template>
 					<template #item.payable_amount="{ item }">
-						<strong>{{ currencySymbol(item.currency) }} {{ formatAmount(item.payable_amount) }}</strong>
+						<strong v-if="item.payable_amount != null">
+							{{ currencySymbol(item.currency) }} {{ formatAmount(item.payable_amount) }}
+						</strong>
+						<strong v-else>{{ __("Unavailable") }}</strong>
 					</template>
 					<template #item.actions="{ item }">
 						<div class="purchase-management-actions">
@@ -166,7 +174,7 @@
 								color="success"
 								variant="tonal"
 								prepend-icon="mdi-truck-check-outline"
-								:disabled="item.receipt_complete"
+								:disabled="!item.needs_receipt"
 								:loading="actionLoading === `${item.name}:receipt`"
 								@click="openActionDialog(item, 'receipt')"
 							>
@@ -177,7 +185,7 @@
 								color="primary"
 								variant="tonal"
 								prepend-icon="mdi-file-document-check-outline"
-								:disabled="item.invoice_complete"
+								:disabled="!item.needs_invoice"
 								:loading="actionLoading === `${item.name}:invoice`"
 								@click="openActionDialog(item, 'invoice')"
 							>
@@ -197,6 +205,18 @@
 						</div>
 					</template>
 				</v-data-table>
+				<div v-if="pageStart || hasMoreOrders" class="d-flex justify-end ga-2 mt-2">
+					<v-btn
+						:disabled="loading || !pageStart || loadedFilterKey !== orderFilterKey"
+						variant="text"
+						@click="loadOrders(pageStart - pageSize)"
+					>{{ __("Previous") }}</v-btn>
+					<v-btn
+						:disabled="loading || !hasMoreOrders || loadedFilterKey !== orderFilterKey"
+						variant="text"
+						@click="loadOrders(pageStart + pageSize)"
+					>{{ __("Next") }}</v-btn>
+				</div>
 			</v-card-text>
 		</v-card>
 
@@ -224,10 +244,61 @@
 						</div>
 						<div>
 							<span>{{ __("Payable") }}</span>
-							<strong>
+							<strong v-if="previewDoc.payable_amount != null">
 								{{ currencySymbol(previewDoc.currency) }} {{ formatAmount(previewDoc.payable_amount) }}
 							</strong>
+							<strong v-else>{{ __("Unavailable") }}</strong>
 						</div>
+					</div>
+
+					<v-btn
+						v-if="previewDoc"
+						:href="purchaseDocumentUrl('purchase-order', previewDoc.name)"
+						variant="text"
+						size="small"
+					>{{ __("Open Purchase Order") }}</v-btn>
+					<div v-if="previewDoc?.purchase_receipts?.length || previewDoc?.purchase_invoices?.length" class="mt-3">
+						<div class="font-weight-medium">{{ __("Recent receipts and invoices") }}</div>
+						<v-list density="compact" bg-color="transparent">
+							<v-list-item
+								v-for="receipt in previewDoc.purchase_receipts"
+								:key="`receipt:${receipt.name}`"
+								:subtitle="[__('Purchase Receipt'), receipt.posting_date, __(receipt.status)].join(' · ')"
+							>
+								<template #title>
+									<a :href="purchaseDocumentUrl('purchase-receipt', receipt.name)">{{ receipt.name }}</a>
+								</template>
+								<template #append>
+									<v-btn
+										v-if="receipt.can_prepare_return"
+										size="small"
+										variant="text"
+										:loading="returnLoading === receipt.name"
+										:disabled="Boolean(returnLoading)"
+										@click.stop.prevent="prepareReturn('Purchase Receipt', receipt.name)"
+									>{{ __("Purchase Return") }}</v-btn>
+								</template>
+							</v-list-item>
+							<v-list-item
+								v-for="invoice in previewDoc.purchase_invoices"
+								:key="`invoice:${invoice.name}`"
+								:subtitle="[__('Purchase Invoice'), invoice.posting_date, __(invoice.status)].join(' · ')"
+							>
+								<template #title>
+									<a :href="purchaseDocumentUrl('purchase-invoice', invoice.name)">{{ invoice.name }}</a>
+								</template>
+								<template #append>
+									<v-btn
+										v-if="invoice.can_prepare_return"
+										size="small"
+										variant="text"
+										:loading="returnLoading === invoice.name"
+										:disabled="Boolean(returnLoading)"
+										@click.stop.prevent="prepareReturn('Purchase Invoice', invoice.name)"
+									>{{ __("Debit Note") }}</v-btn>
+								</template>
+							</v-list-item>
+						</v-list>
 					</div>
 
 					<v-data-table
@@ -409,12 +480,21 @@ const filters = reactive({
 
 const activeTab = ref("active");
 const orders = ref([]);
+const pageSize = 25;
+const pageStart = ref(0);
+const hasMoreOrders = ref(false);
+const loadedFilterKey = ref("");
+const orderFilterKey = computed(() => JSON.stringify([
+	props.posProfile?.name, props.posProfile?.company, activeTab.value, filters,
+]));
+let ordersRequest = 0;
 const loading = ref(false);
 const actionLoading = ref("");
 const errorMessage = ref("");
 const previewDialog = ref(false);
 const previewDoc = ref(null);
 const previewLoading = ref(false);
+const returnLoading = ref("");
 const previewName = ref("");
 const paymentDialog = ref(false);
 const paymentOrder = ref(null);
@@ -462,9 +542,14 @@ const actionHeaders = computed(() => [
 
 const receiveCount = computed(() => orders.value.filter((row) => row.needs_receipt).length);
 const billCount = computed(() => orders.value.filter((row) => row.needs_invoice).length);
-const payableTotal = computed(() =>
-	orders.value.reduce((sum, row) => sum + (Number(row.payable_amount) || 0), 0),
-);
+const payableTotals = computed(() => {
+	const totals = new Map();
+	for (const row of orders.value) {
+		if (row.payable_amount == null || !row.currency) return null;
+		totals.set(row.currency, (totals.get(row.currency) || 0) + Number(row.payable_amount));
+	}
+	return [...totals];
+});
 const actionTitle = computed(() =>
 	actionType.value === "receipt" ? __("Create Purchase Receipt") : __("Create Purchase Invoice"),
 );
@@ -483,6 +568,11 @@ watch(dialog, (value) => {
 	if (value) {
 		loadOrders();
 	} else {
+		ordersRequest++;
+		loading.value = false;
+		orders.value = [];
+		pageStart.value = 0;
+		hasMoreOrders.value = false;
 		errorMessage.value = "";
 		previewDoc.value = null;
 		paymentOrder.value = null;
@@ -490,13 +580,16 @@ watch(dialog, (value) => {
 	}
 });
 
-watch(activeTab, () => {
+watch([activeTab, () => props.posProfile?.name, () => props.posProfile?.company], () => {
 	if (dialog.value) loadOrders();
 });
 
-async function loadOrders() {
-	if (loading.value) return;
-
+async function loadOrders(start = 0) {
+	const request = ++ordersRequest;
+	const filterKey = orderFilterKey.value;
+	orders.value = [];
+	hasMoreOrders.value = false;
+	pageStart.value = start;
 	loading.value = true;
 	errorMessage.value = "";
 	try {
@@ -511,16 +604,21 @@ async function loadOrders() {
 				from_date: normalizeDateForBackend(filters.fromDate),
 				to_date: normalizeDateForBackend(filters.toDate),
 				status_filter: activeTab.value === "all" ? null : activeTab.value,
-				limit: 100,
+				limit: pageSize,
+				start,
 			},
 		});
-		orders.value = Array.isArray(message) ? message : [];
+		if (request !== ordersRequest) return;
+		loadedFilterKey.value = filterKey;
+		orders.value = Array.isArray(message?.rows) ? message.rows : [];
+		hasMoreOrders.value = Boolean(message?.has_more);
 	} catch (error) {
+		if (request !== ordersRequest) return;
 		console.error("Failed to load purchase management orders", error);
 		errorMessage.value = __("Unable to load purchase management orders");
 		orders.value = [];
 	} finally {
-		loading.value = false;
+		if (request === ordersRequest) loading.value = false;
 	}
 }
 
@@ -534,6 +632,26 @@ async function fetchManagementDoc(name) {
 		},
 	});
 	return message;
+}
+
+function purchaseDocumentUrl(slug, name) {
+	return `/app/${slug}/${encodeURIComponent(name)}`;
+}
+
+async function prepareReturn(doctype, sourceName) {
+	if (returnLoading.value) return;
+	returnLoading.value = sourceName;
+	try {
+		await frappe.model.open_mapped_doc({
+			method: "posawesome.posawesome.api.purchase_orders.map_purchase_management_return",
+			source_name: sourceName,
+			args: { source_doctype: doctype, pos_profile: props.posProfile?.name },
+		});
+	} catch (error) {
+		toastStore.show({ title: extractPurchaseServerError(error, __("Unable to prepare purchase return.")), color: "error" });
+	} finally {
+		returnLoading.value = "";
+	}
 }
 
 async function previewOrder(row) {

@@ -2,7 +2,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 from posawesome.posawesome.api.document_item_previews import attach_document_item_previews
 from posawesome.posawesome.api.erpnext_compat import (
@@ -39,6 +39,33 @@ ORDER_ACTIONS = {
 DELIVERY_ACTIONS = {
     "delivery_to_invoice",
 }
+WORKSPACE_MAPPINGS = {
+    "quote_to_order": ("quote", "Sales Order"),
+    "order_to_delivery_note": ("order", "Delivery Note"),
+}
+WORKSPACE_INVOICE_ACTIONS = {
+    "quote_to_invoice": "quote",
+    "order_to_invoice": "order",
+    "delivery_to_invoice": "delivery",
+}
+
+
+def _workspace_invoice_doctype(profile):
+    return "POS Invoice" if cint(profile.get("create_pos_invoice_instead_of_sales_invoice")) else "Sales Invoice"
+
+
+def _workspace_invoice_source_enabled(profile, source_key):
+    fields = (
+        (
+            "custom_allow_create_quotation",
+            "custom_allow_select_quotation",
+            "posa_allow_select_quotation",
+            "posa_allow_quotation_selection",
+        )
+        if source_key == "quote"
+        else ("custom_allow_select_sales_order", "posa_allow_sales_order")
+    )
+    return bool(next((cint(profile.get(field)) for field in fields if profile.get(field) is not None), 0))
 
 
 def _as_dict(doc):
@@ -109,7 +136,7 @@ def _serialize_source_record(source_key, row):
     return payload
 
 
-def _search_delivery_notes(company, currency, delivery_note_name=None):
+def _search_delivery_notes(company, currency, delivery_note_name=None, limit_start=0, limit_page_length=0):
     filters = {
         "docstatus": 1,
         "company": company,
@@ -147,8 +174,9 @@ def _search_delivery_notes(company, currency, delivery_note_name=None):
             "modified",
             "modified_by",
         ],
-        limit_page_length=0,
-        order_by="modified desc",
+        limit_start=limit_start,
+        limit_page_length=limit_page_length,
+        order_by="modified desc, name desc",
     )
     return [_serialize_source_record("delivery", row) for row in rows]
 
@@ -250,6 +278,10 @@ def list_source_documents(
     search=None,
     include_draft=1,
     include_submitted=1,
+    limit_start=0,
+    limit_page_length=0,
+    pending_dispatch=0,
+    include_billed=0,
 ):
     source_key = _normalize_source_key(source)
 
@@ -265,8 +297,19 @@ def list_source_documents(
         )
         return [_serialize_source_record("invoice", row) for row in rows]
 
+    paging = {
+        "limit_start": max(cint(limit_start), 0),
+        "limit_page_length": max(cint(limit_page_length), 0),
+    }
     if source_key == "order":
-        rows = search_orders(company=company, currency=currency, order_name=search)
+        rows = search_orders(
+            company=company,
+            currency=currency,
+            order_name=search,
+            pending_dispatch=pending_dispatch,
+            include_billed=include_billed,
+            **paging,
+        )
         attach_document_item_previews(rows, SOURCE_DOCTYPES[source_key])
         return [_serialize_source_record("order", row) for row in rows]
 
@@ -277,13 +320,141 @@ def list_source_documents(
             quotation_name=search,
             include_draft=include_draft,
             include_submitted=include_submitted,
+            **paging,
         )
         attach_document_item_previews(rows, SOURCE_DOCTYPES[source_key])
         return [_serialize_source_record("quote", row) for row in rows]
 
-    rows = _search_delivery_notes(company=company, currency=currency, delivery_note_name=search)
+    rows = _search_delivery_notes(company=company, currency=currency, delivery_note_name=search, **paging)
     attach_document_item_previews(rows, SOURCE_DOCTYPES[source_key])
     return rows
+
+
+@frappe.whitelist(methods=["GET"])
+def search_sales_workspace_documents(source, pos_profile=None, search=None, page=0, pending_dispatch=0):
+    """Return one page of commercial documents in the authorized profile's company and currency."""
+    from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
+
+    source_key = _normalize_source_key(source)
+    if source_key == "invoice":
+        frappe.throw(_("Select orders, quotations, or deliveries."))
+    profile = get_authorized_pos_profile(pos_profile)
+    company, currency = profile.get("company"), profile.get("currency")
+    if not company or not currency:
+        frappe.throw(_("The POS Profile must have a company and currency."))
+    page_size = 30
+    rows = list_source_documents(
+        source_key,
+        company=company,
+        currency=currency,
+        search=str(search or "").strip()[:100],
+        limit_start=max(cint(page), 0) * page_size,
+        limit_page_length=page_size + 1,
+        pending_dispatch=cint(pending_dispatch) if source_key == "order" else 0,
+        include_billed=1,
+    )
+    visible_rows = rows[:page_size]
+    allowed_actions = [
+        action
+        for action, (source_type, target) in WORKSPACE_MAPPINGS.items()
+        if source_type == source_key and frappe.has_permission(target, "create")
+    ]
+    invoice_doctype = _workspace_invoice_doctype(profile)
+    if _workspace_invoice_source_enabled(profile, source_key) and frappe.has_permission(invoice_doctype, "create"):
+        allowed_actions.extend(
+            action for action, source_type in WORKSPACE_INVOICE_ACTIONS.items() if source_type == source_key
+        )
+    for row in visible_rows:
+        row["workspace_actions"] = [
+            action for action in allowed_actions if _can_map_workspace_document(source_key, row, action)
+        ]
+    return {
+        "rows": visible_rows,
+        "has_more": len(rows) > page_size,
+        "pos_profile": profile.get("name"),
+        "company": company,
+        "invoice_doctype": invoice_doctype,
+    }
+
+
+def _can_map_workspace_document(source_key, doc, action):
+    if action not in _get_allowed_actions(source_key, doc):
+        return False
+    if action == "order_to_delivery_note":
+        return flt(doc.get("per_delivered")) < 100 and doc.get("status") not in {
+            "Closed",
+            "Cancelled",
+            "On Hold",
+            "Completed",
+        }
+    if source_key == "order":
+        return flt(doc.get("per_billed")) < 100 and doc.get("status") not in {
+            "Closed", "Cancelled", "On Hold", "Completed",
+        }
+    if source_key == "delivery":
+        return flt(doc.get("per_billed")) < 100 and doc.get("status") not in {"Closed", "Cancelled", "Completed"}
+    return doc.get("status") not in {"Lost", "Ordered", "Cancelled", "Expired"}
+
+
+def _get_workspace_conversion_source(profile, source_key, source_name, action, target):
+    if not source_name:
+        frappe.throw(_("Select a source document."))
+    doc = frappe.get_doc(SOURCE_DOCTYPES[source_key], source_name)
+    doc.check_permission("read")
+    if (
+        not profile.get("company")
+        or not profile.get("currency")
+        or doc.get("company") != profile.get("company")
+        or doc.get("currency") != profile.get("currency")
+    ):
+        frappe.throw(_("The source document is outside the selected POS Profile scope."), frappe.PermissionError)
+    if not _can_map_workspace_document(source_key, doc, action):
+        frappe.throw(_("The source document no longer has items available for conversion."))
+    if not frappe.has_permission(target, "create"):
+        frappe.throw(_("You are not allowed to create {0}.").format(_(target)), frappe.PermissionError)
+    return doc
+
+
+@frappe.whitelist(methods=["POST"])
+def prepare_workspace_invoice(action, source_name, pos_profile, opening_shift):
+    """Prepare an invoice for the current authorized POS session without saving it."""
+    from posawesome.posawesome.api.invoice_processing.creation import _validate_invoice_opening_shift
+    from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
+    from posawesome.posawesome.api.terminal_state import get_active_terminal_cashier
+
+    source_key = WORKSPACE_INVOICE_ACTIONS.get(action)
+    if source_key is None:
+        frappe.throw(_("Unsupported Sales Documents invoice conversion."))
+    profile = get_authorized_pos_profile(pos_profile)
+    if not _workspace_invoice_source_enabled(profile, source_key):
+        frappe.throw(_("This sales document source is disabled for the selected POS Profile."), frappe.PermissionError)
+    _validate_invoice_opening_shift(profile, {"posa_pos_opening_shift": opening_shift}, required=True)
+    get_active_terminal_cashier(profile.get("name"))
+    target = _workspace_invoice_doctype(profile)
+    doc = _get_workspace_conversion_source(profile, source_key, source_name, action, target)
+    result = prepare_document_flow_action(action, doc.doctype, doc.name, target)
+    if not result["prepared_doc"].get("items"):
+        frappe.throw(_("No items remain to convert on this document."))
+    return result
+
+
+@frappe.whitelist(methods=["POST"])
+def map_sales_workspace_document(source_name):
+    """Build an unsaved ERPNext draft for Frappe's standard mapped-document flow."""
+    from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
+
+    # frappe.model.mapper.make_mapped_doc supplies these named options through flags.
+    args = frappe.flags.get("args") or {}
+    action = args.get("action")
+    if action not in WORKSPACE_MAPPINGS:
+        frappe.throw(_("Unsupported Sales Documents conversion."))
+    source_key, target = WORKSPACE_MAPPINGS[action]
+    profile = get_authorized_pos_profile(args.get("pos_profile"))
+    doc = _get_workspace_conversion_source(profile, source_key, source_name, action, target)
+    mapped = _get_mapping_functions()[action](doc.name)
+    if not mapped.get("items"):
+        frappe.throw(_("No items remain to convert on this document."))
+    return mapped
 
 
 @frappe.whitelist()
@@ -301,6 +472,7 @@ def prepare_document_flow_action(
         frappe.throw(_("source_name is required"))
 
     source_doc = frappe.get_doc(normalized_source_doctype, source_name)
+    source_doc.check_permission("read")
     source_payload = _as_dict(source_doc)
     if source_key == "quote":
         _normalize_quotation_customer_fields(source_payload)
@@ -377,7 +549,7 @@ def prepare_document_flow_action(
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def commit_document_flow_action(
     action,
     source_doctype,
@@ -391,6 +563,7 @@ def commit_document_flow_action(
         frappe.throw(_("source_name is required"))
 
     source_doc = frappe.get_doc(normalized_source_doctype, source_name)
+    source_doc.check_permission("read")
     source_payload = _as_dict(source_doc)
     _assert_allowed_action(source_key, source_payload, action)
 
@@ -403,7 +576,11 @@ def commit_document_flow_action(
                 frappe.throw(_("Invalid JSON payload"))
         elif not isinstance(submit_payload, dict):
             submit_payload = source_payload
-        submit_payload.setdefault("name", source_name)
+        if not isinstance(submit_payload, dict):
+            frappe.throw(_("Quotation payload must be an object."))
+        if submit_payload.get("name") not in (None, "", source_name):
+            frappe.throw(_("The quotation payload must match the source quotation."))
+        submit_payload["name"] = source_name
         result = submit_quotation(json.dumps(submit_payload))
         return {
             "action": action,
@@ -418,10 +595,8 @@ def commit_document_flow_action(
             frappe.throw(_("You are not allowed to create Delivery Notes"), frappe.PermissionError)
         mapping_functions = _get_mapping_functions()
         delivery_note = mapping_functions[action](source_name)
-        try:
-            delivery_note.save(ignore_permissions=True)
-        except TypeError:
-            delivery_note.save()
+        delivery_note.flags.ignore_permissions = False
+        delivery_note.save()
         if cint(delivery_note.docstatus) == 0:
             delivery_note.submit()
         delivery_payload = _as_dict(delivery_note)

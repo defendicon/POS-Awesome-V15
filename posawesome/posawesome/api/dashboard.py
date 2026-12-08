@@ -150,11 +150,12 @@ def _get_company_profiles(company: str) -> list[dict[str, Any]]:
     if has_disabled:
         filters["disabled"] = 0
 
-    profiles = frappe.get_all(
+    profiles = frappe.get_list(
         "POS Profile",
         filters=filters,
         fields=fields,
         order_by="name asc",
+        limit_page_length=0,
     )
 
     for profile in profiles:
@@ -199,6 +200,25 @@ def _extra_parent_filter(parent_doctype: str, alias: str = "inv") -> str:
     return ""
 
 
+def _report_document_filter(doctype: str, alias: str) -> str:
+    if not frappe.has_permission(doctype, "read"):
+        return " and 1 = 0"
+
+    from frappe.desk.reportview import get_match_cond
+
+    conditions = get_match_cond(doctype)
+    if not conditions:
+        return ""
+    return f" and {alias}.name in (select name from `tab{doctype}` where 1 = 1{conditions})"
+
+
+def _authorized_invoice_filter(parent_doctype: str, alias: str) -> str:
+    permission = _report_document_filter(parent_doctype, alias)
+    if permission == " and 1 = 0":
+        return permission
+    return _extra_parent_filter(parent_doctype, alias) + permission
+
+
 def _extra_sle_filter(alias: str = "sle") -> str:
     if frappe.db.has_column("Stock Ledger Entry", "is_cancelled"):
         return f" and ifnull({alias}.is_cancelled, 0) = 0"
@@ -239,7 +259,7 @@ def _collect_sales_and_profit(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             """,
             (company, date_from, date_to, *profile_filter_params),
             as_dict=True,
@@ -266,7 +286,7 @@ def _collect_sales_and_profit(
               and inv.posting_date between %s and %s
               {profile_filter}
               {_extra_sle_filter("sle")}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             """,
             (parent_doctype, company, date_from, date_to, *profile_filter_params),
             as_dict=True,
@@ -302,7 +322,7 @@ def _collect_sales_and_profit(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             """,
             (company, date_from, date_to, *profile_filter_params),
             as_dict=True,
@@ -490,6 +510,7 @@ def _collect_sales_summary(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
+              {_report_document_filter("POS Opening Shift", "inv")}
             group by detail.mode_of_payment
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -519,6 +540,7 @@ def _collect_sales_summary(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
+              {_report_document_filter("POS Closing Shift", "inv")}
             group by detail.mode_of_payment
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -607,7 +629,7 @@ def _collect_sales_summary(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             """,
             (company, date_from, date_to, *profile_filter_params),
             as_dict=True,
@@ -640,7 +662,7 @@ def _collect_sales_summary(
                   and inv.company = %s
                   and inv.posting_date between %s and %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 """,
                 (company, date_from, date_to, *profile_filter_params),
                 as_dict=True,
@@ -667,7 +689,7 @@ def _collect_sales_summary(
                       and inv.company = %s
                       and inv.posting_date between %s and %s
                       {profile_filter}
-                      {_extra_parent_filter(parent_doctype, "inv")}
+                      {_authorized_invoice_filter(parent_doctype, "inv")}
                     group by pay.mode_of_payment
                     """,
                     (company, date_from, date_to, *profile_filter_params),
@@ -858,7 +880,7 @@ def _collect_payment_method_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             """,
             (company, date_from, date_to, *profile_filter_params),
             as_dict=True,
@@ -883,7 +905,7 @@ def _collect_payment_method_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.posting_date
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -959,7 +981,7 @@ def _collect_payment_method_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by pay.mode_of_payment, {tender_currency_expression}
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -987,7 +1009,7 @@ def _collect_payment_method_report(
                   and inv.company = %s
                   and inv.posting_date between %s and %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 group by pay.parent
                 having count(distinct pay.mode_of_payment) > 1
             ) split_inv
@@ -1164,7 +1186,7 @@ def _collect_discount_void_return_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by {cashier_expression}
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -1194,7 +1216,7 @@ def _collect_discount_void_return_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.posting_date
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -1230,7 +1252,7 @@ def _collect_discount_void_return_report(
                   and inv.company = %s
                   and inv.posting_date between %s and %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 group by {cashier_expression}
                 """,
                 (company, date_from, date_to, *profile_filter_params),
@@ -1257,7 +1279,7 @@ def _collect_discount_void_return_report(
                   and inv.company = %s
                   and inv.posting_date between %s and %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 group by inv.posting_date
                 """,
                 (company, date_from, date_to, *profile_filter_params),
@@ -1308,7 +1330,7 @@ def _collect_discount_void_return_report(
                       and inv.company = %s
                       and inv.posting_date between %s and %s
                       {profile_filter}
-                      {_extra_parent_filter(parent_doctype, "inv")}
+                      {_authorized_invoice_filter(parent_doctype, "inv")}
                     group by item.item_code
                     order by return_amount desc
                     limit %s
@@ -1342,7 +1364,7 @@ def _collect_discount_void_return_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by {cashier_expression}
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -1368,7 +1390,7 @@ def _collect_discount_void_return_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.posting_date
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -1549,7 +1571,7 @@ def _collect_customer_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.customer
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -1771,7 +1793,7 @@ def _collect_staff_cashier_performance_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by {cashier_expression}
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -1818,7 +1840,7 @@ def _collect_staff_cashier_performance_report(
                   and inv.company = %s
                   and inv.posting_date between %s and %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 group by {cashier_expression}
                 """,
                 (company, date_from, date_to, *profile_filter_params),
@@ -1854,7 +1876,7 @@ def _collect_staff_cashier_performance_report(
                       and inv.company = %s
                       and inv.posting_date between %s and %s
                       {profile_filter}
-                      {_extra_parent_filter(parent_doctype, "inv")}
+                      {_authorized_invoice_filter(parent_doctype, "inv")}
                     group by {cashier_expression}
                     """,
                     (company, date_from, date_to, *profile_filter_params),
@@ -1879,7 +1901,7 @@ def _collect_staff_cashier_performance_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by {cashier_expression}
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -2126,7 +2148,7 @@ def _collect_profitability_report(
                   and inv.company = %s
                   and inv.posting_date between %s and %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 group by inv.posting_date
                 """,
                 (company, date_from, date_to, *profile_filter_params),
@@ -2162,7 +2184,7 @@ def _collect_profitability_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.posting_date
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -2341,7 +2363,7 @@ def _collect_branch_location_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.pos_profile
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -2366,7 +2388,7 @@ def _collect_branch_location_report(
                   and inv.company = %s
                   and inv.posting_date between %s and %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 """,
                 (company, date_from, date_to, *profile_filter_params),
                 as_dict=True,
@@ -2408,7 +2430,7 @@ def _collect_branch_location_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.pos_profile
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -2432,7 +2454,7 @@ def _collect_branch_location_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.pos_profile, item.item_code
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -2454,23 +2476,27 @@ def _collect_branch_location_report(
         }
     )
     warehouse_stats: dict[str, dict[str, Any]] = {}
+    warehouse_names = _readable_stock_warehouses(company, warehouse_names, "Bin")
     if warehouse_names and frappe.db.exists("DocType", "Bin"):
-        warehouse_filter, warehouse_params = _build_in_filter("warehouse", warehouse_names)
+        warehouse_filter, warehouse_params = _build_in_filter("bin.warehouse", warehouse_names)
         stock_rows = frappe.db.sql(
             f"""
             select
-                warehouse as warehouse,
-                sum(coalesce(actual_qty, 0)) as stock_qty,
+                bin.warehouse as warehouse,
+                sum(coalesce(bin.actual_qty, 0)) as stock_qty,
                 sum(
                     case
-                        when coalesce(actual_qty, 0) <= %s then 1
+                        when coalesce(bin.actual_qty, 0) <= %s then 1
                         else 0
                     end
                 ) as low_stock_count
-            from `tabBin`
+            from `tabBin` bin
+            inner join `tabItem` item on item.name = bin.item_code
             where 1=1
               {warehouse_filter}
-            group by warehouse
+              {_report_document_filter("Bin", "bin")}
+              {_report_document_filter("Item", "item")}
+            group by bin.warehouse
             """,
             (threshold, *warehouse_params),
             as_dict=True,
@@ -2652,7 +2678,7 @@ def _collect_tax_charges_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             """,
             (company, date_from, date_to, *profile_filter_params),
             as_dict=True,
@@ -2682,7 +2708,7 @@ def _collect_tax_charges_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.posting_date
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -2771,7 +2797,7 @@ def _collect_tax_charges_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by {account_head_expression}, {description_expression}, {charge_type_expression}
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -2821,7 +2847,7 @@ def _collect_tax_charges_report(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.posting_date, {account_head_expression}, {description_expression}, {charge_type_expression}
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -3008,7 +3034,7 @@ def _collect_sales_trend(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by inv.posting_date
             """,
             (company, str(month_start), str(today), *profile_filter_params),
@@ -3038,7 +3064,7 @@ def _collect_sales_trend(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by yearweek(inv.posting_date, 1)
             """,
             (company, str(week_window_start), str(today), *profile_filter_params),
@@ -3086,7 +3112,7 @@ def _collect_sales_trend(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by date_format(inv.posting_date, '%%Y-%%m')
             """,
             (company, str(month_window_start), str(today), *profile_filter_params),
@@ -3137,7 +3163,7 @@ def _collect_sales_trend(
                   and inv.company = %s
                   and inv.posting_date = %s
                   {profile_filter}
-                  {_extra_parent_filter(parent_doctype, "inv")}
+                  {_authorized_invoice_filter(parent_doctype, "inv")}
                 group by {hour_expression}
                 """,
                 (company, str(today), *profile_filter_params),
@@ -3284,7 +3310,7 @@ def _collect_item_totals(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by item.item_code
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -3699,7 +3725,7 @@ def _collect_fast_moving_items(
               and inv.company = %s
               and inv.posting_date between %s and %s
               {profile_filter}
-              {_extra_parent_filter(parent_doctype, "inv")}
+              {_authorized_invoice_filter(parent_doctype, "inv")}
             group by item.item_code
             """,
             (company, date_from, date_to, *profile_filter_params),
@@ -3741,9 +3767,12 @@ def _collect_fast_moving_items(
     return filtered_items[page_offset : page_offset + page_limit], total_count
 
 
-def _collect_low_stock_items(warehouses: list[str], threshold: int, limit: int) -> list[dict[str, Any]]:
+def _collect_low_stock_items(
+    company: str, warehouses: list[str], threshold: int, limit: int
+) -> list[dict[str, Any]] | None:
+    warehouses = _readable_stock_warehouses(company, warehouses, "Bin")
     if not warehouses:
-        return []
+        return None
     if not frappe.db.exists("DocType", "Bin"):
         return []
 
@@ -3758,21 +3787,34 @@ def _collect_low_stock_items(warehouses: list[str], threshold: int, limit: int) 
         f"""
         select
             bin.item_code as item_code,
-            item.item_name as item_name,
-            item.stock_uom as stock_uom,
+            `tabItem`.item_name as item_name,
+            `tabItem`.stock_uom as stock_uom,
             bin.actual_qty as actual_qty,
             bin.warehouse as warehouse
         from `tabBin` bin
-        inner join `tabItem` item on item.name = bin.item_code
-        where ifnull(item.disabled, 0) = 0
-          and ifnull(item.is_stock_item, 0) = 1
+        inner join `tabItem` on `tabItem`.name = bin.item_code
+        where ifnull(`tabItem`.disabled, 0) = 0
+          and ifnull(`tabItem`.is_stock_item, 0) = 1
           {warehouse_filter}
+          {_report_document_filter("Item", "`tabItem`")}
+          {_report_document_filter("Bin", "bin")}
           and ifnull(bin.actual_qty, 0) <= %s
         order by bin.actual_qty asc, bin.item_code asc
         limit %s
         """,
         (*warehouse_params, threshold, limit),
         as_dict=True,
+    )
+
+
+def _readable_stock_warehouses(company, warehouses, source_doctype):
+    if not warehouses or not all(
+        frappe.has_permission(doctype, "read") for doctype in ("Warehouse", "Item", source_doctype)
+    ):
+        return []
+    return frappe.get_list(
+        "Warehouse", filters={"company": company, "name": ["in", warehouses]},
+        pluck="name", limit_page_length=0,
     )
 
 
@@ -3804,28 +3846,35 @@ def _collect_inventory_status_report(
         "dead_stock_items": [],
     }
 
+    warehouses = _readable_stock_warehouses(company, warehouses, "Bin")
     if not warehouses or not frappe.db.exists("DocType", "Bin"):
         return report
     if not frappe.db.has_column("Bin", "actual_qty"):
         return report
 
-    warehouse_filter, warehouse_params = _build_in_filter("bin.warehouse", warehouses)
+    warehouse_filter, warehouse_params = _build_in_filter("`tabBin`.warehouse", warehouses)
     if not warehouse_filter:
         return report
 
+    from frappe.desk.reportview import get_match_cond
+
+    item_condition = get_match_cond("Item")
+    bin_condition = get_match_cond("Bin")
     stock_rows = frappe.db.sql(
         f"""
         select
-            bin.item_code as item_code,
-            max(item.item_name) as item_name,
-            max(item.stock_uom) as stock_uom,
-            sum(coalesce(bin.actual_qty, 0)) as actual_qty
-        from `tabBin` bin
-        inner join `tabItem` item on item.name = bin.item_code
-        where ifnull(item.disabled, 0) = 0
-          and ifnull(item.is_stock_item, 0) = 1
+            `tabBin`.item_code as item_code,
+            max(`tabItem`.item_name) as item_name,
+            max(`tabItem`.stock_uom) as stock_uom,
+            sum(coalesce(`tabBin`.actual_qty, 0)) as actual_qty
+        from `tabBin`
+        inner join `tabItem` on `tabItem`.name = `tabBin`.item_code
+        where ifnull(`tabItem`.disabled, 0) = 0
+          and ifnull(`tabItem`.is_stock_item, 0) = 1
           {warehouse_filter}
-        group by bin.item_code
+          {item_condition}
+          {bin_condition}
+        group by `tabBin`.item_code
         """,
         tuple(warehouse_params),
         as_dict=True,
@@ -3984,6 +4033,7 @@ def _collect_stock_movement_report(
         "recent_movements": [],
     }
 
+    warehouses = _readable_stock_warehouses(company, warehouses, "Stock Ledger Entry")
     if not warehouses:
         return report
     if not frappe.db.exists("DocType", "Stock Ledger Entry"):
@@ -3997,7 +4047,7 @@ def _collect_stock_movement_report(
     if not frappe.db.has_column("Stock Ledger Entry", "warehouse"):
         return report
 
-    warehouse_filter, warehouse_params = _build_in_filter("sle.warehouse", warehouses)
+    warehouse_filter, warehouse_params = _build_in_filter("`tabStock Ledger Entry`.warehouse", warehouses)
     if not warehouse_filter:
         return report
 
@@ -4006,24 +4056,31 @@ def _collect_stock_movement_report(
         if frappe.db.has_column("Stock Ledger Entry", "stock_value_difference")
         else None
     )
-    value_expression = f"coalesce(sle.{value_column}, 0)" if value_column else "0"
+    value_expression = f"coalesce(`tabStock Ledger Entry`.{value_column}, 0)" if value_column else "0"
 
+    from frappe.desk.reportview import get_match_cond
+
+    ledger_condition = get_match_cond("Stock Ledger Entry")
+    item_condition = get_match_cond("Item")
     sle_rows = frappe.db.sql(
         f"""
         select
-            sle.posting_date as posting_date,
-            sle.voucher_type as voucher_type,
-            sle.voucher_no as voucher_no,
-            sle.item_code as item_code,
-            sle.warehouse as warehouse,
-            sle.actual_qty as actual_qty,
+            `tabStock Ledger Entry`.posting_date as posting_date,
+            `tabStock Ledger Entry`.voucher_type as voucher_type,
+            `tabStock Ledger Entry`.voucher_no as voucher_no,
+            `tabStock Ledger Entry`.item_code as item_code,
+            `tabStock Ledger Entry`.warehouse as warehouse,
+            `tabStock Ledger Entry`.actual_qty as actual_qty,
             {value_expression} as value_change
-        from `tabStock Ledger Entry` sle
-        where sle.company = %s
-          and sle.posting_date between %s and %s
+        from `tabStock Ledger Entry`
+        inner join `tabItem` on `tabItem`.name = `tabStock Ledger Entry`.item_code
+        where `tabStock Ledger Entry`.company = %s
+          and `tabStock Ledger Entry`.posting_date between %s and %s
           {warehouse_filter}
-          {_extra_sle_filter("sle")}
-        order by sle.posting_date desc, sle.modified desc
+          {ledger_condition}
+          {item_condition}
+          {_extra_sle_filter("`tabStock Ledger Entry`")}
+        order by `tabStock Ledger Entry`.posting_date desc, `tabStock Ledger Entry`.modified desc
         """,
         (company, date_from, date_to, *warehouse_params),
         as_dict=True,
@@ -4040,14 +4097,15 @@ def _collect_stock_movement_report(
         }
     )
     stock_entry_purpose_map: dict[str, str] = {}
-    if stock_entry_names and frappe.db.exists("DocType", "Stock Entry"):
+    if stock_entry_names and frappe.has_permission("Stock Entry", "read") and frappe.db.exists("DocType", "Stock Entry"):
         fields = ["name"]
         if frappe.db.has_column("Stock Entry", "purpose"):
             fields.append("purpose")
-        stock_entry_rows = frappe.get_all(
+        stock_entry_rows = frappe.get_list(
             "Stock Entry",
             filters={"name": ["in", stock_entry_names]},
             fields=fields,
+            limit_page_length=0,
         )
         stock_entry_purpose_map = {
             cstr(row.get("name")).strip(): cstr(row.get("purpose")).strip()
@@ -4060,10 +4118,11 @@ def _collect_stock_movement_report(
     )
     item_name_map: dict[str, str] = {}
     if item_codes and frappe.db.exists("DocType", "Item"):
-        item_rows = frappe.get_all(
+        item_rows = frappe.get_list(
             "Item",
             filters={"name": ["in", item_codes]},
             fields=["name", "item_name"],
+            limit_page_length=0,
         )
         item_name_map = {
             cstr(row.get("name")).strip(): cstr(row.get("item_name")).strip()
@@ -4170,6 +4229,15 @@ def _collect_stock_movement_report(
     return report
 
 
+def _readable_report_suppliers(supplier_names):
+    if not supplier_names or not frappe.has_permission("Supplier", "read"):
+        return set()
+    return set(frappe.get_list(
+        "Supplier", filters={"name": ["in", sorted(supplier_names)]},
+        pluck="name", limit_page_length=0,
+    ))
+
+
 def _collect_reorder_purchase_suggestions(
     profile_names: list[str],
     company: str,
@@ -4194,6 +4262,7 @@ def _collect_reorder_purchase_suggestions(
         "suggestions": [],
     }
 
+    warehouses = _readable_stock_warehouses(company, warehouses, "Bin")
     if not warehouses:
         return report
     if not frappe.db.exists("DocType", "Bin"):
@@ -4201,27 +4270,33 @@ def _collect_reorder_purchase_suggestions(
     if not frappe.db.has_column("Bin", "actual_qty"):
         return report
 
-    warehouse_filter, warehouse_params = _build_in_filter("bin.warehouse", warehouses)
+    warehouse_filter, warehouse_params = _build_in_filter("`tabBin`.warehouse", warehouses)
     if not warehouse_filter:
         return report
 
     valuation_expression = (
-        "max(coalesce(item.valuation_rate, 0))" if frappe.db.has_column("Item", "valuation_rate") else "0"
+        "max(coalesce(`tabItem`.valuation_rate, 0))" if frappe.db.has_column("Item", "valuation_rate") else "0"
     )
+    from frappe.desk.reportview import get_match_cond
+
+    item_condition = get_match_cond("Item")
+    bin_condition = get_match_cond("Bin")
     stock_rows = frappe.db.sql(
         f"""
         select
-            bin.item_code as item_code,
-            max(item.item_name) as item_name,
-            max(item.stock_uom) as stock_uom,
-            sum(coalesce(bin.actual_qty, 0)) as actual_qty,
+            `tabBin`.item_code as item_code,
+            max(`tabItem`.item_name) as item_name,
+            max(`tabItem`.stock_uom) as stock_uom,
+            sum(coalesce(`tabBin`.actual_qty, 0)) as actual_qty,
             {valuation_expression} as estimated_unit_cost
-        from `tabBin` bin
-        inner join `tabItem` item on item.name = bin.item_code
-        where ifnull(item.disabled, 0) = 0
-          and ifnull(item.is_stock_item, 0) = 1
+        from `tabBin`
+        inner join `tabItem` on `tabItem`.name = `tabBin`.item_code
+        where ifnull(`tabItem`.disabled, 0) = 0
+          and ifnull(`tabItem`.is_stock_item, 0) = 1
           {warehouse_filter}
-        group by bin.item_code
+          {item_condition}
+          {bin_condition}
+        group by `tabBin`.item_code
         """,
         tuple(warehouse_params),
         as_dict=True,
@@ -4294,22 +4369,27 @@ def _collect_reorder_purchase_suggestions(
                     flt(row.get("warehouse_reorder_qty")),
                 )
 
-    supplier_map: dict[str, str] = {}
-    if frappe.db.exists("DocType", "Item Supplier"):
-        supplier_fields = ["parent"]
-        if frappe.db.has_column("Item Supplier", "supplier"):
-            supplier_fields.append("supplier")
+    supplier_candidates = defaultdict(list)
+    for item_code, item_meta in item_map.items():
+        for field in ("default_supplier", "supplier"):
+            supplier = cstr(item_meta.get(field) or "").strip()
+            if supplier:
+                supplier_candidates[item_code].append(supplier)
+
+    if frappe.db.exists("DocType", "Item Supplier") and frappe.db.has_column("Item Supplier", "supplier"):
         supplier_rows = frappe.get_all(
             "Item Supplier",
-            filters={"parent": ["in", item_codes]},
-            fields=supplier_fields,
+            filters={"parent": ["in", item_codes], "parenttype": "Item", "parentfield": "supplier_items"},
+            fields=["parent", "supplier"],
             order_by="supplier asc",
         )
         for row in supplier_rows:
-            parent = cstr(row.get("parent")).strip()
-            supplier = cstr(row.get("supplier")).strip()
-            if parent and supplier and parent not in supplier_map:
-                supplier_map[parent] = supplier
+            if row.get("supplier"):
+                supplier_candidates[row["parent"]].append(row["supplier"])
+
+    readable_suppliers = _readable_report_suppliers({
+        supplier for candidates in supplier_candidates.values() for supplier in candidates
+    })
 
     urgency_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     suggestions: list[dict[str, Any]] = []
@@ -4359,10 +4439,8 @@ def _collect_reorder_purchase_suggestions(
 
         stock_cover_days = flt(current_qty / avg_daily_sales) if avg_daily_sales > 0 else None
         unit_cost = flt(stock_row.get("estimated_unit_cost"))
-        supplier = (
-            cstr(item_meta.get("default_supplier")).strip()
-            or cstr(item_meta.get("supplier")).strip()
-            or supplier_map.get(item_code, "")
+        supplier = next(
+            (name for name in supplier_candidates[item_code] if name in readable_suppliers), ""
         )
 
         suggestions.append(
@@ -4415,6 +4493,8 @@ def _collect_supplier_overview_report(
     date_from: str,
     date_to: str,
     limit: int,
+    *,
+    company_scope_allowed: bool,
 ) -> dict[str, Any]:
     report: dict[str, Any] = {
         "period": {"from": date_from, "to": date_to},
@@ -4435,6 +4515,8 @@ def _collect_supplier_overview_report(
             "top_pending_supplier": None,
         },
     }
+    if not company_scope_allowed or not frappe.has_permission("Purchase Invoice", "read"):
+        return {**report, "available": False}
     if not frappe.db.exists("DocType", "Purchase Invoice"):
         return report
 
@@ -4460,6 +4542,9 @@ def _collect_supplier_overview_report(
     else:
         pending_expression = "0"
 
+    from frappe.desk.reportview import get_match_cond
+
+    permission_filter = get_match_cond("Purchase Invoice")
     totals_rows = frappe.db.sql(
         f"""
         select
@@ -4472,6 +4557,7 @@ def _collect_supplier_overview_report(
         where docstatus = 1
           and company = %s
           and posting_date between %s and %s
+          {permission_filter}
         """,
         (company, date_from, date_to),
         as_dict=True,
@@ -4504,6 +4590,7 @@ def _collect_supplier_overview_report(
         where docstatus = 1
           and company = %s
           and posting_date between %s and %s
+          {permission_filter}
         group by supplier
         order by purchase_amount desc
         limit %s
@@ -4553,6 +4640,7 @@ def _collect_supplier_overview_report(
         where docstatus = 1
           and company = %s
           and posting_date between %s and %s
+          {permission_filter}
         group by posting_date
         order by posting_date asc
         """,
@@ -4576,6 +4664,151 @@ def _collect_supplier_overview_report(
     report["highlights"]["top_supplier"] = purchase_summary[0] if purchase_summary else None
     report["highlights"]["top_pending_supplier"] = risk_suppliers[0] if risk_suppliers else None
     return report
+
+
+def _workspace_document_metric(label, doctype, filters, amount_field=None):
+    if not frappe.has_permission(doctype, "read"):
+        return None
+    major = cint(cstr(getattr(frappe, "__version__", "")).split(".", 1)[0])
+    fields = [{"COUNT": "name", "as": "count"}] if major >= 16 else ["count(name) as count"]
+    if amount_field:
+        fields.append(
+            {"SUM": amount_field, "as": "amount"} if major >= 16 else f"sum({amount_field}) as amount"
+        )
+    row = next(iter(frappe.get_list(doctype, filters=filters, fields=fields, order_by=None)), {})
+    result = {"label": label, "doctype": doctype, "filters": filters, "count": cint(row.get("count"))}
+    if amount_field:
+        result["amount"] = flt(row.get("amount"))
+    return result
+
+
+def _company_payment_metrics(company, posting_date, labels):
+    submitted = {"company": company, "docstatus": 1, "posting_date": posting_date}
+    metrics = []
+    for label, direction, amount_field in zip(
+        labels, ("Receive", "Pay"), ("base_received_amount", "base_paid_amount")
+    ):
+        metric = _workspace_document_metric(
+            label, "Payment Entry", {**submitted, "payment_type": direction}, amount_field
+        )
+        if metric is not None:
+            metrics.append(metric)
+    return metrics
+
+
+@frappe.whitelist(methods=["GET"])
+def get_workspace_dashboard(pos_profile=None):
+    """Return the current profile's operational summary and permitted company drill-downs."""
+    profile, cashier = _get_authorized_dashboard_profile(pos_profile)
+    if not _is_dashboard_enabled(profile):
+        return {"enabled": False}
+
+    company, profile_name = profile.get("company"), profile.get("name")
+    if not company or not profile_name:
+        frappe.throw(_("The POS Profile must have a company."))
+
+    today = nowdate()
+    profile_scope = {"company": company, "pos_profile": profile_name}
+    sales_links = []
+    sales_total = 0.0
+    drafts = []
+    for doctype, _child in _iter_invoice_sources():
+        if not frappe.has_permission(doctype, "read"):
+            continue
+        submitted = {**profile_scope, "docstatus": 1, "posting_date": today}
+        if _extra_parent_filter(doctype):
+            submitted["consolidated_invoice"] = ["is", "not set"]
+        amount_field = _pick_first_column(doctype, ["base_grand_total"])
+        if amount_field:
+            metric = _workspace_document_metric(doctype, doctype, submitted, amount_field)
+            if metric is not None:
+                sales_total += metric["amount"]
+                sales_links.append({"doctype": doctype, "filters": submitted})
+        draft = _workspace_document_metric(doctype, doctype, {**profile_scope, "docstatus": 0})
+        if draft is not None:
+            drafts.append(draft)
+
+    company_metrics = []
+    if _user_can_view_all_profiles(cashier) and _to_bool_setting(
+        profile.get("posa_allow_company_dashboard_scope"), True
+    ):
+        submitted = {"company": company, "docstatus": 1}
+        company_metrics.extend(
+            _company_payment_metrics(company, today, (_("Receipts today"), _("Outgoing payments today")))
+        )
+        for label, doctype, filters, amount in (
+            (_("Invoices outstanding"), "Sales Invoice", {**submitted, "outstanding_amount": [">", 0]}, None),
+            (_("Supplier invoices outstanding"), "Purchase Invoice", {**submitted, "outstanding_amount": [">", 0]}, None),
+            (
+                _("Pending sales deliveries"), "Sales Order",
+                {**submitted, "per_delivered": ["<", 100],
+                 "status": ["not in", ["Closed", "Cancelled", "On Hold", "Completed"]]},
+                None,
+            ),
+            (
+                _("Pending purchase receipts"), "Purchase Order",
+                {**submitted, "per_received": ["<", 100],
+                 "status": ["not in", ["Closed", "Cancelled", "On Hold", "Completed"]]},
+                None,
+            ),
+        ):
+            metric = _workspace_document_metric(label, doctype, filters, amount)
+            if metric is not None:
+                company_metrics.append(metric)
+
+    warehouse = profile.get("warehouse")
+    threshold = _coerce_threshold(None, profile.get("posa_low_stock_alert_threshold"))
+    low_stock = _collect_low_stock_items(company, [warehouse], threshold, 10) if warehouse else None
+    return {
+        "enabled": True,
+        "company": company,
+        "profile": profile_name,
+        "currency": frappe.db.get_value("Company", company, "default_currency"),
+        "today": today,
+        "sales": {"net_sales": sales_total} if sales_links else None,
+        "sales_links": sales_links,
+        "drafts": drafts,
+        "company_metrics": company_metrics,
+        "low_stock_threshold": threshold,
+        "low_stock": low_stock,
+    }
+
+
+def _get_company_aging_reports(company, report_date, scope, allow_all_profiles):
+    if scope != SCOPE_ALL or not allow_all_profiles:
+        return []
+
+    reports = []
+    for name in ("Accounts Receivable", "Accounts Payable"):
+        if not frappe.db.exists("Report", name):
+            continue
+        report = frappe.get_cached_doc("Report", name)
+        if not cint(report.disabled) and report.is_permitted() and frappe.has_permission(report.ref_doctype, "report"):
+            reports.append({"name": name, "filters": {"company": company, "report_date": str(report_date)}})
+    return reports
+
+
+def _cash_shift_report_metrics(company, profiles, date_from, date_to):
+    if not profiles:
+        return []
+
+    scope = {
+        "company": company,
+        "pos_profile": ["in", profiles],
+        "docstatus": 1,
+        "posting_date": ["between", [str(date_from), str(date_to)]],
+    }
+    metrics = []
+    for label, doctype, filters, amount_field in (
+        (_("Cash expenses"), "POS Cash Movement", {**scope, "movement_type": "Expense"}, "amount"),
+        (_("Cash deposits"), "POS Cash Movement", {**scope, "movement_type": "Deposit"}, "amount"),
+        (_("Opening shifts"), "POS Opening Shift", scope, None),
+        (_("Closing shifts"), "POS Closing Shift", scope, None),
+    ):
+        metric = _workspace_document_metric(label, doctype, filters, amount_field)
+        if metric is not None:
+            metrics.append(metric)
+    return metrics
 
 
 @frappe.whitelist()
@@ -4733,6 +4966,24 @@ def get_dashboard_data(
         "scope": requested_scope,
         "default_scope": default_scope,
         "global_enabled": global_enabled,
+        "company_payment_metrics": (
+            _company_payment_metrics(
+                company,
+                ["between", [str(month_start), str(report_to_date)]],
+                (_("Receipts"), _("Outgoing payments")),
+            )
+            if enabled and allow_all_profiles and requested_scope == SCOPE_ALL
+            else []
+        ),
+        "cash_shift_metrics": _cash_shift_report_metrics(
+            company, selected_profile_names, month_start, report_to_date
+        ),
+        "company_currency": company_currency,
+        "company_aging_reports": (
+            _get_company_aging_reports(company, report_to_date, requested_scope, allow_all_profiles)
+            if enabled
+            else []
+        ),
         "allow_all_profiles": allow_all_profiles,
         "profile_scope_enabled": profile_scope_enabled,
         "disabled_reason": disabled_reason,
@@ -5221,16 +5472,15 @@ def get_dashboard_data(
         ),
         "search": fast_moving_search,
     }
-    payload["inventory_insights"]["low_stock_items"] = _collect_low_stock_items(
-        warehouses=warehouses,
-        threshold=threshold,
-        limit=low_stock_limit,
+    payload["inventory_insights"]["low_stock_items"] = (
+        _collect_low_stock_items(company, warehouses, threshold, low_stock_limit) or []
     )
     payload["supplier_overview"] = _collect_supplier_overview_report(
         company=company,
         date_from=str(month_start),
         date_to=str(report_to_date),
         limit=supplier_limit,
+        company_scope_allowed=allow_all_profiles and requested_scope == SCOPE_ALL,
     )
 
     return payload
