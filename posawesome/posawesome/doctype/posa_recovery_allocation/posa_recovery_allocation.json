@@ -15,7 +15,8 @@
   "reversed",
   "reversal_reason",
   "reversed_by",
-  "reversed_at"
+  "reversed_at",
+  "credited_officer"
  ],
  "fields": [
   {
@@ -89,6 +90,13 @@
    "fieldname": "reversed_at",
    "fieldtype": "Datetime",
    "label": "Reversed At"
+  },
+  {
+   "fieldname": "credited_officer",
+   "fieldtype": "Link",
+   "label": "Credited Officer",
+   "options": "User",
+   "search_index": 1
   }
  ],
  "permissions": [],

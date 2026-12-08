@@ -1,0 +1,44 @@
+{
+ "doctype": "DocType",
+ "name": "POSA Recovery Assignment",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "account",
+  "previous_officer",
+  "officer",
+  "reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Recovery Account",
+   "options": "POSA Recovery Account",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "previous_officer",
+   "fieldtype": "Link",
+   "label": "Previous Officer",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "officer",
+   "fieldtype": "Link",
+   "label": "New Officer",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "reqd": 1
+  }
+ ],
+ "permissions": []
+}

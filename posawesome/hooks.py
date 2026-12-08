@@ -160,6 +160,13 @@ doc_events = {
 # Scheduled Tasks
 # ---------------
 
+scheduler_events = {
+    "hourly": [
+        "posawesome.posawesome.api.recovery_automation.generate_due_commitments",
+        "posawesome.posawesome.api.recovery_automation.refresh_follow_up_reminders",
+    ],
+}
+
 # scheduler_events = {
 # 	"all": [
 # 		"posawesome.tasks.all"

@@ -709,3 +709,55 @@ Enrollment defaults to the signed-in manager and the company priority.
 The follow-up form suggests the company's configured interval when the
 selected outcome requires a next date. The officer can change that date
 before saving.
+
+Recovery managers can enable reassignment per company from the account
+panel. It defaults to disabled. Reassignment checks the expected current
+officer and verifies that the receiving officer is enabled and can read
+the Company and Customer. The account update and assignment history
+record are saved in the same transaction. History records the actor,
+previous and new officers, timestamp and reason.
+
+Managers can create and archive company, officer and customer collection
+targets in the Recovery Center. Officers can view their own officer
+targets. Achievement measures visible submitted receipt allocations
+within the target posting-date range and currency. Reversed allocations
+are excluded. Each allocation captures the assigned officer when the
+match is made, so later reassignment leaves attribution intact. Earlier
+allocations without attribution count toward company and customer targets.
+Achievement is paged and the UI offers continuation when more receipts
+remain.
+
+Managers can enable collection forecasting per company. The account
+forecast combines the remaining balance on open commitments with future
+installments that have yet to be generated. The schedule cursor prevents
+double counting recorded installments. Past-due open balances appear
+separately. Expected receipts are grouped by date and currency and are
+estimates, with a 30-day default and a 91-day maximum.
+
+Recovery forecast snapshots store a server-calculated account forecast
+with its dates. Capturing unchanged data reuses the existing snapshot.
+Reading a snapshot rechecks current account access. Managers may enable
+a separate behavioral estimate. It scales expected cash in by each
+currency's observed fulfillment ratio from the prior 90 days, with a
+minimum of three due open or fulfilled commitments. The estimate never
+adds to the committed or projected cash-in amounts.
+
+The Recovery Report uses the existing account queue's company, officer
+and Customer restrictions. Each report page reconciles remaining and
+overdue promises against readable open invoice balances by customer and
+currency. Excess is the positive difference between remaining promises
+and visible outstanding. Financial columns are omitted without Sales
+Invoice read access. Companies with forecasting enabled also see the
+expected collections for the current page.
+
+Managers can opt in to hourly generation of recurring commitments per
+company and configure a lead time of zero to 30 days. The scheduler
+processes at most 20 eligible schedules per run and uses the same locked
+cursor as manual generation. Each schedule's changes commit separately.
+This job creates recovery commitments only.
+
+Managers can enable hourly in-app follow-up reminders independently of
+recurring commitment generation and set a lead time of zero to 30 days.
+Eligible accounts appear in Scheduled Reminders under existing queue
+permissions. Each follow-up date is marked once. Saving a follow-up
+clears the marker. This job sends no external messages.

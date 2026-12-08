@@ -168,6 +168,18 @@ def set_company_settings(
     }
 
 
+def _validate_officer(company, customer, officer):
+    if not frappe.db.get_value("User", officer, "enabled") or (
+        officer != "Administrator" and not get_pos_roles(officer) & (MANAGER_ROLES | {OFFICER_ROLE})
+    ):
+        frappe.throw(_("Select an enabled recovery officer."))
+    if not all(
+        frappe.has_permission(doctype, "read", doc=name, user=officer)
+        for doctype, name in (("Company", company), ("Customer", customer))
+    ):
+        frappe.throw(_("The officer must have access to this company and customer."), frappe.PermissionError)
+
+
 @frappe.whitelist(methods=["POST"])
 def enroll_customer(company, customer, officer=None, priority=None):
     user, manager = _authorize(company)
@@ -184,18 +196,10 @@ def enroll_customer(company, customer, officer=None, priority=None):
     officer = officer or user
     if officer != user and not manager:
         frappe.throw(_("Only recovery managers can enroll customers for another officer."), frappe.PermissionError)
-    if not frappe.db.get_value("User", officer, "enabled") or (
-        officer != "Administrator" and not get_pos_roles(officer) & (MANAGER_ROLES | {OFFICER_ROLE})
-    ):
-        frappe.throw(_("Select an enabled recovery officer."))
+    _validate_officer(company, customer, officer)
     priority = priority or settings.default_priority or "Normal"
     if priority not in PRIORITIES:
         frappe.throw(_("Select a valid recovery priority."))
-    if officer != user and not all(
-        frappe.has_permission(doctype, "read", doc=doc, user=officer)
-        for doctype, doc in (("Company", company), ("Customer", customer))
-    ):
-        frappe.throw(_("The officer must have access to this company and customer."), frappe.PermissionError)
     account_key = sha256(json.dumps([company, customer]).encode()).hexdigest()
     existing = frappe.db.get_value(ACCOUNT, {"account_key": account_key}, "name", for_update=True)
     if existing:
@@ -295,6 +299,7 @@ def record_follow_up(
         remarks=remarks, next_follow_up=next_follow_up, commitment=commitment,
     ).insert(ignore_permissions=True)
     account.next_follow_up = next_follow_up
+    account.reminder_for_date = None
     account.save(ignore_permissions=True)
     return {"follow_up": event.name, "next_follow_up": next_follow_up, "commitment": commitment}
 
@@ -393,6 +398,7 @@ def create_schedule(account, purpose, amount, starts_on, frequency, ends_on=None
         doctype=SCHEDULE, account=account.name, purpose=_purpose(purpose),
         currency=frappe.get_cached_value("Company", account.company, "default_currency"),
         starts_on=starts_on, ends_on=ends_on, frequency=frequency, interval_days=interval_days,
+        next_due_date=starts_on,
     )
     schedule.amount = _amount(schedule, amount)
     schedule.insert(ignore_permissions=True)
@@ -413,6 +419,10 @@ def generate_schedule_commitments(account, schedule, through_date=None):
     through = getdate(through_date or today())
     if through > getdate(today()) + timedelta(days=366):
         frappe.throw(_("Generate commitments at most one year ahead."))
+    return _generate_locked_schedule(account, schedule, through)
+
+
+def _generate_locked_schedule(account, schedule, through):
     if schedule.ends_on:
         through = min(through, getdate(schedule.ends_on))
     if schedule.stopped:
@@ -430,8 +440,9 @@ def generate_schedule_commitments(account, schedule, through_date=None):
         names.append(doc.name)
         index += 1
         due = occurrence_date(starts_on, schedule.frequency, schedule.interval_days, index)
-    if names:
+    if names or not schedule.get("next_due_date"):
         schedule.next_index = index
+        schedule.next_due_date = due
         schedule.save(ignore_permissions=True)
     return {"commitments": names, "has_more": due <= through}
 

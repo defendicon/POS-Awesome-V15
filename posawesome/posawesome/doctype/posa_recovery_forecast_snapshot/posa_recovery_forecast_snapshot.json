@@ -1,0 +1,52 @@
+{
+ "doctype": "DocType",
+ "name": "POSA Recovery Forecast Snapshot",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "account",
+  "as_of_date",
+  "through_date",
+  "fingerprint",
+  "forecast_data"
+ ],
+ "fields": [
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "POSA Recovery Account",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "as_of_date",
+   "fieldtype": "Date",
+   "label": "As Of Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "through_date",
+   "fieldtype": "Date",
+   "label": "Through Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "fingerprint",
+   "fieldtype": "Data",
+   "label": "Fingerprint",
+   "reqd": 1,
+   "unique": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "forecast_data",
+   "fieldtype": "Long Text",
+   "label": "Forecast Data",
+   "reqd": 1
+  }
+ ],
+ "permissions": [],
+ "track_changes": 1
+}

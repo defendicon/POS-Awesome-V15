@@ -112,7 +112,7 @@ def _allocate_locked(account_doc, payment, currency, capacity, allocations, requ
         row = frappe.get_doc(
             doctype=ALLOCATION, account=account_doc.name, payment_entry=payment.name,
             commitment=commitment.name, currency=currency, amount=float(amount),
-            request_key=request_key, reason=reason,
+            request_key=request_key, reason=reason, credited_officer=account_doc.officer,
         ).insert(ignore_permissions=True)
         names.append(row.name)
         commitment.received_amount = float(received)

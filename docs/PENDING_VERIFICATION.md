@@ -337,3 +337,34 @@ changes after a follow-up.
 PENDING isolated browser verification of manager customer discovery and
 enrollment, including sparse eligibility pages, scoped Company access
 and configured enrollment and follow-up defaults. Use synthetic customers.
+
+PENDING isolated v16 assignment checks for concurrent reassignment,
+company activation changes, assignment history rollback, and removal
+of the former officer's account access. Verify document User Permissions
+are checked for the receiving officer and that the queue refreshes.
+
+PENDING isolated v16 target verification with multiple receipt batches,
+restricted Customer and Payment Entry access, stale officer assignments,
+and cancellation, amendment and reversal. Compare matched achievements
+against active allocations for company, officer and customer targets.
+
+PENDING isolated v16 forecast checks for concurrent installment generation
+and reads, permission changes, month-end recurrence, cancelled or revised
+commitments, currency grouping, and disabled company settings.
+
+PENDING isolated v16 verification of forecast snapshot persistence and
+deduplication, permissions after reassignment, behavioral estimates with
+insufficient history, and live versus saved forecast display.
+
+PENDING isolated v16 validation of company Recovery Report pagination,
+restricted officer and customer scope, multi-currency reconciliation
+and page forecast totals against the equivalent underlying account data.
+
+PENDING isolated v16 scheduler checks for opt-in activation, due-date
+cursor selection, bounded processing, configuration changes during a run,
+overlap with manual generation and retry after a failed schedule. Verify
+the job creates only native recovery commitments.
+
+PENDING isolated scheduler and browser checks for in-app reminders,
+including repeated runs, assignment changes, due-date changes, lead
+time configuration and clearing after a saved follow-up.

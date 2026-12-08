@@ -150,6 +150,7 @@ class TestNativeRecovery(unittest.TestCase):
             account="ACCOUNT", name="SCHEDULE", currency="PKR", amount=25000,
             purpose="Daily collection", starts_on=date(2026, 12, 7), ends_on=date(2026, 12, 8),
             frequency="Daily", interval_days=None, stopped=0, next_index=1, save=Mock(),
+            next_due_date=date(2026, 12, 8), get=Mock(return_value=date(2026, 12, 8)),
         )
         self.frappe.get_doc.return_value.insert.return_value.name = "OCCURRENCE"
         with (
@@ -194,7 +195,7 @@ class TestNativeRecovery(unittest.TestCase):
 
     def test_explicit_split_keeps_daily_and_special_balances_separate(self):
         service = self._allocation_service()
-        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A")
+        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A", officer="officer")
         payment = Mock(
             name="receipt", company="Company A", party="Customer A", docstatus=1,
             payment_type="Receive", party_type="Customer", paid_from_account_currency="PKR",
@@ -259,7 +260,7 @@ class TestNativeRecovery(unittest.TestCase):
 
     def test_configured_invoice_match_refuses_two_open_invoice_promises(self):
         service = self._allocation_service()
-        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A")
+        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A", officer="officer")
         payment = Mock()
         payment.name = "PE-1"
         payment.get.return_value = [
@@ -302,7 +303,7 @@ class TestNativeRecovery(unittest.TestCase):
             "posawesome.posawesome.api.pos_access": SimpleNamespace(assert_doctype_read_permission=assert_read),
         }):
             spec.loader.exec_module(module)
-        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A")
+        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A", officer="officer")
         self.frappe.get_list.side_effect = [
             [SimpleNamespace(customer="Customer A", party_account_currency="PKR", outstanding=25000),
              SimpleNamespace(customer="Customer A", party_account_currency="USD", outstanding=20)],
@@ -326,7 +327,7 @@ class TestNativeRecovery(unittest.TestCase):
 
     def test_match_review_can_only_be_closed_as_allocated_with_active_row(self):
         service = self._allocation_service()
-        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A")
+        account = SimpleNamespace(name="ACCOUNT", company="Company A", customer="Customer A", officer="officer")
         payment = Mock(company="Company A", party_type="Customer", party="Customer A")
         payment.name = "PE-1"
         review = Mock(account="ACCOUNT", payment_entry="PE-1", status="Open")
@@ -486,3 +487,227 @@ class TestNativeRecovery(unittest.TestCase):
         self.assertEqual(result["overdue_commitments"], 2)
         self.assertFalse(result["outstanding_available"])
         self.assertFalse(result["received_available"])
+
+    def test_reassignment_rejects_stale_selection_and_audits_confirmed_change(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_assignment", Path(__file__).with_name("recovery_assignment.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe, "posawesome.posawesome.api.recovery": self.module,
+        }):
+            spec.loader.exec_module(module)
+        account = SimpleNamespace(
+            name="ACCOUNT", company="Company A", customer="Customer A", officer="current", save=Mock(),
+        )
+        self.frappe.db.get_value.return_value = 1
+        with (
+            patch.object(module, "_account", return_value=account) as load,
+            patch.object(module, "_authorize", return_value=("manager", True)) as authorize,
+            patch.object(module, "_validate_officer") as validate,
+        ):
+            with self.assertRaisesRegex(ValueError, "assignment changed"):
+                module.reassign_account("ACCOUNT", "new", "Coverage", "stale")
+            account.save.assert_not_called()
+            self.frappe.get_doc.assert_not_called()
+            result = module.reassign_account("ACCOUNT", "new", "Coverage", "current")
+        self.assertEqual(result, {"officer": "new", "changed": True})
+        self.assertEqual(account.officer, "new")
+        load.assert_called_with("ACCOUNT", lock=True)
+        authorize.assert_called_with("Company A", manage=True)
+        validate.assert_called_once_with("Company A", "Customer A", "new")
+        self.frappe.get_doc.assert_called_once_with(
+            doctype=module.ASSIGNMENT, account="ACCOUNT", previous_officer="current",
+            officer="new", reason="Coverage",
+        )
+        account.save.assert_called_once_with(ignore_permissions=True)
+
+    def test_target_achievement_uses_historical_officer_and_visible_posted_receipts(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_targets", Path(__file__).with_name("recovery_targets.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        allocation = self._allocation_service()
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe, "frappe.utils": SimpleNamespace(getdate=date.fromisoformat),
+            "posawesome.posawesome.api.recovery": self.module,
+            "posawesome.posawesome.api.recovery_allocation": allocation,
+            "posawesome.posawesome.api.pos_access": SimpleNamespace(
+                assert_doctype_read_permission=Mock(), get_pos_roles=self.roles,
+            ),
+        }):
+            spec.loader.exec_module(module)
+        self.frappe.get_list.side_effect = [
+            [SimpleNamespace(name="PE-A", party="Customer A"), SimpleNamespace(name="PE-B", party="Customer B")],
+            ["Customer A"],
+        ]
+        self.frappe.get_all.return_value = [SimpleNamespace(amount="25000.00")]
+        target = SimpleNamespace(
+            starts_on="2026-12-01", ends_on="2026-12-31", currency="PKR",
+            customer=None, officer="original", amount=50000,
+        )
+        with patch.object(module, "_target", return_value=target):
+            result = module.get_target_performance("Company A", "TARGET")
+        self.assertEqual(result["matched"], Decimal("25000.00"))
+        self.assertEqual(self.frappe.get_all.call_args.kwargs["filters"], {
+            "payment_entry": ("in", ["PE-A"]), "reversed": 0, "currency": "PKR",
+            "credited_officer": "original",
+        })
+
+    def test_forecast_separates_overdue_and_ungenerated_installments(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_forecast", Path(__file__).with_name("recovery_forecast.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "frappe.utils": SimpleNamespace(getdate=lambda value: value, today=lambda: date(2026, 12, 8)),
+            "posawesome.posawesome.api.recovery": self.module,
+        }):
+            spec.loader.exec_module(module)
+        as_of = date(2026, 12, 8)
+        self.frappe.db.sql.return_value = [
+            SimpleNamespace(currency="PKR", due_date=date(2026, 12, 7), remaining=200000),
+            SimpleNamespace(currency="PKR", due_date=as_of, remaining=15000),
+        ]
+        self.frappe.get_all.return_value = [
+            SimpleNamespace(currency="PKR", amount=25000, starts_on=date(2026, 12, 7),
+                            ends_on=None, frequency="Daily", interval_days=None, next_index=2),
+        ]
+        result = module._forecast(["ACCOUNT"], as_of, date(2026, 12, 9))
+        self.assertEqual(result["overdue"], [{"currency": "PKR", "amount": Decimal(200000)}])
+        self.assertEqual(result["rows"], [
+            {"date": as_of, "currency": "PKR", "committed": Decimal(15000),
+             "recurring": Decimal(0), "expected_cash_in": Decimal(15000)},
+            {"date": date(2026, 12, 9), "currency": "PKR", "committed": Decimal(0),
+             "recurring": Decimal(25000), "expected_cash_in": Decimal(25000)},
+        ])
+
+    def test_snapshot_read_rejects_another_accounts_saved_forecast(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_forecast_snapshot", Path(__file__).with_name("recovery_forecast.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "frappe.utils": SimpleNamespace(getdate=lambda value: value, today=lambda: date(2026, 12, 8)),
+            "posawesome.posawesome.api.recovery": self.module,
+        }):
+            spec.loader.exec_module(module)
+        self.frappe.get_doc.return_value = SimpleNamespace(account="OTHER", forecast_data='{"rows":[]}')
+        with (
+            patch.object(module, "_forecast_access", return_value=(SimpleNamespace(name="ACCOUNT"), True)),
+            self.assertRaises(PermissionError),
+        ):
+            module.get_snapshot("ACCOUNT", "SNAPSHOT")
+
+    def test_saved_snapshot_reuses_identical_forecast_under_account_lock(self):
+        import json
+
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_forecast_snapshot", Path(__file__).with_name("recovery_forecast.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "frappe.utils": SimpleNamespace(getdate=lambda value: value, today=lambda: date(2026, 12, 8)),
+            "posawesome.posawesome.api.recovery": self.module,
+        }):
+            spec.loader.exec_module(module)
+        self.frappe.as_json.side_effect = json.dumps
+        self.frappe.db.get_value.return_value = "SAVED"
+        forecast = {"as_of": "2026-12-08", "through": "2026-12-09", "rows": []}
+        with (
+            patch.object(module, "_forecast_access", return_value=(SimpleNamespace(name="ACCOUNT"), False)) as access,
+            patch.object(module, "_account_forecast", return_value=forecast),
+        ):
+            self.assertEqual(module.save_snapshot("ACCOUNT"), {"snapshot": "SAVED", "created": False})
+        access.assert_called_once_with("ACCOUNT", lock=True)
+        self.frappe.get_doc.assert_not_called()
+
+    def test_company_report_aggregates_only_the_authorized_queue_page(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_report", Path(__file__).with_name("recovery_report.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        as_of = date(2026, 12, 8)
+        through = date(2027, 1, 6)
+        page = Mock(return_value={
+            "accounts": [{"name": "VISIBLE", "customer": "Customer A", "customer_name": "Customer A",
+                          "officer": "officer"}],
+            "next_start": 100,
+        })
+        forecast = Mock(return_value={"rows": [], "overdue": []})
+        balances = Mock(return_value={"Customer A": {"PKR": 25000, "USD": 20}})
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "posawesome.posawesome.api.recovery": self.module,
+            "posawesome.posawesome.api.recovery_forecast": SimpleNamespace(
+                _forecast=forecast, _forecast_window=lambda _: (as_of, through),
+            ),
+            "posawesome.posawesome.api.recovery_queue": SimpleNamespace(list_accounts=page),
+            "posawesome.posawesome.api.recovery_receivables": SimpleNamespace(_balances=balances),
+        }):
+            spec.loader.exec_module(module)
+        self.frappe.has_permission.return_value = True
+        self.frappe.db.get_value.return_value = 1
+        self.frappe.db.sql.return_value = [
+            SimpleNamespace(account="VISIBLE", currency="PKR", committed=35000, overdue=10000),
+        ]
+        report = module.get_company_recovery_report("Company A", officer="officer")
+        page.assert_called_once_with("Company A", officer="officer", start=0)
+        balances.assert_called_once_with("Company A", ["Customer A"])
+        forecast.assert_called_once_with(["VISIBLE"], as_of, through)
+        self.assertEqual(self.frappe.db.sql.call_args.args[1]["accounts"], ("VISIBLE",))
+        self.assertEqual(report["next_start"], 100)
+        self.assertEqual([row["excess"] for row in report["rows"]], [Decimal(10000), Decimal(0)])
+
+    def test_scheduled_generation_rechecks_company_activation_under_lock(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_automation", Path(__file__).with_name("recovery_automation.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        as_of = date(2026, 12, 8)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "frappe.utils": SimpleNamespace(getdate=lambda value: value, today=lambda: as_of),
+            "posawesome.posawesome.api.recovery": self.module,
+        }):
+            spec.loader.exec_module(module)
+        self.frappe.db.sql.return_value = [
+            SimpleNamespace(name="SKIPPED", account="OFF"), SimpleNamespace(name="SCHEDULE", account="ON"),
+        ]
+        off = SimpleNamespace(name="OFF", company="Company Off")
+        on = SimpleNamespace(name="ON", company="Company On")
+        schedule = SimpleNamespace(account="ON")
+        self.frappe.get_doc.side_effect = [off, on, schedule]
+        self.frappe.db.get_value.side_effect = [
+            SimpleNamespace(enabled=1, auto_generate_commitments=0),
+            SimpleNamespace(enabled=1, auto_generate_commitments=1, generation_lead_days=2),
+        ]
+        with patch.object(module, "_generate_locked_schedule", return_value={"commitments": ["PROMISE"]}) as generate:
+            self.assertEqual(module.generate_due_commitments(), 1)
+        generate.assert_called_once_with(on, schedule, date(2026, 12, 10))
+        self.assertTrue(self.frappe.db.get_value.call_args.kwargs["for_update"])
+        self.assertEqual(self.frappe.db.commit.call_count, 2)
+
+    def test_follow_up_reminder_marks_only_once_per_follow_up_date(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_automation", Path(__file__).with_name("recovery_automation.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "frappe.utils": SimpleNamespace(getdate=lambda value: value, today=lambda: date(2026, 12, 8)),
+            "posawesome.posawesome.api.recovery": self.module,
+        }):
+            spec.loader.exec_module(module)
+        account = SimpleNamespace(name="ACCOUNT", next_follow_up=date(2026, 12, 10), reminder_for_date=None)
+        settings = SimpleNamespace(enabled=1, enable_follow_up_reminders=1, reminder_lead_days=2)
+        self.assertFalse(module._mark_follow_up_reminder(account, settings, date(2026, 12, 7)))
+        self.assertTrue(module._mark_follow_up_reminder(account, settings, date(2026, 12, 8)))
+        account.reminder_for_date = account.next_follow_up
+        self.assertFalse(module._mark_follow_up_reminder(account, settings, date(2026, 12, 9)))
+        self.frappe.db.set_value.assert_called_once_with(
+            module.ACCOUNT, "ACCOUNT", "reminder_for_date", date(2026, 12, 10), update_modified=False,
+        )

@@ -14,7 +14,14 @@
   "match_single_invoice_receipts",
   "excluded_customer_groups",
   "default_priority",
-  "follow_up_interval_days"
+  "follow_up_interval_days",
+  "enable_reassignment",
+  "enable_forecasting",
+  "enable_behavioral_forecast",
+  "auto_generate_commitments",
+  "generation_lead_days",
+  "enable_follow_up_reminders",
+  "reminder_lead_days"
  ],
  "fields": [
   {
@@ -76,6 +83,48 @@
    "fieldtype": "Int",
    "label": "Follow Up Interval Days",
    "default": "1"
+  },
+  {
+   "fieldname": "enable_reassignment",
+   "fieldtype": "Check",
+   "label": "Enable Recovery Reassignment",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_forecasting",
+   "fieldtype": "Check",
+   "label": "Enable Recovery Forecasting",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_behavioral_forecast",
+   "fieldtype": "Check",
+   "label": "Enable Behavioral Forecast",
+   "default": "0"
+  },
+  {
+   "fieldname": "auto_generate_commitments",
+   "fieldtype": "Check",
+   "label": "Automatically Generate Commitments",
+   "default": "0"
+  },
+  {
+   "fieldname": "generation_lead_days",
+   "fieldtype": "Int",
+   "label": "Generation Lead Days",
+   "default": "0"
+  },
+  {
+   "fieldname": "enable_follow_up_reminders",
+   "fieldtype": "Check",
+   "label": "Enable In-App Follow Up Reminders",
+   "default": "0"
+  },
+  {
+   "fieldname": "reminder_lead_days",
+   "fieldtype": "Int",
+   "label": "Reminder Lead Days",
+   "default": "0"
   }
  ],
  "permissions": [],

@@ -10,7 +10,7 @@ SCAN_LENGTH = 100
 PAGE_LENGTH = 30
 QUEUES = {
     "my-recovery", "due-today", "overdue", "broken-promises",
-    "follow-up-due", "upcoming", "no-commitment", "all-customers",
+    "follow-up-due", "scheduled-reminders", "upcoming", "no-commitment", "all-customers",
 }
 
 
@@ -103,9 +103,14 @@ def list_accounts(company, queue="all-customers", officer=None, customer_group=N
         filters["priority"] = priority
     if queue == "follow-up-due":
         filters["next_follow_up"] = ("<=", as_of)
+    reminders_enabled = bool(frappe.db.get_value("POSA Recovery Settings", company, "enable_follow_up_reminders"))
+    if queue == "scheduled-reminders":
+        if not reminders_enabled:
+            return {"accounts": [], "next_start": None}
+        filters["reminder_for_date"] = ("is", "set")
     start = max(0, int(start))
     rows = frappe.get_all(
-        ACCOUNT, filters=filters, fields=["name", "customer", "officer", "priority", "next_follow_up"],
+        ACCOUNT, filters=filters, fields=["name", "customer", "officer", "priority", "next_follow_up", "reminder_for_date"],
         order_by="name asc", start=start, page_length=SCAN_LENGTH + 1,
     )
     window = rows[:SCAN_LENGTH]
@@ -138,6 +143,7 @@ def list_accounts(company, queue="all-customers", officer=None, customer_group=N
         customer = customers[row.customer]
         results.append({
             **row,
+            "reminder_for_date": row.get("reminder_for_date") if reminders_enabled else None,
             "customer_name": customer.customer_name,
             "customer_group": customer.customer_group,
             "oldest_due_date": commitment.oldest_due_date if commitment else None,

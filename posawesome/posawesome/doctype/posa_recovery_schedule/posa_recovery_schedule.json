@@ -15,7 +15,8 @@
   "interval_days",
   "next_index",
   "stopped",
-  "stop_reason"
+  "stop_reason",
+  "next_due_date"
  ],
  "fields": [
   {
@@ -86,6 +87,13 @@
    "fieldname": "stop_reason",
    "fieldtype": "Small Text",
    "label": "Stop Reason"
+  },
+  {
+   "fieldname": "next_due_date",
+   "fieldtype": "Date",
+   "label": "Next Due Date",
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "permissions": [],

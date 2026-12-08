@@ -3,6 +3,11 @@
 		<h1 id="recovery-center-title">{{ translate("Recovery Center") }}</h1>
 		<RecoveryEnrollment v-if="company && workflowDefaults?.can_discover_customers" :key="company"
 			:company="company" :online="online" @enrolled="loadQueue()" />
+		<RecoveryAutomation v-if="company && workflowDefaults?.can_discover_customers" :key="`automation-${company}`"
+			:company="company" :online="online" />
+		<RecoveryReport v-if="company" :key="`report-${company}`" :company="company" :online="online" :officers="officers" />
+		<RecoveryTargets v-if="company" :key="`targets-${company}`" :company="company" :online="online"
+			:manager="Boolean(workflowDefaults?.can_discover_customers)" />
 		<div class="recovery-filters">
 			<v-select v-model="company" :items="companies" :label="translate('Company')" density="compact" />
 			<v-select v-model="queue" :items="queues" :label="translate('Queue')" density="compact" />
@@ -42,7 +47,7 @@
 				<v-list density="compact" bg-color="transparent">
 					<v-list-item
 						v-for="row in accounts" :key="row.name" :title="row.customer_name"
-						:subtitle="[translate(row.priority), row.next_due_date].filter(Boolean).join(' · ')"
+						:subtitle="[translate(row.priority), row.next_due_date, row.reminder_for_date ? translate('Follow-up reminder') : null].filter(Boolean).join(' · ')"
 						:active="selected?.name === row.name" :disabled="saving" @click="selectAccount(row)"
 					/>
 				</v-list>
@@ -56,6 +61,9 @@
 			<section v-if="selected" class="recovery-detail" :aria-label="translate('Customer recovery details')">
 				<h2>{{ selected.customer_name }}</h2>
 				<p>{{ selected.officer }} · {{ translate(selected.priority) }}</p>
+				<RecoveryAssignment v-if="company" :key="`assignment-${selected.name}`" :account="selected.name"
+					:company="company" :online="online" :manager="Boolean(workflowDefaults?.can_discover_customers)"
+					@assigned="updateAssignedOfficer" />
 				<dl v-if="customerDetail" class="recovery-customer-detail">
 					<template v-if="customerDetail.mobile_no"><dt>{{ translate("Mobile") }}</dt><dd>{{ customerDetail.mobile_no }}</dd></template>
 					<template v-if="customerDetail.email_id"><dt>{{ translate("Email") }}</dt><dd>{{ customerDetail.email_id }}</dd></template>
@@ -123,6 +131,8 @@
 				</form>
 				<v-alert v-if="revisionMessage" :type="revisionFailed ? 'error' : 'success'" variant="tonal">{{ revisionMessage }}</v-alert>
 				<RecoveryReminder :key="`reminder-${selected.name}`" :account="selected.name" :online="online" :commitments="commitments" />
+				<RecoveryForecast v-if="company" :key="`forecast-${selected.name}`" :account="selected.name"
+					:company="company" :online="online" :manager="Boolean(workflowDefaults?.can_discover_customers)" />
 				<RecoverySchedules :key="`schedule-${selected.name}`" :account="selected.name" :online="online" @changed="refreshCommitments" />
 				<RecoveryReceipts :key="`receipts-${selected.name}`" :account="selected.name" :commitments="commitments"
 					:online="online" @matched="refreshCommitments" />
@@ -139,6 +149,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import api from "../../services/api";
+import RecoveryTargets from "./RecoveryTargets.vue";
+import RecoveryAutomation from "./RecoveryAutomation.vue";
+import RecoveryReport from "./RecoveryReport.vue";
+import RecoveryForecast from "./RecoveryForecast.vue";
+import RecoveryAssignment from "./RecoveryAssignment.vue";
 import RecoveryEnrollment from "./RecoveryEnrollment.vue";
 import RecoveryReminder from "./RecoveryReminder.vue";
 import RecoveryReceipts from "./RecoveryReceipts.vue";
@@ -151,6 +166,7 @@ interface Account {
 	officer: string;
 	priority: string;
 	next_due_date: string | null;
+	reminder_for_date: string | null;
 }
 interface Commitment {
 	name: string;
@@ -186,6 +202,7 @@ const company = ref(props.defaultCompany ?? (props.companies.length === 1 ? prop
 const queues = [
 	["my-recovery", "My Recovery"], ["due-today", "Due Today"], ["overdue", "Overdue"],
 	["broken-promises", "Broken Promises"], ["follow-up-due", "Follow-up Due"],
+	["scheduled-reminders", "Scheduled Reminders"],
 	["upcoming", "Upcoming"], ["no-commitment", "No Commitment"], ["all-customers", "All Customers"],
 ].map(([value, label]) => ({ value, title: translate(label ?? "") }));
 const queue = ref("my-recovery");
@@ -361,6 +378,11 @@ async function saveRevision() {
 	} finally {
 		revisionBusy.value = false;
 	}
+}
+
+function updateAssignedOfficer(officer: string) {
+	if (selected.value) selected.value = { ...selected.value, officer };
+	void loadQueue();
 }
 
 async function refreshCommitments() {
