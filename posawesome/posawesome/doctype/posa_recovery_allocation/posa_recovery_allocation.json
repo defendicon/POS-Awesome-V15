@@ -1,0 +1,96 @@
+{
+ "doctype": "DocType",
+ "name": "POSA Recovery Allocation",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "account",
+  "payment_entry",
+  "commitment",
+  "currency",
+  "amount",
+  "request_key",
+  "reason",
+  "reversed",
+  "reversal_reason",
+  "reversed_by",
+  "reversed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "POSA Recovery Account",
+   "reqd": 1
+  },
+  {
+   "fieldname": "payment_entry",
+   "fieldtype": "Link",
+   "label": "Payment Entry",
+   "options": "Payment Entry",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "commitment",
+   "fieldtype": "Link",
+   "label": "Commitment",
+   "options": "POSA Recovery Commitment",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "options": "currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "request_key",
+   "fieldtype": "Data",
+   "label": "Request Key",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "reqd": 1
+  },
+  {
+   "fieldname": "reversed",
+   "fieldtype": "Check",
+   "label": "Reversed",
+   "default": "0"
+  },
+  {
+   "fieldname": "reversal_reason",
+   "fieldtype": "Small Text",
+   "label": "Reversal Reason"
+  },
+  {
+   "fieldname": "reversed_by",
+   "fieldtype": "Link",
+   "label": "Reversed By",
+   "options": "User"
+  },
+  {
+   "fieldname": "reversed_at",
+   "fieldtype": "Datetime",
+   "label": "Reversed At"
+  }
+ ],
+ "permissions": [],
+ "track_changes": 1
+}

@@ -1,0 +1,48 @@
+{
+ "doctype": "DocType",
+ "name": "POSA Recovery Follow Up",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "account",
+  "outcome",
+  "remarks",
+  "next_follow_up",
+  "commitment"
+ ],
+ "fields": [
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "POSA Recovery Account",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Data",
+   "label": "Outcome",
+   "reqd": 1
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "next_follow_up",
+   "fieldtype": "Date",
+   "label": "Next Follow Up"
+  },
+  {
+   "fieldname": "commitment",
+   "fieldtype": "Link",
+   "label": "Commitment",
+   "options": "POSA Recovery Commitment"
+  }
+ ],
+ "permissions": [],
+ "track_changes": 1
+}

@@ -559,3 +559,102 @@ continue to use ordinary reads.
 Purchase Management uses server-provided follow-up eligibility for Receive,
 Bill and Payment actions. Held orders remain visible in All and are
 excluded before paging actionable orders.
+
+## Native recovery records
+
+Recovery is company-scoped and disabled until an Accounts Manager, System
+Manager or Administrator enables it. Company and Customer document access
+are mandatory. The POS Awesome Recovery Officer role grants recovery API
+eligibility and limits officers to assigned customer accounts. Sites must
+grant the officer access to the applicable ERPNext Company and Customer
+documents. Recovery does not require a POS profile or shift.
+
+The `posawesome.posawesome.api.recovery` endpoints use company settings,
+company/customer accounts, follow-up events and one-time commitments.
+Writes use POST. Enrollment locks the settings row and checks a unique
+company/customer key. Follow-ups lock the recovery account so the history
+event and next follow-up date are saved together. Promised follow-ups
+record and link a dated commitment in the same request. Amounts are in
+company currency. History and commitments are paged independently.
+Native records have no ordinary DocType permissions by default. The
+service checks access before using elevated document operations.
+
+The current APIs do not post ERPNext receipts, modify party balances,
+change POS tender processing or write to the POS offline queue. The
+separate Payment Recovery app serves as a read-only design reference.
+This implementation uses new source and DocTypes with POSA-prefixed names.
+
+Company settings can select a subset of the standard follow-up outcomes.
+An empty list restores the standard defaults. The outcome endpoint
+returns the required fields for each enabled outcome.
+
+Schedules generate individual commitments by daily, weekly, monthly or
+custom day intervals. Monthly generation retains the original day of
+the month and uses the last valid day in shorter months. Generation
+defaults to today, allows up to 366 days of look-ahead and returns at
+most 31 newly generated obligations per request. A locked cursor makes
+retries safe. Stopping a schedule ends further generation. Existing
+obligations remain available for explicit revision.
+Rescheduling preserves the original and creates a linked successor for
+the unpaid amount. Open commitment status is computed from site date,
+due date and fulfillment.
+
+`recovery_allocation.allocate_receipt` accepts a submitted Payment Entry,
+an explicit map of commitment IDs to amounts, a request ID and a reason.
+It requires receipt read permission and recovery account access. Current
+matching supports same-company, same-customer receipts in company
+currency with a receivable source and equal paid and received amounts.
+Tax, deduction and unsupported currency cases require review. Receipt
+and commitment balances cap allocation. Reusing an identical request
+returns its original allocation IDs, including reversed allocations.
+Authorized reversals and Payment Entry cancellation preserve the
+allocation record and reduce fulfillment. Reversing a payment matched
+to a rescheduled commitment flags the original for review because the
+replacement covers only the balance known when it was created.
+
+Recovery managers can search eligible customers by name or ID. Discovery
+scans up to 50 readable customer records per request and returns a
+continuation offset even when eligibility filters leave the page empty.
+It excludes enrolled, disabled, configured and optionally internal
+customers. The minimum applies to positive, visible, company-currency
+Sales Invoice outstanding. Explicit enrollment still supports customers
+without an open invoice for manual workflows. Reconciliation returns
+visible positive invoice outstanding, invoice due-date overdue amounts
+and remaining commitments by currency. Its excess flag is an operational
+comparison with visible invoices. Net ledger balances, credits and
+payment-term aging require the ERPNext accounting reports.
+
+Receipt history uses ERPNext list permissions. Allocation history
+requires read access to the named receipt and the recovery account.
+Managers can opt in to single-invoice matching. The operation requires a
+single full Sales Invoice reference and exactly one open invoice-linked
+commitment with enough remaining capacity. It returns a review result for
+ambiguous cases and leaves balances unchanged. The caller invokes the
+operation explicitly. Ambiguous matches create a durable review case.
+Repeated attempts reuse an open case for the same receipt and issue.
+Receipt review history requires read access to the receipt and recovery
+account. Managers can dismiss a case with a reason or close it as
+allocated once an active allocation exists. Closing a case does not
+change receipt or commitment amounts. A manager can acknowledge a
+rescheduled commitment's reversal flag with a reason after reviewing the
+replacement and any needed manual adjustment. Scheduled matching remains
+an advanced automation task.
+
+The enrolled-account queue scopes every scan by company and officer, then
+applies native Customer read permissions before querying commitment dates.
+It supports search, group, officer and priority filters. Due, upcoming and
+overdue buckets use unpaid open promises. Accounts can appear in several
+buckets when separate obligations fall on different dates. All Customers
+lists enrolled accounts. Discovery lists eligible customers for enrollment.
+The continuation offset counts scanned accounts, including rows that the
+user could not read. A sparse page can still have a continuation.
+Managers can configure exact Customer Group exclusions for discovery and
+enrollment, including groups used for employee accounts.
+
+Queue requests can match a commitment status and inclusive due-date
+range. Date and status constraints apply to the same commitment.
+Overdue includes unpaid and partially paid overdue promises. Broken
+Promises selects overdue commitments with no receipt fulfillment.
+Company workflow defaults supply the enrollment priority and a suggested
+follow-up date. Officers still confirm the next date when recording a
+follow-up that requires one.

@@ -104,6 +104,9 @@ after_migrate = []
 # Hook on document methods and events
 
 doc_events = {
+    "Payment Entry": {
+        "on_cancel": "posawesome.posawesome.api.recovery_allocation.on_receipt_cancel",
+    },
     "POS Profile": {
         "validate": "posawesome.posawesome.api.offline_cashier.validate_offline_cashier_settings",
     },
@@ -431,7 +434,7 @@ fixtures = [
     },
     {
         "doctype": "Role",
-        "filters": [["name", "in", ("POS Awesome Supervisor",)]],
+        "filters": [["name", "in", ("POS Awesome Supervisor", "POS Awesome Recovery Officer")]],
     },
     {
         "doctype": "Property Setter",

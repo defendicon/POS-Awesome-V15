@@ -255,3 +255,46 @@ confirm a status change to On Hold prevents the waiting follow-up.
 
 On isolated v16, verify held orders are visible in Purchase Management All
 with follow-up actions disabled and are excluded from actionable pages.
+
+### Native recovery storage and permission checks
+
+PENDING on an isolated synthetic v16 site with ERPNext and POS Awesome
+installed and the separate recovery app absent. Verify DocType and role
+fixture synchronization, disabled defaults, account uniqueness under
+concurrent enrollment, and transactional rollback of a promised follow-up
+if its linked event or account update fails. Use officers and managers with
+distinct Company and Customer User Permissions and verify that generic
+resource calls and recovery endpoints enforce the intended boundaries.
+Repeat runtime compatibility on isolated v15 in Phase 9.
+
+PENDING on the same isolated v16 site. Verify recurrence locks and cursor
+rollback with concurrent generation and retries. Verify Payment Entry
+allocation capacity across concurrent requests, cancellation and
+amendment, reversal audit, rollback on an invalid split, and separation of
+daily and special obligations. Compare the Payment Ledger before and
+after allocation and manual reversal. Verify ordinary receipt cancellation
+with and without native allocations, including when recovery is disabled
+and the actor has accounting permissions only. Repeat on v15 in Phase 9.
+
+PENDING on isolated v16 for discovery pagination with filtered-out
+customers, native Customer/Sales Invoice/Payment Entry User Permissions,
+company-currency eligibility, cross-currency outstanding comparison,
+single-reference matching and ambiguous receipt review. Verify totals
+against visible submitted Sales Invoice outstanding as ERPNext applies
+payments and credits. Verify invoice and receipt identifiers are omitted
+or denied for staff with restricted read permissions.
+
+PENDING on isolated v16 for durable match reviews. Verify repeated
+ambiguous attempts create one open case per issue, restricted users
+cannot read or resolve another account's case, and manager resolution
+records the actor and reason. Verify acknowledging a revision reversal
+preserves the original transition history and changes no accounting data.
+
+PENDING on isolated v16 for enrolled account queue pagination across sparse
+pages, Customer User Permissions, mixed due and upcoming obligations, and
+group exclusions on discovery and enrollment. Verify query plans for
+synthetic large accounts and compare visible results by officer and manager.
+
+PENDING on isolated v16 for combined queue status and due-date filters.
+Compare queue classifications with individual commitment statuses when
+a customer has mixed completed, partial, broken and revised promises.

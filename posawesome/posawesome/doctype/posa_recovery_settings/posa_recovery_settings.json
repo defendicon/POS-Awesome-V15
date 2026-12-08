@@ -1,0 +1,83 @@
+{
+ "doctype": "DocType",
+ "name": "POSA Recovery Settings",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "autoname": "field:company",
+ "field_order": [
+  "company",
+  "enabled",
+  "exclude_internal_customers",
+  "follow_up_outcomes",
+  "minimum_outstanding",
+  "excluded_customers",
+  "match_single_invoice_receipts",
+  "excluded_customer_groups",
+  "default_priority",
+  "follow_up_interval_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "0"
+  },
+  {
+   "fieldname": "exclude_internal_customers",
+   "fieldtype": "Check",
+   "label": "Exclude Internal Customers",
+   "default": "1"
+  },
+  {
+   "fieldname": "follow_up_outcomes",
+   "fieldtype": "Small Text",
+   "label": "Follow Up Outcomes"
+  },
+  {
+   "fieldname": "minimum_outstanding",
+   "fieldtype": "Currency",
+   "label": "Minimum Outstanding",
+   "default": "0"
+  },
+  {
+   "fieldname": "excluded_customers",
+   "fieldtype": "Small Text",
+   "label": "Excluded Customers"
+  },
+  {
+   "fieldname": "match_single_invoice_receipts",
+   "fieldtype": "Check",
+   "label": "Match Single Invoice Receipts",
+   "default": "0"
+  },
+  {
+   "fieldname": "excluded_customer_groups",
+   "fieldtype": "Small Text",
+   "label": "Excluded Customer Groups"
+  },
+  {
+   "fieldname": "default_priority",
+   "fieldtype": "Select",
+   "label": "Default Priority",
+   "options": "Normal\nHigh\nUrgent",
+   "default": "Normal"
+  },
+  {
+   "fieldname": "follow_up_interval_days",
+   "fieldtype": "Int",
+   "label": "Follow Up Interval Days",
+   "default": "1"
+  }
+ ],
+ "permissions": [],
+ "track_changes": 1
+}

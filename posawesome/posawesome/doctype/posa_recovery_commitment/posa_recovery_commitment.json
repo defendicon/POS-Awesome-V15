@@ -1,0 +1,120 @@
+{
+ "doctype": "DocType",
+ "name": "POSA Recovery Commitment",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "account",
+  "purpose",
+  "currency",
+  "amount",
+  "due_date",
+  "state",
+  "replaces",
+  "schedule",
+  "occurs_on",
+  "received_amount",
+  "transition_reason",
+  "reversal_requires_review",
+  "sales_invoice",
+  "reversal_review_note"
+ ],
+ "fields": [
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "POSA Recovery Account",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "purpose",
+   "fieldtype": "Data",
+   "label": "Purpose",
+   "reqd": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "options": "currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "due_date",
+   "fieldtype": "Date",
+   "label": "Due Date",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "reqd": 1,
+   "options": "Open\nRescheduled\nCancelled\nDisputed\nReview",
+   "default": "Open"
+  },
+  {
+   "fieldname": "replaces",
+   "fieldtype": "Link",
+   "label": "Replaces",
+   "options": "POSA Recovery Commitment"
+  },
+  {
+   "fieldname": "schedule",
+   "fieldtype": "Link",
+   "label": "Schedule",
+   "options": "POSA Recovery Schedule",
+   "search_index": 1
+  },
+  {
+   "fieldname": "occurs_on",
+   "fieldtype": "Date",
+   "label": "Occurs On"
+  },
+  {
+   "fieldname": "received_amount",
+   "fieldtype": "Currency",
+   "label": "Received Amount",
+   "options": "currency",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "transition_reason",
+   "fieldtype": "Small Text",
+   "label": "Transition Reason"
+  },
+  {
+   "fieldname": "reversal_requires_review",
+   "fieldtype": "Check",
+   "label": "Reversal Requires Review",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales Invoice",
+   "options": "Sales Invoice",
+   "search_index": 1
+  },
+  {
+   "fieldname": "reversal_review_note",
+   "fieldtype": "Small Text",
+   "label": "Reversal Review Note"
+  }
+ ],
+ "permissions": [],
+ "track_changes": 1
+}

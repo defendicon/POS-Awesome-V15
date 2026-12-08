@@ -1,0 +1,93 @@
+{
+ "doctype": "DocType",
+ "name": "POSA Recovery Schedule",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "account",
+  "purpose",
+  "currency",
+  "amount",
+  "starts_on",
+  "ends_on",
+  "frequency",
+  "interval_days",
+  "next_index",
+  "stopped",
+  "stop_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "POSA Recovery Account",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "purpose",
+   "fieldtype": "Data",
+   "label": "Purpose",
+   "reqd": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "options": "currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "starts_on",
+   "fieldtype": "Date",
+   "label": "Starts On",
+   "reqd": 1
+  },
+  {
+   "fieldname": "ends_on",
+   "fieldtype": "Date",
+   "label": "Ends On"
+  },
+  {
+   "fieldname": "frequency",
+   "fieldtype": "Select",
+   "label": "Frequency",
+   "options": "Daily\nWeekly\nMonthly\nCustom",
+   "reqd": 1
+  },
+  {
+   "fieldname": "interval_days",
+   "fieldtype": "Int",
+   "label": "Interval Days"
+  },
+  {
+   "fieldname": "next_index",
+   "fieldtype": "Int",
+   "label": "Next Index",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stopped",
+   "fieldtype": "Check",
+   "label": "Stopped",
+   "default": "0"
+  },
+  {
+   "fieldname": "stop_reason",
+   "fieldtype": "Small Text",
+   "label": "Stop Reason"
+  }
+ ],
+ "permissions": [],
+ "track_changes": 1
+}
