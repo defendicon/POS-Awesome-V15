@@ -95,3 +95,120 @@ def get_outstanding_reconciliation(account):
         }
         for currency in sorted(balances.keys() | commitments.keys())
     ]
+
+
+@frappe.whitelist()
+def get_account_document_access(account):
+    account = _account(account)
+    _, manager = _authorize(account.company)
+    ledger = frappe.get_cached_doc("Report", "General Ledger")
+    return {
+        "company": account.company,
+        "customer": account.customer,
+        "can_receive": frappe.has_permission("Payment Entry", "create"),
+        "can_match_invoice": bool(_settings(account.company).match_single_invoice_receipts),
+        "can_resolve_reviews": manager,
+        "can_view_invoices": frappe.has_permission("Sales Invoice", "read"),
+        "can_view_ledger": bool(ledger.is_permitted() and frappe.has_permission(ledger.ref_doctype, "report")),
+    }
+
+
+@frappe.whitelist()
+def get_queue_page_metrics(company, accounts):
+    """Summarize one queue page after reapplying its account and document permissions."""
+    import json
+
+    user, manager = _authorize(company)
+    _settings(company)
+    if isinstance(accounts, str):
+        try:
+            accounts = json.loads(accounts)
+        except ValueError:
+            frappe.throw(_("Select valid recovery accounts."))
+    if (
+        not isinstance(accounts, list) or not 1 <= len(accounts) <= 30
+        or any(not isinstance(name, str) or not name for name in accounts)
+    ):
+        frappe.throw(_("Select up to 30 recovery accounts."))
+    filters = {"company": company, "name": ("in", accounts)}
+    if not manager:
+        filters["officer"] = user
+    candidates = frappe.get_all(ACCOUNT, filters=filters, fields=["name", "customer", "next_follow_up"])
+    customers = frappe.get_list(
+        "Customer", filters={"name": ("in", [row.customer for row in candidates]), "disabled": 0},
+        pluck="name", limit_page_length=0,
+    ) if candidates else []
+    readable = [row for row in candidates if row.customer in customers]
+    if not readable:
+        return {"totals": [], "overdue_commitments": 0, "due_follow_ups": 0}
+    as_of = today()
+    totals = {}
+
+    def add(currency, metric, amount):
+        values = totals.setdefault(currency, {"currency": currency, "outstanding": 0, "expected": 0, "received": 0})
+        values[metric] += amount or 0
+
+    invoice_access = frappe.has_permission("Sales Invoice", "read")
+    receipt_access = frappe.has_permission("Payment Entry", "read")
+    if invoice_access:
+        for balances in _balances(company, customers).values():
+            for currency, amount in balances.items():
+                add(currency, "outstanding", amount)
+    if receipt_access:
+        for row in frappe.get_list(
+            "Payment Entry",
+            filters={"company": company, "party_type": "Customer", "party": ("in", customers),
+                     "payment_type": "Receive", "docstatus": 1, "posting_date": as_of},
+            fields=["paid_to_account_currency", "sum(received_amount) as total"],
+            group_by="paid_to_account_currency", limit_page_length=0,
+        ):
+            add(row.paid_to_account_currency, "received", row.total)
+    commitments = frappe.db.sql(
+        """
+        select currency,
+               sum(case when due_date = %(as_of)s then amount - coalesce(received_amount, 0) else 0 end) as expected,
+               sum(case when due_date < %(as_of)s then 1 else 0 end) as overdue
+        from `tabPOSA Recovery Commitment`
+        where account in %(accounts)s and state = 'Open'
+          and due_date <= %(as_of)s and amount > coalesce(received_amount, 0)
+        group by currency
+        """,
+        {"accounts": tuple(row.name for row in readable), "as_of": as_of}, as_dict=True,
+    )
+    for row in commitments:
+        add(row.currency, "expected", row.expected)
+    return {
+        "totals": sorted(totals.values(), key=lambda value: value["currency"]),
+        "outstanding_available": bool(invoice_access),
+        "received_available": bool(receipt_access),
+        "overdue_commitments": sum(int(row.overdue) for row in commitments),
+        "due_follow_ups": sum(bool(row.next_follow_up and str(row.next_follow_up) <= as_of) for row in readable),
+    }
+
+
+@frappe.whitelist()
+def get_customer_recovery_detail(account):
+    from erpnext.selling.doctype.customer.customer import get_credit_limit
+
+    account = _account(account)
+    customer = frappe.get_doc("Customer", account.customer)
+    customer.apply_fieldlevel_read_permissions()
+    permitted = customer.meta.get_permitted_fieldnames()
+    result = {
+        "mobile_no": customer.get("mobile_no"),
+        "email_id": customer.get("email_id"),
+        "next_follow_up": account.next_follow_up,
+        "currency": frappe.get_cached_value("Company", account.company, "default_currency"),
+        "credit_limit": get_credit_limit(account.customer, account.company) if "credit_limits" in permitted else None,
+        "last_receipt": None,
+    }
+    if frappe.has_permission("Payment Entry", "read"):
+        receipts = frappe.get_list(
+            "Payment Entry",
+            filters={"company": account.company, "party_type": "Customer", "party": account.customer,
+                     "payment_type": "Receive", "docstatus": 1},
+            fields=["name", "posting_date", "received_amount", "paid_to_account_currency"],
+            order_by="posting_date desc, name desc", page_length=1,
+        )
+        result["last_receipt"] = receipts[0] if receipts else None
+    return result

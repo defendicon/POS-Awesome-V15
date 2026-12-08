@@ -146,3 +146,16 @@ def list_accounts(company, queue="all-customers", officer=None, customer_group=N
         if len(results) == PAGE_LENGTH:
             break
     return {"accounts": results, "next_start": start + scanned if scanned < len(rows) else None}
+
+
+@frappe.whitelist()
+def list_officer_filters(company):
+    _, manager = _authorize(company)
+    _settings(company)
+    return frappe.get_list(
+        "User",
+        filters={"name": ("in", frappe.get_all(
+            ACCOUNT, filters={"company": company}, pluck="officer", distinct=True,
+        ))},
+        fields=["name", "full_name"], order_by="full_name asc, name asc", limit_page_length=0,
+    ) if manager and frappe.has_permission("User", "read") else []

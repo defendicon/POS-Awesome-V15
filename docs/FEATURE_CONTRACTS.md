@@ -658,3 +658,54 @@ Promises selects overdue commitments with no receipt fulfillment.
 Company workflow defaults supply the enrollment priority and a suggested
 follow-up date. Officers still confirm the next date when recording a
 follow-up that requires one.
+
+Recovery Center opens from the operational Workspace Home. The server
+returns enabled companies intersected with readable Companies for the
+recovery roles. The operational Desk Page admits Recovery Officers
+independently of the POS billing page. The view loads account history
+and commitments in place and reports unavailable balances without
+blocking follow-up entry. Follow-up and promise saves use explicit
+online POST requests. Save & Next moves to the next account after the server confirms the
+save. It prefetches up to three continuation pages before saving so the
+write cannot shift the next offset.
+
+The Recovery Center opens a native ERPNext Payment Entry draft with the
+selected company and customer when the session can create receipts.
+ERPNext validates, saves and submits the draft through its normal flow.
+The Center also exposes scoped receipt and allocation history, invoice
+and ledger links, and explicit matching of an existing receipt to a
+selected commitment. The match action retains a request ID when an
+identical request is retried after an unconfirmed response.
+
+The account panel can create, generate and stop recurring schedules and
+revise unresolved commitments with a reason. Rescheduling requires a new
+due date. Manual generation reports when another batch is needed.
+Queue controls expose group, priority, commitment status and inclusive
+due-date filters in addition to customer search and queue selection.
+
+Reminder previews render eight English and Urdu templates. Statements
+use visible outstanding invoices by currency. Promise reminders require
+a matching open commitment. Acknowledgments require read access to a
+submitted customer receipt. Users can copy the preview or open WhatsApp
+when the Customer record supplies an international-format number.
+Opening WhatsApp leaves sending to the user.
+
+Recovery Center shows totals for the most recently loaded queue page,
+with amounts grouped by currency. It displays the remainder due today,
+posted customer receipts today, visible invoice outstanding, overdue
+commitments and due follow-ups. Each metric request reapplies account
+and Customer access. Financial totals also require native document
+read permissions. Managers with User read access can filter by assigned
+officer. Receipt matching can be reversed with a reason without
+cancelling the underlying ERPNext receipt.
+
+The receipt panel can run configured invoice-reference matching and
+display persisted review cases. Managers can resolve cases with a reason.
+Account details show permitted Customer contact fields, the native credit
+limit, the next follow-up date and the latest readable posted receipt.
+
+Managers can search eligible customers and enroll them from the Center.
+Enrollment defaults to the signed-in manager and the company priority.
+The follow-up form suggests the company's configured interval when the
+selected outcome requires a next date. The officer can change that date
+before saving.

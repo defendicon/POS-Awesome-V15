@@ -403,4 +403,86 @@ class TestNativeRecovery(unittest.TestCase):
         self.assertEqual(self.module.get_workflow_defaults("Company A"), {
             "default_priority": "High", "follow_up_interval_days": 3,
             "suggested_follow_up": date(2026, 12, 11), "match_single_invoice_receipts": False,
+            "can_discover_customers": False,
         })
+
+    def test_context_intersects_readable_and_enabled_companies(self):
+        self.frappe.get_list.return_value = ["Allowed", "Disabled"]
+        self.frappe.get_all.return_value = ["Allowed"]
+        self.frappe.defaults.get_user_default.return_value = "Disabled"
+        self.assertEqual(self.module.get_recovery_context(), {
+            "companies": ["Allowed"], "default_company": None,
+        })
+        self.assertEqual(self.frappe.get_all.call_args.kwargs["filters"], {
+            "enabled": 1, "company": ("in", ["Allowed", "Disabled"]),
+        })
+
+    def test_context_for_non_recovery_role_does_not_query_companies(self):
+        self.roles.return_value = {"Sales User"}
+        self.assertEqual(self.module.get_recovery_context(), {"companies": [], "default_company": None})
+        self.frappe.get_list.assert_not_called()
+
+    def test_reminder_uses_readable_current_customer_and_preserves_local_number_privacy(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_reminders", Path(__file__).with_name("recovery_reminders.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "frappe.utils": SimpleNamespace(formatdate=str, fmt_money=Mock()),
+            "posawesome.posawesome.api.recovery": self.module,
+            "posawesome.posawesome.api.recovery_receivables": SimpleNamespace(_balances=Mock()),
+        }):
+            spec.loader.exec_module(module)
+        account = SimpleNamespace(company="Company A", customer="CUSTOMER")
+        self.frappe.get_list.return_value = [{"customer_name": "Sample Customer", "mobile_no": "0300 0000000"}]
+        with patch.object(module, "_account", return_value=account):
+            preview = module.preview_reminder("ACCOUNT", "ur", "normal")
+        self.assertIn("Sample Customer", preview["text"])
+        self.assertIsNone(preview["whatsapp_number"])
+        self.assertEqual(module._international_number("+92 (300) 0000000"), "923000000000")
+
+    def test_reminder_acknowledgment_denies_receipt_for_another_customer(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_reminders", Path(__file__).with_name("recovery_reminders.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        fmt_money = Mock()
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe,
+            "frappe.utils": SimpleNamespace(formatdate=str, fmt_money=fmt_money),
+            "posawesome.posawesome.api.recovery": self.module,
+            "posawesome.posawesome.api.recovery_receivables": SimpleNamespace(_balances=Mock()),
+        }):
+            spec.loader.exec_module(module)
+        self.frappe.get_doc.return_value = Mock(company="Company A", party_type="Customer", party="OTHER")
+        with self.assertRaises(PermissionError):
+            module._receipt_values(SimpleNamespace(company="Company A", customer="CUSTOMER"), "PE-1")
+        fmt_money.assert_not_called()
+
+    def test_queue_metrics_only_use_readable_assigned_accounts(self):
+        spec = importlib.util.spec_from_file_location(
+            "_recovery_receivables", Path(__file__).with_name("recovery_receivables.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {
+            "frappe": self.frappe, "frappe.utils": SimpleNamespace(today=lambda: "2026-12-08"),
+            "posawesome.posawesome.api.recovery": self.module,
+            "posawesome.posawesome.api.pos_access": SimpleNamespace(assert_doctype_read_permission=Mock()),
+        }):
+            spec.loader.exec_module(module)
+        self.frappe.get_all.return_value = [
+            SimpleNamespace(name="VISIBLE", customer="Customer A", next_follow_up="2026-12-08"),
+            SimpleNamespace(name="DENIED", customer="Customer B", next_follow_up="2026-12-01"),
+        ]
+        self.frappe.get_list.return_value = ["Customer A"]
+        self.frappe.has_permission.return_value = False
+        self.frappe.db.sql.return_value = [SimpleNamespace(currency="PKR", expected=100, overdue=2)]
+        with patch.object(module, "_settings"):
+            result = module.get_queue_page_metrics("Company A", ["VISIBLE", "DENIED"])
+        self.assertEqual(self.frappe.get_all.call_args.kwargs["filters"]["officer"], "officer")
+        self.assertEqual(self.frappe.db.sql.call_args.args[1]["accounts"], ("VISIBLE",))
+        self.assertEqual(result["due_follow_ups"], 1)
+        self.assertEqual(result["overdue_commitments"], 2)
+        self.assertFalse(result["outstanding_available"])
+        self.assertFalse(result["received_available"])

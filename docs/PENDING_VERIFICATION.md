@@ -298,3 +298,42 @@ synthetic large accounts and compare visible results by officer and manager.
 PENDING on isolated v16 for combined queue status and due-date filters.
 Compare queue classifications with individual commitment statuses when
 a customer has mixed completed, partial, broken and revised promises.
+
+### Recovery Center initial UI
+
+PENDING browser validation in an isolated v16 environment with the
+built operational workspace entry and a Recovery Officer without
+billing-page access. Verify enabled-company visibility, queue paging and
+rapid account switching, payment and invoice permissions, responsive
+layout, and online-only Save & Next after a confirmed follow-up.
+
+PENDING isolated v16 browser validation of Recovery Center payment draft
+defaults, invoice and ledger route filters, receipt pagination, and
+receipt matching with a lost response followed by an identical retry.
+Verify the native draft flow respects ERPNext document permissions and
+existing payment controls.
+
+PENDING isolated Recovery Center browser verification of recurrence
+forms, continuation across generation batches, stopping, revision
+reasons, and combined queue filters. Verify stale responses after a
+customer switch cannot update the displayed customer.
+
+PENDING isolated browser verification of reminder previews with synthetic
+contacts and receipts. Check Urdu layout, clipboard behavior, correctly
+encoded WhatsApp launch URLs, scope changes and omission of the WhatsApp
+action when the customer has no international-format number. Do not send.
+
+PENDING isolated checks for Recovery Center page totals across multiple
+currencies and successive pages, officer filtering with restricted
+Company and User access, and reversal refresh after receipt matching.
+Verify out-of-scope customers and denied accounting documents do not
+contribute to the totals.
+
+PENDING isolated v16 browser verification of configured receipt matching
+and review resolution, field-level Customer contact and credit access,
+and Save & Next with sparse continuation pages and real queue membership
+changes after a follow-up.
+
+PENDING isolated browser verification of manager customer discovery and
+enrollment, including sparse eligibility pages, scoped Company access
+and configured enrollment and follow-up defaults. Use synthetic customers.

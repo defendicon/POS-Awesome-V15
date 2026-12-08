@@ -77,13 +77,14 @@ def get_follow_up_outcomes(company):
 
 @frappe.whitelist()
 def get_workflow_defaults(company):
-    _authorize(company)
+    _, manager = _authorize(company)
     settings = _settings(company)
     interval_days = settings.follow_up_interval_days or 1
     return {
         "default_priority": settings.default_priority or "Normal",
         "follow_up_interval_days": interval_days,
         "suggested_follow_up": getdate(today()) + timedelta(days=interval_days),
+        "can_discover_customers": manager,
         "match_single_invoice_receipts": bool(settings.match_single_invoice_receipts),
     }
 
@@ -468,3 +469,19 @@ def acknowledge_revision_reversal(account, commitment, reason):
         commitment.reversal_requires_review = 0
         commitment.save(ignore_permissions=True)
     return {"reversal_requires_review": False}
+
+
+@frappe.whitelist()
+def get_recovery_context():
+    """Expose only enabled recovery companies visible to the signed-in user."""
+    user = get_authenticated_pos_user()
+    roles = get_pos_roles(user)
+    if user != "Administrator" and not roles & (MANAGER_ROLES | {OFFICER_ROLE}):
+        return {"companies": [], "default_company": None}
+    readable = frappe.get_list("Company", pluck="name", order_by="name asc", limit_page_length=0)
+    active = set(frappe.get_all(
+        SETTINGS, filters={"enabled": 1, "company": ("in", readable)}, pluck="company",
+    )) if readable else set()
+    companies = [company for company in readable if company in active]
+    default_company = frappe.defaults.get_user_default("Company", user=user)
+    return {"companies": companies, "default_company": default_company if default_company in active else None}

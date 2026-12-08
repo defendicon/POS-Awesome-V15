@@ -1,6 +1,6 @@
 # Unified Business Workspace roadmap
 
-Follow OWNER_SCOPE.md sequentially. Phases 1–3 are synchronized. The Phase 4 source milestone awaits supervisor synchronization.
+Follow OWNER_SCOPE.md sequentially. Phases 1–4 are synchronized. The Phase 5 source milestone awaits supervisor synchronization.
 The owner-approved continuation policy in OWNER_SCOPE.md governs verification deferrals.
 
 | Phase | Deliverables | Status |
@@ -8,8 +8,8 @@ The owner-approved continuation policy in OWNER_SCOPE.md governs verification de
 | 1 | Repository/source audit, isolated branch/worktree, owner scope, feature matrix, existing behavior/test/compatibility baseline, persistent worker | Complete — practical baseline; pending verification registered |
 | 2 | Modern shared shell, module registry/sidebar/navigation, permissions, design system, responsive and theme integration | Complete — deferred integration checks registered |
 | 3 | Preserve/reorganize Sales, Payments, Purchase, Barcode, Cash & Shift, Dashboard, Reports; shared transaction management | Complete — source milestone synchronized. Deferred checks remain registered |
-| 4 | Native recovery schema/APIs/accounts/follow-ups/commitments/recurrence/status/matching/reversals/settings/permissions | Source milestone verified with focused checks. Isolated checks remain registered |
-| 5 | Operational Recovery Center, queues/detail/inline follow-up/promises/payments/ledger/history/reminders/Save & Next | Pending |
+| 4 | Native recovery schema/APIs/accounts/follow-ups/commitments/recurrence/status/matching/reversals/settings/permissions | Complete — source milestone synchronized. Isolated checks remain registered |
+| 5 | Operational Recovery Center, queues/detail/inline follow-up/promises/payments/ledger/history/reminders/Save & Next | Source milestone verified with focused checks. Isolated checks remain registered |
 | 6 | Advanced assignments, targets/performance, forecasting/snapshots, optional automation and reports | Pending |
 | 7 | Inventory/Parties workspaces and missing approved purchase/inventory workflows | Pending |
 | 8 | Search/keyboard/quick actions/favorites/recent/drafts; measured performance and responsive improvements | Pending |

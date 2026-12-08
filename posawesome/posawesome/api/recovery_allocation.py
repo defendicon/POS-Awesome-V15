@@ -279,11 +279,15 @@ def list_receipt_reviews(account, payment_entry, start=0):
     payment.check_permission("read")
     if payment.company != account.company or payment.party_type != "Customer" or payment.party != account.customer:
         frappe.throw(_("This receipt is outside the recovery account."), frappe.PermissionError)
-    return frappe.get_all(
+    rows = frappe.get_all(
         MATCH_REVIEW, filters={"account": account.name, "payment_entry": payment.name},
         fields=["name", "issue", "status", "creation", "resolution_note", "resolved_by", "resolved_at"],
         order_by="creation desc, name desc", start=max(0, int(start)), page_length=50,
     )
+
+    for row in rows:
+        row["issue_label"] = _(REVIEW_ISSUES.get(row.issue, row.issue))
+    return rows
 
 
 @frappe.whitelist(methods=["POST"])
