@@ -5,7 +5,7 @@ paths, checks and remaining acceptance below as implementation progresses.
 
 | Area | Existing source | Baseline and remaining work |
 |---|---|---|
-| Router/shell | frontend/src/posapp/router/index.ts; layouts/DefaultLayout.vue; components/Navbar.vue | Lazy routes and shared runtime exist; unified modules/sidebar and independent role bootstrap pending |
+| Router/shell | frontend/src/posapp/router/index.ts; layouts/DefaultLayout.vue; components/Navbar.vue; posawesome/posawesome/page/posapp/posapp.json | Lazy routes use a shared shift-aware layout. Frappe Page roles also gate entry, so future independent roles need both Page access and module authorization. Offline chunk fallback and profile-scoped bootstrap must be preserved. |
 | Theme | plugins/vuetify.ts; config/brandPalette.ts; styles/theme.css | Existing light/dark/automatic/RTL; preserve tokens and billing customization |
 | Sales | components/pos/shell/Pos.vue; posawesome/posawesome/api/invoice.py | POS, returns/exchange, invoice management present; detailed preservation/integration verification pending |
 | Payments | components/pos/shell/PayView.vue; api/payments.py | Existing receipt/allocation flows; verify scope and outgoing/employee workflows |
@@ -17,7 +17,26 @@ paths, checks and remaining acceptance below as implementation progresses.
 | Offline | frontend/src/offline; stores/offlineSyncStore.ts | Existing coordinator/repositories/outbox; 33 site-free backend sync tests pass at source baseline |
 | Native Recovery | No native implementation certified | All approved core/advanced/Center/migration requirements pending |
 | Recovery reference | Separate app commitments/allocation.py; docs/PAYMENT_ALLOCATION.md | Purpose-aware guards, account locks, reversals, recurring and forecast reference; read-only MIT source, retain notice when reused |
-| Compatibility | pyproject.toml; .github/workflows/ci-backend.yml | Declares >=15,<17; CI v15 Python 3.10 and v16 Python 3.14. Neither runtime locally verified yet |
+| Compatibility | pyproject.toml; .github/workflows/ci-backend.yml | Declares >=15,<17; CI v15 Python 3.10 and v16 Python 3.14. Installed v16 is the primary source/contract target; database/runtime integration remains pending. v15 runtime verification deferred to Phase 9; no v15 installation now |
 
-38 site-free baseline checks passed: 33 offline-sync Python, 3 POS Profile JS and 2 artifact verifier tests.
-Full frontend build/type/lint/unit/browser and isolated ERPNext tests remain to run. No production tests authorized.
+Previously recorded site-free checks include 33 offline-sync Python tests, three POS Profile
+JS tests and two artifact verifier tests. The current tree also passed 17 exchange unit tests
+and four printer workspace tests. The ERPNext reconciliation signature check skipped because
+ERPNext was not installed in the test interpreter.
+
+Frontend lint and build passed using Node 24.22.1 and a local dependency copy from a matching
+`package.json` and `yarn.lock`. The build needed `NODE_OPTIONS=--max-old-space-size=2560`
+for TypeScript on this host. The Chrome 109 CSS audit passed four Counter Grid states and
+the artifact verifier validated 12 build assets. Twelve focused customer-store and item-header assertions
+passed with a synthetic cache scope accepted by the customer search guard and a listener
+that observes the New Item event. The full unit run started before the fixture corrections
+and recorded 1,362 passes and three customer-store fixture failures. The focused rerun
+covered all three failures.
+
+The existing synthetic catalog benchmark measured approximately 1.04 s, 5.41 s and 10.57 s
+to load 10,000, 50,000 and 100,000 items. These are single-run measurements and include no
+browser navigation, live request or ERPNext timings. Browser and database-dependent v16 checks need safe isolated fixtures. v15 runtime verification
+is deferred to final compatibility validation; its absence does not block implementation.
+See docs/PENDING_VERIFICATION.md for mandatory gaps. The practical Phase 1 source/development
+baseline is complete under the 2026-12-08 owner directive. The focused 12-test rerun and fixture
+ESLint check passed again when reviewing this checkpoint; no full historical baseline repeated.

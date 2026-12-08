@@ -2,7 +2,7 @@
 
 import { defineComponent, h } from "vue";
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import ItemHeader from "../src/posapp/components/pos/items/ItemHeader.vue";
 
@@ -165,8 +165,10 @@ describe("ItemHeader", () => {
 	});
 
 	it("offers New Item from the sales item-search tools", async () => {
+		const onOpenNewItem = vi.fn();
 		const wrapper = mount(ItemHeader, {
 			props: {
+				onOpenNewItem,
 				searchInput: "",
 				qtyInput: 1,
 				context: "pos",
@@ -196,6 +198,6 @@ describe("ItemHeader", () => {
 
 		expect(newItemButton).toBeDefined();
 		await newItemButton?.trigger("click");
-		expect(wrapper.emitted("open-new-item")).toHaveLength(1);
+		expect(onOpenNewItem).toHaveBeenCalledOnce();
 	});
 });

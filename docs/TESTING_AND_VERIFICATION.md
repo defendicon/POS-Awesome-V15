@@ -159,3 +159,11 @@ After changes, report:
 ## Risks / Notes
 - ...
 ```
+
+## Unified workspace verification deferrals
+
+Use OWNER_SCOPE.md continuation policy and PENDING_VERIFICATION.md as the authoritative
+register. Target v16 first with read-only source/site-independent checks; isolated data is
+required for database tests. v15 runtime and unavailable browser/integration checks remain
+mandatory for final acceptance, but do not block independent development or require v15
+installation now. Record exact available evidence and never label NOT RUN as passed.

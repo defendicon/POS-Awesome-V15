@@ -1,7 +1,7 @@
 # Unified workspace initial baseline
 
 Approved source: `f2f005433fe66d5e81236d5b6d00bea8c29957eb`.
-Development branch: `unified-business-workspace`. Phase 1 remains in progress.
+Development branch: `unified-business-workspace`. Phase 1 practical source/development baseline is complete under the 2026-12-08 owner directive.
 See [owner scope](../OWNER_SCOPE.md), [roadmap](../MASTER_ROADMAP.md),
 [feature matrix](../FEATURE_MATRIX.md), [acceptance](../ACCEPTANCE_CRITERIA.md),
 [design system](../UI_DESIGN_SYSTEM.md) and [development rules](../DEVELOPMENT_RULES.md).
@@ -41,15 +41,23 @@ management or create runtime imports to the separate app.
 - `node --test scripts/pos_profile_form.test.mjs`: 3 passed.
 - `node scripts/verify_build_artifacts.test.mjs`: 2 passed.
 
-These site-free checks establish a limited source baseline. Full frontend dependencies,
-build/type/lint/unit/browser, performance and ERPNext integration are not yet verified.
-pyproject.toml declares Frappe/ERPNext >=15,<17. Existing backend CI defines v15/Python 3.10/
-Node 20 and v16/Python 3.14/Node 24. Declaration/CI configuration does not establish a local pass.
-No production build, migration, transaction or service change was performed.
+Additional recorded evidence: 17 exchange tests and four printer workspace tests passed;
+frontend ESLint and build passed with `NODE_OPTIONS=--max-old-space-size=2560`, including
+TypeScript, Vite and four Chrome 109 Counter Grid CSS states; 12 build assets verified.
+The original full frontend run recorded 1,362 passes and three customer fixture failures
+before corrections. Reviewed corrections set the synthetic profile cache scope and attach
+an explicit New Item listener. All 12 focused customer-store/item-header tests and their
+ESLint checks pass. The full corrected frontend-suite rerun remains pending.
 
-## Continuation limitation
+Existing synthetic catalog measurements: approximately 1.04/5.41/10.57 seconds for
+10K/50K/100K items (single runs, not browser/live request timings). See FEATURE_MATRIX.md.
+The restricted worker reached the worktree and ran source checks. The historical sandbox
+startup blocker is not the current development blocker. No production test was performed.
 
-The initial host refuses the required restricted background sandbox. Private operational
-records contain diagnostics and restart procedures. No unrestricted fallback is authorized.
-Complete isolated runtime/dependency verification before certifying Phase 1 or beginning
-product implementation. No new workspace functionality is represented as complete.
+ERPNext/Frappe v16 is installed and is the primary read-only source/contract target.
+pyproject.toml and existing backend CI preserve >=15,<17 compatibility; installed runtime
+presence does not establish isolated database verification. Do not install v15 now.
+
+Remaining full-suite/browser/database/v15/performance evidence is explicitly recorded in
+[PENDING_VERIFICATION.md](PENDING_VERIFICATION.md). These gaps do not block Phase 2 source
+implementation. They remain mandatory before final production readiness.

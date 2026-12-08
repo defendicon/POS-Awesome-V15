@@ -1,11 +1,12 @@
 # Unified Business Workspace roadmap
 
-Follow OWNER_SCOPE.md sequentially. Initial status: Phase 1 in progress; no phase is certified complete.
+Follow OWNER_SCOPE.md sequentially. Current status: Phase 1 practical source/development baseline complete; Phase 2 in progress.
+The owner-approved continuation policy in OWNER_SCOPE.md governs verification deferrals.
 
 | Phase | Deliverables | Status |
 |---|---|---|
-| 1 | Repository/source audit, isolated branch/worktree, owner scope, feature matrix, existing behavior/test/compatibility baseline, persistent worker | In progress |
-| 2 | Modern shared shell, module registry/sidebar/navigation, permissions, design system, responsive and theme integration | Pending |
+| 1 | Repository/source audit, isolated branch/worktree, owner scope, feature matrix, existing behavior/test/compatibility baseline, persistent worker | Complete — practical baseline; pending verification registered |
+| 2 | Modern shared shell, module registry/sidebar/navigation, permissions, design system, responsive and theme integration | In progress |
 | 3 | Preserve/reorganize Sales, Payments, Purchase, Barcode, Cash & Shift, Dashboard, Reports; shared transaction management | Pending |
 | 4 | Native recovery schema/APIs/accounts/follow-ups/commitments/recurrence/status/matching/reversals/settings/permissions | Pending |
 | 5 | Operational Recovery Center, queues/detail/inline follow-up/promises/payments/ledger/history/reminders/Save & Next | Pending |
@@ -15,6 +16,9 @@ Follow OWNER_SCOPE.md sequentially. Initial status: Phase 1 in progress; no phas
 | 9 | Optional legacy migration, isolated regression/security/accounting/offline tests, v15/v16 verification, final documentation/release readiness | Pending |
 
 A completed phase requires working backend/UI, authorization, focused functional and regression
-checks, no critical defects, accurate applicable docs, commit and verified remote synchronization,
+available checks, no unresolved critical functional defects, accurate applicable docs, commit and verified remote synchronization,
 updated private handover and identified next task. No approval pause between approved phases.
-Use FEATURE_MATRIX.md for evidence. Do not convert partially tested phases to completed.
+Use FEATURE_MATRIX.md for evidence and docs/PENDING_VERIFICATION.md for deferred checks.
+Phase milestones may close with explicitly recorded infrastructure-dependent verification pending
+under the owner policy; never represent those checks as passed. Required final validation remains
+in Phase 9. Target v16 first; do not install v15 now or block development on its absence.

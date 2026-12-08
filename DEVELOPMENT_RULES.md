@@ -23,3 +23,13 @@ The background worker cannot write shared production Git metadata. It submits a 
 checkpoint to its private supervisor, which alone performs branch-restricted commit/push/verification.
 Private ACTIVE_HANDOVER/PROGRESS/TEST_RESULTS/BLOCKERS and atomic worker state support resumption.
 At each resumed turn verify actual source/status rather than trusting a previous completion claim.
+
+
+Apply OWNER_SCOPE.md's development continuation policy and maintain docs/PENDING_VERIFICATION.md.
+Continue approved implementation despite non-blocking verification gaps. Infrastructure blocks
+only dependent tasks; resolve actual functional/security blockers without inventing phase gates.
+Never claim unavailable tests passed or final readiness with mandatory validation outstanding.
+Primary target is installed v16 source/contracts and safe site-independent dependencies; inspect
+read-only and reuse suitable isolated v16 testing only when needed. Preserve v15 compatibility,
+record its runtime verification pending for the final stage and do not install v15 now.
+Do not spend development cycles rebuilding environments or repeating successful baseline checks.

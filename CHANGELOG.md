@@ -3,7 +3,9 @@
 ## Unreleased — Unified Business Workspace
 
 - Establish approved scope, preservation contracts, sequential roadmap, design and acceptance documents.
-- Record limited source/test baseline; no new product feature or release readiness claimed.
+- Complete the practical source/development baseline with reviewed customer-scope and New Item test fixtures.
+- Record pending integration verification separately and prioritize v16 development while preserving v15 compatibility.
+- Continue approved feature implementation without treating unavailable testing infrastructure as a project-wide blocker.
 
 
 All notable changes.

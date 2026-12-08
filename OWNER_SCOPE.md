@@ -17,7 +17,8 @@ Read AGENTS.md, CLAUDE.md and mandatory architecture/contracts/workflow/testing 
 before changes. Preserve linked behavior and single sources of truth. Avoid duplicated plans.
 
 ## Product contract
-One standalone Frappe app on ERPNext/Frappe 15 and 16. Native recovery owns its DocTypes,
+One standalone Frappe app on ERPNext/Frappe 15 and 16. ERPNext/Frappe v16 is the primary
+development and runtime compatibility target; preserve v15 compatibility where applicable. Native recovery owns its DocTypes,
 APIs, settings, permissions, jobs, interface, reports and migration; no runtime dependency on
 Payment Recovery. ERPNext remains authoritative for accounting, balances, stock and documents.
 Do not post accounting entries during operational commitment matching.
@@ -139,3 +140,37 @@ use exponential backoff; authentication/permanent permissions/configuration/repe
 errors block with actionable record. Optional reboot startup provided but not enabled.
 Resume reads owner scope, handover, roadmap, actual source/status and verified phase; continue
 incomplete approved work. Actual code/tests/Git outrank stale handover. Stop at acceptance.
+
+## Development continuation policy — owner directive 2026-12-08
+
+Actual working business functionality takes priority over nonessential testing infrastructure.
+Distinguish implementation dependencies and current functional/security defects from missing
+integration evidence, non-blocking infrastructure and final release acceptance requirements.
+Do not stop the entire project for verification gaps. Continue every independently actionable
+approved task. Missing infrastructure blocks only the tasks that actually require it. Resolve
+genuine feature blockers; do not invent additional phase gates or prioritize infrastructure
+engineering over product delivery. Avoid excessive synthetic tests and repeated environment audits.
+
+Maintain [the pending verification register](docs/PENDING_VERIFICATION.md). Record unavailable
+checks as PENDING or NOT RUN, never passed. Do not delete checks or abandon compatibility.
+Infrastructure-dependent validation moves to the relevant later phase and remains mandatory
+before a production-ready release. No final readiness claim while mandatory checks are incomplete.
+
+Close the practical Phase 1 source-audit/development-baseline milestone using recorded successful
+build, TypeScript, ESLint, CSS audit, asset/backend evidence and focused fixture verification.
+The full corrected frontend-suite rerun and isolated browser/database checks remain pending.
+Advance immediately to Phase 2 after committing and verifying remote synchronization.
+
+Installed ERPNext/Frappe v16 source, APIs and dependencies may be inspected read-only for safe
+site-independent checks. Reuse suitable existing isolated v16 environments when needed. Never
+use production databases, services, records or writable installed app directories as test targets.
+Do not install v15 at this stage or unnecessarily create another complete v16 environment.
+Record v15 runtime testing pending until the final compatibility stage; its absence is not a
+source-development blocker. All accounting, permissions, security, stock, production isolation,
+branding, native standalone recovery requirements and approved features remain unchanged.
+
+A worker may stop only when no authorized actionable work remains, a genuine security/permission
+barrier prevents further work, a required implementation dependency is unavailable, owner
+intervention is genuinely necessary, or final acceptance is complete. A missing integration
+runtime/browser by itself is not such a barrier. Keep the existing restricted execution,
+single-worker lock, safe Git synchronization, graceful stopping and automatic rate-limit retry.

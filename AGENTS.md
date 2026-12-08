@@ -149,3 +149,10 @@ For this approved project, read OWNER_SCOPE.md, MASTER_ROADMAP.md, FEATURE_MATRI
 UI_DESIGN_SYSTEM.md, ACCEPTANCE_CRITERIA.md and DEVELOPMENT_RULES.md.
 Follow the approved scope and phase gates. Production and Payment Recovery are read-only.
 Historical deployment commands in CLAUDE.md do not authorize production changes.
+
+Apply the 2026-12-08 continuation policy in OWNER_SCOPE.md. Non-blocking integration or browser
+verification gaps must not stop independently actionable product work. Maintain
+`docs/PENDING_VERIFICATION.md`; PENDING/NOT RUN never means passed. Final production readiness
+still requires mandatory verification. ERPNext/Frappe v16 is the primary development target;
+read installed source/dependencies safely without production writes. Preserve v15 compatibility
+and defer its runtime tests to final compatibility validation; do not install v15 now.

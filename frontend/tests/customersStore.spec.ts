@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { watch } from "vue";
@@ -49,6 +51,8 @@ vi.mock("../src/offline/index", () => ({
 describe("customersStore profile and customer dto handling", () => {
 	beforeEach(() => {
 		setActivePinia(createPinia());
+		localStorage.clear();
+		localStorage.setItem("posa_customers_profile_scope", "Main POS");
 		setCustomerStorageMock.mockClear();
 		saveStoredValueSnapshotMock.mockClear();
 		customerTableToArrayMock.mockClear();

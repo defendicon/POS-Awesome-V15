@@ -93,3 +93,7 @@ At the end, Codex must report:
 - Commands run
 - Risks
 - Follow-up suggestions
+
+For the unified workspace, apply OWNER_SCOPE.md continuation policy. Run available relevant
+checks; record unavailable integration evidence in PENDING_VERIFICATION.md and continue
+independent implementation. Do not turn infrastructure gaps into new phase gates.
