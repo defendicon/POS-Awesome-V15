@@ -1,6 +1,6 @@
 # Unified Business Workspace roadmap
 
-Follow OWNER_SCOPE.md sequentially. Phases 1–5 are synchronized. The Phase 6 source milestone awaits supervisor synchronization.
+Follow OWNER_SCOPE.md sequentially. Phases 1–6 are synchronized. The Phase 7 source milestone awaits supervisor synchronization.
 The owner-approved continuation policy in OWNER_SCOPE.md governs verification deferrals.
 
 | Phase | Deliverables | Status |
@@ -10,8 +10,8 @@ The owner-approved continuation policy in OWNER_SCOPE.md governs verification de
 | 3 | Preserve/reorganize Sales, Payments, Purchase, Barcode, Cash & Shift, Dashboard, Reports; shared transaction management | Complete — source milestone synchronized. Deferred checks remain registered |
 | 4 | Native recovery schema/APIs/accounts/follow-ups/commitments/recurrence/status/matching/reversals/settings/permissions | Complete — source milestone synchronized. Isolated checks remain registered |
 | 5 | Operational Recovery Center, queues/detail/inline follow-up/promises/payments/ledger/history/reminders/Save & Next | Complete — source milestone synchronized. Isolated checks remain registered |
-| 6 | Advanced assignments, targets/performance, forecasting/snapshots, optional automation and reports | Source milestone verified with focused checks. Isolated checks remain registered |
-| 7 | Inventory/Parties workspaces and missing approved purchase/inventory workflows | Pending |
+| 6 | Advanced assignments, targets/performance, forecasting/snapshots, optional automation and reports | Complete — source milestone synchronized. Isolated checks remain registered |
+| 7 | Inventory/Parties workspaces and missing approved purchase/inventory workflows | Source milestone verified with focused checks. Isolated checks remain registered |
 | 8 | Search/keyboard/quick actions/favorites/recent/drafts; measured performance and responsive improvements | Pending |
 | 9 | Optional legacy migration, isolated regression/security/accounting/offline tests, v15/v16 verification, final documentation/release readiness | Pending |
 

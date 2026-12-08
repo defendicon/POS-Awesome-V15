@@ -27,6 +27,11 @@ class TestWorkspaceContext(unittest.TestCase):
             sys.modules,
             {
                 "frappe": self.frappe,
+                "posawesome.posawesome.api.inventory_workspace": SimpleNamespace(
+                    can_browse_inventory=lambda user: self.frappe.has_permission("Bin", "read", user=user),
+                ),
+                "posawesome.posawesome.api.purchase_workspace": SimpleNamespace(available_purchase_types=lambda user: []),
+                "posawesome.posawesome.api.parties_workspace": SimpleNamespace(available_party_types=lambda user: []),
                 "posawesome.posawesome.api.pos_access": SimpleNamespace(
                     get_authenticated_pos_user=self.get_user
                 ),
@@ -42,6 +47,9 @@ class TestWorkspaceContext(unittest.TestCase):
                 "companies": ["Allowed Company"],
                 "default_company": None,
                 "destinations": [{"label": "Purchase Order", "path": "/app/purchase-order"}],
+                "inventory_available": False,
+                "party_types": [],
+                "purchase_types": [],
             },
         )
         self.frappe.get_list.assert_called_once_with(

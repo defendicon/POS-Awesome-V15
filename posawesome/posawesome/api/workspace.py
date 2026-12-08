@@ -3,6 +3,9 @@
 import frappe
 
 from posawesome.posawesome.api.pos_access import get_authenticated_pos_user
+from posawesome.posawesome.api.inventory_workspace import can_browse_inventory
+from posawesome.posawesome.api.parties_workspace import available_party_types
+from posawesome.posawesome.api.purchase_workspace import available_purchase_types
 
 
 # Every destination is an existing ERPNext list with a Company link field.
@@ -36,4 +39,7 @@ def get_workspace_context():
         "companies": companies,
         "default_company": default_company if default_company in companies else None,
         "destinations": destinations,
+        "inventory_available": bool(companies and can_browse_inventory(user)),
+        "party_types": available_party_types(user) if companies else [],
+        "purchase_types": available_purchase_types(user) if companies else [],
     }

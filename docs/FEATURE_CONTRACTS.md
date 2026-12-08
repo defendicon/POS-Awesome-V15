@@ -761,3 +761,33 @@ recurring commitment generation and set a lead time of zero to 30 days.
 Eligible accounts appear in Scheduled Reminders under existing queue
 permissions. Each follow-up date is marked once. Saving a follow-up
 clears the marker. This job sends no external messages.
+
+The Inventory workspace opens from Workspace Home when the user can read
+Item, Warehouse and Bin. Stock browsing checks the selected Company's
+read permission and requires a readable, enabled, non-group warehouse
+from that company. Item and Bin reads use native list permissions.
+Item creation and stock movement actions open native ERPNext drafts for
+authorized users. The Stock Ledger action uses the native report.
+
+Inventory details show warehouse-specific reorder rules, Item barcodes,
+readable general price-list entries, eligible batch quantities with
+expiry, and readable serials in the selected warehouse. Price, batch and
+serial previews are capped at 30 rows per source. History uses ERPNext's
+item-wise sales and purchase reports. Authorized users can open a native
+Stock Reconciliation draft.
+
+Parties opens from Workspace Home for readable Customer or Supplier
+types. The directory uses native named-party permissions. The quick panel
+checks the selected Company, party document and field permissions before
+displaying contacts, primary address, credit limit or open invoice totals.
+Native documents and reports handle editing, statements and histories.
+Recovery Center opens with the selected customer as its search filter
+and reapplies recovery scope.
+
+The Purchases workspace provides shift-independent history for readable
+orders, receipts and invoices, including pending receipt, pending billing
+and return filters. Supplier history opens this workspace with the chosen
+company and supplier. New documents and follow-up actions use the native
+ERPNext forms. Existing POS Profile purchase controls apply to the POS
+purchase workflow. Inventory can filter a page to readable Bin rows
+with nonpositive projected stock.

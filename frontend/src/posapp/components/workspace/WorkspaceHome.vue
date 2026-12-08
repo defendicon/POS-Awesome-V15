@@ -1,10 +1,25 @@
 <template>
-	<section :class="{ 'workspace-home': !recoveryOpen }" :aria-labelledby="recoveryOpen ? 'recovery-center-title' : 'workspace-home-title'">
-		<h1 v-if="!recoveryOpen" id="workspace-home-title">{{ translate("Workspace Home") }}</h1>
-		<v-btn v-if="recoveryCompanies.length" variant="text" color="primary" @click="recoveryOpen = !recoveryOpen">
-			{{ translate(recoveryOpen ? "Back to Workspace Home" : "Recovery Center") }}
+	<section :class="{ 'workspace-home': view === 'home' }" :aria-labelledby="headings[view]">
+		<h1 v-if="view === 'home'" id="workspace-home-title">{{ translate("Workspace Home") }}</h1>
+		<v-btn v-if="view !== 'home'" variant="text" color="primary" @click="view = 'home'">
+			{{ translate("Back to Workspace Home") }}
 		</v-btn>
-		<RecoveryCenter v-if="recoveryOpen" :companies="recoveryCompanies" :default-company="recoveryDefault" />
+		<template v-else>
+			<v-btn v-if="recoveryCompanies.length" variant="text" color="primary" @click="openRecovery()">
+				{{ translate("Recovery Center") }}
+			</v-btn>
+			<v-btn v-if="inventoryAvailable" variant="text" color="primary" @click="view = 'inventory'">{{ translate("Inventory") }}</v-btn>
+			<v-btn v-if="purchaseTypes.length" variant="text" color="primary" @click="openPurchase()">{{ translate("Purchases") }}</v-btn>
+			<v-btn v-if="partyTypes.length" variant="text" color="primary" @click="view = 'parties'">{{ translate("Parties") }}</v-btn>
+		</template>
+		<RecoveryCenter v-if="view === 'recovery'" :companies="recoveryCompanies"
+			:default-company="recoveryCompany" :initial-customer="recoveryCustomer" />
+		<InventoryWorkspace v-else-if="view === 'inventory'" :companies="companies" :default-company="company" />
+		<PartiesWorkspace v-else-if="view === 'parties'" :companies="companies" :default-company="company"
+			:party-types="partyTypes" :recovery-companies="recoveryCompanies" :purchase-available="Boolean(purchaseTypes.length)"
+			@recovery="openRecovery" @purchase="openPurchase" />
+		<PurchaseWorkspace v-else-if="view === 'purchase'" :companies="companies" :default-company="purchaseCompany"
+			:purchase-types="purchaseTypes" :initial-supplier="purchaseSupplier" />
 		<template v-else>
 			<v-progress-linear v-if="loading" indeterminate :aria-label="translate('Loading workspace')" />
 			<v-alert v-else-if="failed" type="error" variant="tonal">
@@ -50,10 +65,27 @@ interface WorkspaceContext {
 	companies: string[];
 	default_company: string | null;
 	destinations: Destination[];
+	inventory_available: boolean;
+	party_types: ("Customer" | "Supplier")[];
+	purchase_types: string[];
 }
 
 const RecoveryCenter = defineAsyncComponent(() => import("./RecoveryCenter.vue"));
-const recoveryOpen = ref(false);
+const InventoryWorkspace = defineAsyncComponent(() => import("./InventoryWorkspace.vue"));
+const PurchaseWorkspace = defineAsyncComponent(() => import("./PurchaseWorkspace.vue"));
+const PartiesWorkspace = defineAsyncComponent(() => import("./PartiesWorkspace.vue"));
+const headings = {
+	home: "workspace-home-title", recovery: "recovery-center-title",
+	inventory: "inventory-workspace-title", parties: "parties-workspace-title", purchase: "purchase-workspace-title",
+};
+const view = ref<keyof typeof headings>("home");
+const purchaseTypes = ref<string[]>([]);
+const purchaseCompany = ref<string | null>(null);
+const purchaseSupplier = ref("");
+const partyTypes = ref<WorkspaceContext["party_types"]>([]);
+const inventoryAvailable = ref(false);
+const recoveryCompany = ref<string | null>(null);
+const recoveryCustomer = ref("");
 const recoveryCompanies = ref<string[]>([]);
 const recoveryDefault = ref<string | null>(null);
 const companies = ref<string[]>([]);
@@ -73,6 +105,9 @@ async function loadContext() {
 		);
 		companies.value = context.companies;
 		destinations.value = context.destinations;
+		inventoryAvailable.value = context.inventory_available;
+		partyTypes.value = context.party_types ?? [];
+		purchaseTypes.value = context.purchase_types ?? [];
 		company.value =
 			context.default_company ??
 			(context.companies.length === 1 ? (context.companies[0] ?? null) : null);
@@ -82,6 +117,18 @@ async function loadContext() {
 	} finally {
 		loading.value = false;
 	}
+}
+
+function openPurchase(selectedCompany?: string, supplier = "") {
+	purchaseCompany.value = selectedCompany ?? company.value;
+	purchaseSupplier.value = supplier;
+	view.value = "purchase";
+}
+
+function openRecovery(company?: string, customer = "") {
+	recoveryCompany.value = company ?? recoveryDefault.value;
+	recoveryCustomer.value = customer;
+	view.value = "recovery";
 }
 
 function destinationUrl(path: string) {

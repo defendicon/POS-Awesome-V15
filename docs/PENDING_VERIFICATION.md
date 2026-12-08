@@ -368,3 +368,22 @@ the job creates only native recovery commitments.
 PENDING isolated scheduler and browser checks for in-app reminders,
 including repeated runs, assignment changes, due-date changes, lead
 time configuration and clearing after a saved follow-up.
+
+PENDING isolated v16 Inventory workspace verification of warehouse and
+Item User Permissions, Bin visibility, Stock Ledger route filters and
+native Item and Stock Entry draft permissions. Use synthetic stock only.
+
+PENDING isolated v16 Inventory detail checks for Item field permissions,
+expired and restricted batches, warehouse and company serial scope, and
+native sales and purchase report filters. Verify reorder comparisons and
+Stock Reconciliation draft behavior with synthetic stock.
+
+PENDING isolated v16 Parties checks for Customer and Supplier User
+Permissions, field-level contact/address access, invoice balances
+by company and currency, and native links for creation, statements,
+aging, payment history and Recovery Center.
+
+PENDING isolated v16 Purchases browser verification of document and
+Supplier permissions, return links, pending predicates, native create
+permissions and supplier-prefiltered history. Verify sparse Inventory
+pages when filtering by nonpositive projected stock.

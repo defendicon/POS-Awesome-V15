@@ -197,7 +197,7 @@ interface Balance {
 	overdue: number;
 }
 
-const props = defineProps<{ companies: string[]; defaultCompany: string | null }>();
+const props = defineProps<{ companies: string[]; defaultCompany: string | null; initialCustomer?: string }>();
 const company = ref(props.defaultCompany ?? (props.companies.length === 1 ? props.companies[0] : null));
 const queues = [
 	["my-recovery", "My Recovery"], ["due-today", "Due Today"], ["overdue", "Overdue"],
@@ -205,8 +205,8 @@ const queues = [
 	["scheduled-reminders", "Scheduled Reminders"],
 	["upcoming", "Upcoming"], ["no-commitment", "No Commitment"], ["all-customers", "All Customers"],
 ].map(([value, label]) => ({ value, title: translate(label ?? "") }));
-const queue = ref("my-recovery");
-const search = ref("");
+const queue = ref(props.initialCustomer ? "all-customers" : "my-recovery");
+const search = ref(props.initialCustomer ?? "");
 const officer = ref<string | null>(null);
 const officers = ref<{ name: string; full_name: string }[]>([]);
 interface QueueMetrics {
