@@ -30,8 +30,19 @@ def restrict_native_permissions():
 
 
 def deny_generic_access(doc, user=None, permission_type=None, **kwargs):
-    return False
+    import frappe
+
+    if (user or frappe.session.user) == "Administrator":
+        return True
+    # Returning False allows Frappe's later DocShare fallback to grant access.
+    # Stop the generic path before that fallback; services don't call this hook.
+    frappe.throw("Use the authorized Recovery APIs to access native records.", frappe.PermissionError)
 
 
 def deny_generic_query(user=None, **kwargs):
-    return "1=0"
+    import frappe
+
+    if (user or frappe.session.user) == "Administrator":
+        return ""
+    # A false SQL condition can be OR-ed with DocShare by the query builder.
+    frappe.throw("Use the authorized Recovery APIs to access native records.", frappe.PermissionError)

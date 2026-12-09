@@ -54,5 +54,10 @@ Frappe's automatic System Manager grants on empty DocType permission tables.
 The shared Recovery permission module now removes those grants on install/migrate
 and blocks generic resource/query access for all eleven types. The runtime suite
 checks denial for both officers and managers, alongside authorized service calls.
+At `6dd0c3fe`, installation/permission checks, enrollment/isolation and recurrence
+passed on v16. Invoice-dependent scenarios required explicit selling-price-list
+fields; fixtures now create a USD price list and use native missing-value
+preparation. The permission hooks now raise before Frappe's later DocShare
+fallback, with a runtime test for a combined custom grant and explicit share.
 Corrected isolated execution is PENDING. Local guarded syntax validation passed;
 no local database tests or full baseline checks were run.

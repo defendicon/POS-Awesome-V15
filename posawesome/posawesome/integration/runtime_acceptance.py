@@ -42,6 +42,10 @@ class RuntimeAcceptance(unittest.TestCase):
             parent_territory="All Territories", is_group=0,
         ).insert().name
         self.customer = self.make_customer("Customer")
+        self.price_list = frappe.get_doc(
+            doctype="Price List", price_list_name=f"Runtime Prices {self.token}",
+            currency="USD", selling=1, enabled=1,
+        ).insert().name
         self.officer = self.make_user("officer", [recovery.OFFICER_ROLE, "Accounts User"])
         self.other_officer = self.make_user("other", [recovery.OFFICER_ROLE, "Accounts User"])
         self.manager = self.make_user("manager", ["Accounts Manager", "System Manager", "Item Manager"])
@@ -113,10 +117,13 @@ class RuntimeAcceptance(unittest.TestCase):
         invoice = frappe.get_doc(
             doctype="Sales Invoice", company=self.company, customer=customer,
             posting_date=self.day, due_date=self.day, currency="USD", conversion_rate=1,
+            selling_price_list=self.price_list, price_list_currency="USD", plc_conversion_rate=1,
             debit_to=receivable, update_stock=0,
             items=[dict(item_code=item.name, qty=1, rate=amount,
                         income_account=income, cost_center=cost_center)],
-        ).insert()
+        )
+        invoice.set_missing_values()
+        invoice.insert()
         invoice.submit()
         self.assertEqual(invoice.docstatus, 1)
         self.assertEqual(invoice.grand_total, amount)
@@ -240,13 +247,18 @@ class RuntimeAcceptance(unittest.TestCase):
             read=1, write=1, create=1,
         ).insert()
         frappe.clear_cache(doctype=recovery.ACCOUNT)
+        from frappe import share
+
+        share.add(recovery.ACCOUNT, self.account, user=self.manager, read=1, write=1, notify=0)
         try:
             frappe.set_user(self.manager)
-            self.assertFalse(frappe.get_list(recovery.ACCOUNT, fields=["name"]))
+            with self.assertRaises(frappe.PermissionError):
+                frappe.get_list(recovery.ACCOUNT, fields=["name"])
             with self.assertRaises(frappe.PermissionError):
                 frappe.get_doc(recovery.ACCOUNT, self.account).check_permission("read")
         finally:
             frappe.set_user("Administrator")
+            share.remove(recovery.ACCOUNT, self.account, self.manager)
             frappe.delete_doc("Custom DocPerm", grant.name)
             frappe.clear_cache(doctype=recovery.ACCOUNT)
         frappe.set_user(self.officer)

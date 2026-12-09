@@ -580,8 +580,9 @@ Native records have no ordinary DocType permissions by default. The
 service checks access before using elevated document operations.
 Install/migrate removes Frappe's implicit System Manager DocPerm grants for
 all eleven native Recovery types. Shared permission/query hooks also deny
-generic resource access, including site-added grants. Operational APIs retain
-their Company, Customer, officer and manager checks. Administrator retains
+generic resource access, including site-added grants, before Frappe can apply
+a DocShare fallback. Operational APIs retain their Company, Customer, officer
+and manager checks. Administrator retains
 Frappe's built-in superuser authority.
 
 The current APIs do not post ERPNext receipts, modify party balances,
