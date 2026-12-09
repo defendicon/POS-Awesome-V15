@@ -231,7 +231,7 @@ const dueTo = ref("");
 const priorities = ["Normal", "High", "Urgent"].map((value) => ({ value, title: translate(value) }));
 const statuses = ["Upcoming", "Due", "Partial", "Completed", "Broken", "Partial Overdue",
 	"Rescheduled", "Cancelled", "Disputed", "Review"].map((value) => ({ value, title: translate(value) }));
-const filterKey = computed(() => workspacePreferenceKey(globalThis.frappe?.session?.user, company.value));
+const filterKey = computed(() => workspacePreferenceKey(globalThis.frappe?.session?.user, company.value ?? null));
 const hasSavedFilters = ref(false);
 const filterNotice = ref("");
 watch(filterKey, (key) => {
