@@ -82,7 +82,7 @@ class RuntimeAcceptance(unittest.TestCase):
 
     def make_user(self, suffix, roles):
         user = frappe.get_doc(
-            doctype="User", email=f"{self.token}.{suffix}@example.invalid",
+            doctype="User", email=f"{self.token}.{suffix}@example.com",
             first_name=f"Runtime {suffix}", send_welcome_email=0,
             roles=[{"role": role} for role in roles],
         ).insert()

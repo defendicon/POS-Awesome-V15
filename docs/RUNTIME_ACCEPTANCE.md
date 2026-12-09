@@ -44,6 +44,8 @@ ERPNext's standard setup-fixture initializer before creating synthetic companies
 The next run at `4d218d5c` installed both versions and initialized the standard
 records, then correctly rejected root/group Customer Group fixtures. The suite
 now creates synthetic leaf Customer Group/Territory records and uses the standard
-Services Item Group. No business acceptance is claimed from either failed run.
+Services Item Group. The v16 run at `b46ca762` then rejected the reserved
+`.invalid` user email domain; fixtures now use `example.com` with welcome mail
+disabled. No business acceptance is claimed from these setup failures.
 Corrected isolated execution is PENDING. Local guarded syntax validation passed;
 no local database tests or full baseline checks were run.
