@@ -1,3 +1,5 @@
+from posawesome.recovery_permissions import RECOVERY_DOCTYPES as _RECOVERY_DOCTYPES
+
 app_name = "posawesome"
 app_title = "POS Awesome"
 app_publisher = "defendicon"
@@ -69,7 +71,10 @@ doctype_js = {
 # ------------
 
 # before_install = "posawesome.install.before_install"
-after_install = "posawesome.patches.restore_erpnext_sales_invoice_reference.execute"
+after_install = [
+    "posawesome.patches.restore_erpnext_sales_invoice_reference.execute",
+    "posawesome.recovery_permissions.restrict_native_permissions",
+]
 before_migrate = "posawesome.patches.restore_erpnext_sales_invoice_reference.execute"
 # before_uninstall = "posawesome.uninstall.before_uninstall"
 after_uninstall = "posawesome.uninstall.after_uninstall"
@@ -79,7 +84,18 @@ after_uninstall = "posawesome.uninstall.after_uninstall"
 # destroying any user customization. The three that previously lived only here
 # (add_gift_card_pos_profile_settings, migrate_pos_supervisor_to_role,
 # remove_item_barcode_posa_uom) have been moved into patches.txt.
-after_migrate = []
+after_migrate = ["posawesome.recovery_permissions.restrict_native_permissions"]
+
+# Native operational/audit rows are accessed only through the scoped Recovery
+# APIs. Frappe's automatic System Manager grant must not expose generic CRUD.
+has_permission = {
+    doctype: "posawesome.recovery_permissions.deny_generic_access"
+    for doctype in _RECOVERY_DOCTYPES
+}
+permission_query_conditions = {
+    doctype: "posawesome.recovery_permissions.deny_generic_query"
+    for doctype in _RECOVERY_DOCTYPES
+}
 
 # Desk Notifications
 # ------------------

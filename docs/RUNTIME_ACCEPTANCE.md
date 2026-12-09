@@ -47,5 +47,12 @@ now creates synthetic leaf Customer Group/Territory records and uses the standar
 Services Item Group. The v16 run at `b46ca762` then rejected the reserved
 `.invalid` user email domain; fixtures now use `example.com` with welcome mail
 disabled. No business acceptance is claimed from these setup failures.
+At `1e49520e`, v16 passed enrollment/follow-up/isolation and recurrence/automation.
+Invoice scenarios stopped on Item creation permission in the manager fixture;
+the fixture now explicitly includes Item Manager. Installation checks exposed
+Frappe's automatic System Manager grants on empty DocType permission tables.
+The shared Recovery permission module now removes those grants on install/migrate
+and blocks generic resource/query access for all eleven types. The runtime suite
+checks denial for both officers and managers, alongside authorized service calls.
 Corrected isolated execution is PENDING. Local guarded syntax validation passed;
 no local database tests or full baseline checks were run.

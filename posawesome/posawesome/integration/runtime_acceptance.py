@@ -44,7 +44,7 @@ class RuntimeAcceptance(unittest.TestCase):
         self.customer = self.make_customer("Customer")
         self.officer = self.make_user("officer", [recovery.OFFICER_ROLE, "Accounts User"])
         self.other_officer = self.make_user("other", [recovery.OFFICER_ROLE, "Accounts User"])
-        self.manager = self.make_user("manager", ["Accounts Manager", "System Manager"])
+        self.manager = self.make_user("manager", ["Accounts Manager", "System Manager", "Item Manager"])
         for user in (self.officer, self.other_officer, self.manager):
             frappe.get_doc(doctype="User Permission", user=user, allow="Company",
                            for_value=self.company).insert()
@@ -187,6 +187,10 @@ class RuntimeAcceptance(unittest.TestCase):
                 self.assertFalse(frappe.has_permission(name, "read"), name)
                 self.assertFalse(frappe.has_permission(name, "create"), name)
                 frappe.set_user(self.manager)
+                self.assertFalse(frappe.has_permission(name, "read"), name)
+                self.assertFalse(frappe.has_permission(name, "create"), name)
+                with self.assertRaises(frappe.PermissionError):
+                    frappe.get_list(name, fields=["name"])
         settings = frappe.new_doc(recovery.SETTINGS)
         for field in ("enabled", "auto_generate_commitments", "enable_follow_up_reminders",
                       "enable_forecasting", "enable_behavioral_forecast", "enable_reassignment",
@@ -228,6 +232,23 @@ class RuntimeAcceptance(unittest.TestCase):
         self.assertEqual((row.amount, getdate(row.due_date), row.status),
                          (125, self.day + timedelta(days=2), "Upcoming"))
         self.assertEqual(frappe.db.get_value(recovery.COMMITMENT, row.name, "account"), self.account)
+        # A later site-level grant must not bypass the service's scope checks.
+        frappe.set_user("Administrator")
+        grant = frappe.get_doc(
+            doctype="Custom DocPerm", parent=recovery.ACCOUNT, parenttype="DocType",
+            parentfield="permissions", role="System Manager", permlevel=0,
+            read=1, write=1, create=1,
+        ).insert()
+        frappe.clear_cache(doctype=recovery.ACCOUNT)
+        try:
+            frappe.set_user(self.manager)
+            self.assertFalse(frappe.get_list(recovery.ACCOUNT, fields=["name"]))
+            with self.assertRaises(frappe.PermissionError):
+                frappe.get_doc(recovery.ACCOUNT, self.account).check_permission("read")
+        finally:
+            frappe.set_user("Administrator")
+            frappe.delete_doc("Custom DocPerm", grant.name)
+            frappe.clear_cache(doctype=recovery.ACCOUNT)
         frappe.set_user(self.officer)
         self.assertEqual(recovery.get_account_history(self.account)["account"]["officer"], self.officer)
         with self.assertRaises(frappe.PermissionError):
