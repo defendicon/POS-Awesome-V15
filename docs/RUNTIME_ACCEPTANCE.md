@@ -59,5 +59,10 @@ passed on v16. Invoice-dependent scenarios required explicit selling-price-list
 fields; fixtures now create a USD price list and use native missing-value
 preparation. The permission hooks now raise before Frappe's later DocShare
 fallback, with a runtime test for a combined custom grant and explicit share.
+At `03e12d54`, the hardened permission, enrollment and recurrence scenarios passed.
+Native invoices and receipts submitted, exposing v16's rejection of SQL aggregate
+strings in permission-aware queries. Recovery balances, remaining commitments,
+queue receipt metrics and target totals now share a v15/v16 aggregate-field helper.
+The migration fixture also now supplies its required historical allocation reason.
 Corrected isolated execution is PENDING. Local guarded syntax validation passed;
 no local database tests or full baseline checks were run.

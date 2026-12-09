@@ -7,6 +7,7 @@ from frappe import _
 from frappe.utils import getdate
 
 from posawesome.posawesome.api.pos_access import assert_doctype_read_permission, get_pos_roles
+from posawesome.posawesome.api.query_fields import sum_field
 from posawesome.posawesome.api.recovery import MANAGER_ROLES, OFFICER_ROLE, _amount, _authorize, _settings
 from posawesome.posawesome.api.recovery_allocation import ALLOCATION
 
@@ -126,7 +127,8 @@ def get_target_performance(company, target, after=None):
     if target.officer:
         allocation_filters["credited_officer"] = target.officer
     rows = frappe.get_all(
-        ALLOCATION, filters=allocation_filters, fields=["sum(amount) as amount"],
+        ALLOCATION, filters=allocation_filters,
+        fields=[sum_field("amount", "amount", getattr(frappe, "__version__", ""))],
         limit_page_length=0,
     ) if names else []
     return {

@@ -7,11 +7,13 @@ from frappe import _
 from frappe.utils import today
 
 from posawesome.posawesome.api.pos_access import assert_doctype_read_permission
+from posawesome.posawesome.api.query_fields import sum_field
 from posawesome.posawesome.api.recovery import ACCOUNT, COMMITMENT, _account, _authorize, _settings
 
 
 def _balances(company, customers, *, overdue=False):
     assert_doctype_read_permission("Sales Invoice")
+    version = getattr(frappe, "__version__", "")
     filters = {
         "company": company, "customer": ("in", customers), "docstatus": 1,
         "outstanding_amount": (">", 0), "posting_date": ("<=", today()),
@@ -20,7 +22,7 @@ def _balances(company, customers, *, overdue=False):
         filters["due_date"] = ("<", today())
     rows = frappe.get_list(
         "Sales Invoice", filters=filters,
-        fields=["customer", "party_account_currency", "sum(outstanding_amount) as outstanding"],
+        fields=["customer", "party_account_currency", sum_field("outstanding_amount", "outstanding", version)],
         group_by="customer, party_account_currency", limit_page_length=0,
     )
     balances = {}
@@ -74,11 +76,13 @@ def discover_customers(company, search=None, start=0):
 @frappe.whitelist()
 def get_outstanding_reconciliation(account):
     account = _account(account)
+    version = getattr(frappe, "__version__", "")
     balances = _balances(account.company, [account.customer]).get(account.customer, {})
     overdue = _balances(account.company, [account.customer], overdue=True).get(account.customer, {})
     rows = frappe.get_all(
         COMMITMENT, filters={"account": account.name, "state": ("in", ["Open", "Disputed", "Review"])},
-        fields=["currency", "sum(amount) as promised", "sum(received_amount) as received"],
+        fields=["currency", sum_field("amount", "promised", version),
+                sum_field("received_amount", "received", version)],
         group_by="currency", limit_page_length=0,
     )
     commitments = {
@@ -150,6 +154,7 @@ def get_queue_page_metrics(company, accounts):
 
     invoice_access = frappe.has_permission("Sales Invoice", "read")
     receipt_access = frappe.has_permission("Payment Entry", "read")
+    version = getattr(frappe, "__version__", "")
     if invoice_access:
         for balances in _balances(company, customers).values():
             for currency, amount in balances.items():
@@ -159,7 +164,7 @@ def get_queue_page_metrics(company, accounts):
             "Payment Entry",
             filters={"company": company, "party_type": "Customer", "party": ("in", customers),
                      "payment_type": "Receive", "docstatus": 1, "posting_date": as_of},
-            fields=["paid_to_account_currency", "sum(received_amount) as total"],
+            fields=["paid_to_account_currency", sum_field("received_amount", "total", version)],
             group_by="paid_to_account_currency", limit_page_length=0,
         ):
             add(row.paid_to_account_currency, "received", row.total)

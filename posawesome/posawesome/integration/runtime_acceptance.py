@@ -281,6 +281,9 @@ class RuntimeAcceptance(unittest.TestCase):
         payment = self.receipt(invoice, 300)
         self.assertEqual(self.ledger_balance(invoice), 700)
         self.assertEqual(receivables.get_outstanding_reconciliation(self.account)[0]["outstanding"], 700)
+        metrics = receivables.get_queue_page_metrics(self.company, [self.account])
+        self.assertEqual(metrics["totals"][0]["received"], 300)
+        self.assertEqual(metrics["totals"][0]["outstanding"], 700)
         before = self.accounting_state()
         request = dict(account=self.account, payment_entry=payment.name,
                        allocations={first: 100, second: 200}, request_id="split-1", reason="Synthetic match")
@@ -509,6 +512,7 @@ class RuntimeAcceptance(unittest.TestCase):
                                 source_followup="call", assigned_user=self.officer)],
             "allocations": [row("receipt-match", customer=self.customer, commitment="promise",
                                 payment_entry=payment.name, allocated_amount=100, allocation_status="Active",
+                                allocation_reason="Historical synthetic receipt match",
                                 allocated_by=self.officer, allocated_on="2025-01-15 11:00:00")],
             "follow_ups": [row("call", **child, outcome="Promise to Pay", remarks="Historical call",
                                next_followup_date=self.day.isoformat(), followup_by=self.officer,
