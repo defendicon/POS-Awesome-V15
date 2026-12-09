@@ -58,15 +58,20 @@ jobs:
           yarn type-check
           yarn vitest run tests/cashMovement.spec.ts tests/offlineCashMovements.spec.ts tests/loaderPathNormalization.spec.ts tests/offlineKeyMapParity.spec.ts
 
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Install Frappe Bench CLI
         run: |
-          pip3 install --upgrade pip
-          pip3 install frappe-bench
+          python -m pip install --upgrade pip
+          python -m pip install frappe-bench
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Initialize Frappe Bench (v15)
         run: |
-          bench init --frappe-branch version-15 --python python3 frappe-bench
+          bench init --frappe-branch version-15 --python "$(command -v python)" frappe-bench
 
       - name: Start Frappe Redis services
         run: |

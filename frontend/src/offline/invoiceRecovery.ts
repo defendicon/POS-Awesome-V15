@@ -15,7 +15,11 @@ import { requireSubmittedInvoice } from "./invoiceAcknowledgement";
 import { getInvoiceStockQuantity, updateLocalStock } from "./stock";
 import { getStoredCustomer } from "./customers";
 
-type RecordData = Record<string, any>;
+/**
+ * Offline invoice recovery record containing invoice,
+ * queue, outbox and synchronization metadata.
+ */
+export type RecordData = Record<string, any>;
 export interface InvoiceRecoveryScope {
 	profile: string;
 	company?: string;
