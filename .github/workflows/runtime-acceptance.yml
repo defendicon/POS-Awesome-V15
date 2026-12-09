@@ -1,0 +1,91 @@
+name: Runtime Acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [unified-business-workspace]
+    paths:
+      - '.github/workflows/runtime-acceptance.yml'
+      - 'posawesome/posawesome/integration/**'
+      - 'posawesome/posawesome/api/recovery*.py'
+      - 'posawesome/posawesome/doctype/posa_recovery*/**'
+      - 'posawesome/hooks.py'
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Real database acceptance / ${{ matrix.frappe_branch }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - frappe_branch: version-16
+            python_version: '3.14'
+            node_version: '24'
+          - frappe_branch: version-15
+            python_version: '3.11'
+            node_version: '20'
+    services:
+      mariadb:
+        image: mariadb:10.6
+        ports: ['3306:3306']
+        env:
+          MYSQL_ROOT_PASSWORD: frappe
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=5
+    env:
+      POSA_RUNTIME_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python_version }}
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node_version }}
+      - name: Install tooling and isolated services
+        run: |
+          corepack enable
+          python -m pip install --upgrade pip
+          python -m pip install frappe-bench
+          sudo apt-get update
+          sudo apt-get install -y redis-server libmysqlclient-dev
+      - name: Create disposable bench and real ERPNext database
+        run: |
+          bench init --frappe-branch '${{ matrix.frappe_branch }}' --python python acceptance-bench
+          cd acceptance-bench
+          for service in redis_cache redis_queue redis_socketio; do
+            if [ -f "config/${service}.conf" ]; then
+              redis-server "config/${service}.conf" --daemonize yes
+            fi
+          done
+          bench new-site runtime-acceptance.localhost --mariadb-root-password frappe --admin-password frappe --no-mariadb-socket
+          bench get-app --branch '${{ matrix.frappe_branch }}' https://github.com/frappe/erpnext
+          bench --site runtime-acceptance.localhost install-app erpnext
+          bench get-app "$GITHUB_WORKSPACE"
+          bench --site runtime-acceptance.localhost install-app posawesome
+          bench --site runtime-acceptance.localhost migrate
+      - name: Exercise real business workflows
+        env:
+          POSA_RUNTIME_REPORT: ${{ github.workspace }}/runtime-evidence/result-${{ matrix.frappe_branch }}.json
+        run: |
+          mkdir -p runtime-evidence
+          cd acceptance-bench
+          set -o pipefail
+          bench version > "$GITHUB_WORKSPACE/runtime-evidence/versions-${{ matrix.frappe_branch }}.txt"
+          bench --site runtime-acceptance.localhost execute posawesome.posawesome.integration.runtime_acceptance.run 2>&1 | tee "$GITHUB_WORKSPACE/runtime-evidence/runtime-${{ matrix.frappe_branch }}.log"
+      - name: Preserve acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-acceptance-${{ matrix.frappe_branch }}
+          path: runtime-evidence/
+          if-no-files-found: warn
+          retention-days: 30

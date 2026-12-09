@@ -8,10 +8,10 @@ blocks only dependent validation, not independently actionable product implement
 
 | ID | Verification | Status | Required stage | Evidence / next action |
 |---|---|---|---|---|
-| V-01 | Full frontend unit suite after fixture corrections | PENDING | Next relevant regression run; no later than Phase 9 | Earlier run: 1,362 passed, three customer-scope fixture failures. All 12 focused tests pass after correction; full corrected suite not rerun. |
+| V-01 | Full frontend unit suite after fixture corrections | PASSED at baseline 18964dce | Phase 9 | Owner-verified 1,385 frontend tests; [Frontend CI](https://github.com/defendicon/POS-Awesome-V15/actions/runs/48350712715) succeeded. No repeat requested for the unchanged frontend. |
 | V-02 | Browser smoke, keyboard, responsive layouts and preserved sales/counter workflows | NOT RUN | Relevant shell/operational validation; mandatory Phase 9 | Needs Playwright Chromium and an isolated synthetic site URL. Verify desktop rail offsets and reload persistence, tablet and mobile overlay behavior, focus and RTL, theme changes, and POS/Counter Grid cart and draft continuity on navigation. |
-| V-03 | ERPNext/Frappe v16 database integration, permission and accounting/stock integrity | NOT RUN | Relevant financial features and Phase 9 | Installed v16 is the primary source/contract target, not a production test site. Reuse verified safe isolated v16 fixtures when needed; no production records/services. |
-| V-04 | ERPNext/Frappe v15 runtime compatibility | NOT RUN | Phase 9 final compatibility | Preserve compatible APIs/Python syntax and existing CI coverage. Do not install v15 at this stage. |
+| V-03 | ERPNext/Frappe v16 database integration, permission and accounting/stock integrity | PENDING | Relevant financial features and Phase 9 | Baseline backend checks passed in CI. Real Recovery business/accounting acceptance is now defined in runtime-acceptance.yml; execution evidence pending. Broader stock and workspace checks remain pending. No production test target. |
+| V-04 | ERPNext/Frappe v15 runtime compatibility | PENDING | Phase 9 final compatibility | Baseline backend and 87 Recovery/migration regressions passed on both versions. Real business/database acceptance is scheduled in isolated GitHub Actions, v16 first, then v15. No local v15 installation. |
 | V-05 | Browser navigation/search/queue performance and before/after comparisons | NOT RUN | Phase 8 and Phase 9 | Recorded synthetic catalog baseline is available; browser/live timings are not yet measured. |
 
 Per-feature recovery allocation/reversal/concurrency, migration dry-run/idempotency/reconciliation,
