@@ -13,6 +13,10 @@ vi.mock("../src/posapp/services/api", () => ({
 function mountHome() {
 	return mount(WorkspaceHome, {
 		global: {
+			stubs: {
+				WorkspaceSearch: true,
+				WorkspaceDrafts: true,
+			},
 			components: {
 				VProgressLinear: () => h("div"),
 				VSelect: () => h("div"),
@@ -33,11 +37,19 @@ describe("Workspace Home", () => {
 		vi.mocked(api.call).mockResolvedValueOnce({
 			companies: ["Test & Co"],
 			default_company: null,
+			inventory_available: false,
+			party_types: [],
+			purchase_types: [],
+			quick_create: [],
 			destinations: [{ label: "Purchase Order", path: "/app/purchase-order" }],
+		});
+		vi.mocked(api.call).mockResolvedValueOnce({
+			companies: [],
+			default_company: null,
 		});
 		const wrapper = mountHome();
 		await flushPromises();
-		expect(wrapper.get("a").attributes("href")).toBe("/app/purchase-order?company=Test+%26+Co");
+		expect(wrapper.get('a[href^="/app/purchase-order?"]').attributes("href")).toBe("/app/purchase-order?company=Test+%26+Co");
 		expect(wrapper.findAll("a")).toHaveLength(1);
 		expect(api.call).toHaveBeenCalledWith(
 			"posawesome.posawesome.api.workspace.get_workspace_context",
