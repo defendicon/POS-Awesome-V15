@@ -1,81 +1,75 @@
-name: Format (Manual)
+name: Unified Candidate Build
 
 on:
+  push:
+    branches:
+      - unified-business-workspace
   workflow_dispatch:
-    inputs:
-      mode:
-        description: "Run mode: check = verify only, write = format & commit"
-        type: choice
-        options: [check, write]
-        default: check
-      prettier_glob:
-        description: 'Prettier file glob (optional)'
-        required: false
-        default: '**/*.{js,vue,css,scss,html}'
-      python_version:
-        description: "Python version"
-        type: choice
-        options: ["3.10", "3.11"]
-        default: "3.10"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: unified-candidate-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  format:
-    if: github.actor != 'github-actions[bot]'
-    runs-on: ubuntu-latest
-    env:
-      MODE: ${{ github.event.inputs.mode }}
-      PRETTIER_GLOB: ${{ github.event.inputs.prettier_glob }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
 
-      - name: Set up Node.js
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      POSAWESOME_BUILD_VERSION: ${{ github.sha }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '24.22.1'
 
-      - name: Install Node dependencies
+      - name: Setup Yarn
+        run: npm install --global yarn@1.22.22
+
+      - name: Install frontend dependencies
+        working-directory: frontend
         run: yarn install --frozen-lockfile
 
-      - name: Prettier (check/write)
-        run: |
-          if [ -z "$PRETTIER_GLOB" ]; then PRETTIER_GLOB='**/*.{js,vue,css,scss,html}'; fi
-          if [ "$MODE" = "write" ]; then
-            npx prettier --write "$PRETTIER_GLOB"
-          else
-            npx prettier --check "$PRETTIER_GLOB"
-          fi
+      - name: TypeScript and production build
+        working-directory: frontend
+        run: yarn build
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Verify generated assets
+        run: node scripts/verify_build_artifacts.mjs
+
+      - name: Verify asset checksums
+        working-directory: posawesome/public/dist/js
+        run: sha256sum -c checksums.sha256
+
+      - name: Package deployment assets
+        run: |
+          mkdir -p deployment-artifacts
+          tar -czf deployment-artifacts/posawesome-assets.tar.gz \
+            -C posawesome/public/dist js
+          git rev-parse HEAD > deployment-artifacts/SOURCE_COMMIT
+          cd deployment-artifacts
+          sha256sum posawesome-assets.tar.gz SOURCE_COMMIT > SHA256SUMS
+
+      - name: Upload deployment artifacts
+        uses: actions/upload-artifact@v4
         with:
-          python-version: ${{ github.event.inputs.python_version }}
+          name: posawesome-production-assets
+          path: deployment-artifacts/
+          if-no-files-found: error
+          retention-days: 14
 
-      - name: Install Python formatting tools
-        run: |
-          if [ -f requirements-dev.txt ]; then
-            pip install -r requirements-dev.txt
-          else
-            pip install black
-          fi
+      - name: Frontend unit tests
+        working-directory: frontend
+        run: yarn test:unit
 
-      - name: Black (check/write)
-        run: |
-          if [ "$MODE" = "write" ]; then
-            black .
-          else
-            black --check .
-          fi
-
-      - name: Commit changes (only in write mode)
-        if: env.MODE == 'write'
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "chore: format code"
-          commit_user_name: GitHub Actions
-          commit_user_email: actions@github.com
+      - name: Frontend lint
+        working-directory: frontend
+        run: yarn lint
