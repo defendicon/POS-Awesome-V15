@@ -50,7 +50,8 @@ describe("Workspace Home", () => {
 		const wrapper = mountHome();
 		await flushPromises();
 		expect(wrapper.get('a[href^="/app/purchase-order?"]').attributes("href")).toBe("/app/purchase-order?company=Test+%26+Co");
-		expect(wrapper.findAll("a")).toHaveLength(1);
+		expect(wrapper.findAll('a[href]').map((link) => link.attributes("href")))
+			.toEqual(["/app/purchase-order?company=Test+%26+Co"]);
 		expect(api.call).toHaveBeenCalledWith(
 			"posawesome.posawesome.api.workspace.get_workspace_context",
 			{},
