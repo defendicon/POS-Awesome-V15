@@ -36,5 +36,10 @@ the job; absent result files are not passes. This suite does not claim browser,
 printer/hardware or broader workspace/stock acceptance; those remain in
 `PENDING_VERIFICATION.md`.
 
-Status: PENDING first isolated execution. Local guarded syntax validation passed;
+Initial execution at `ec2715d8` installed v16 successfully but all six scenarios
+failed during company fixture creation: Setup Wizard's standard Warehouse Type
+`Transit` was absent. No Recovery business assertion passed. The remaining v15
+job was cancelled after identifying this shared prerequisite. The suite now calls
+ERPNext's standard setup-fixture initializer before creating synthetic companies.
+Corrected isolated execution is PENDING. Local guarded syntax validation passed;
 no local database tests or full baseline checks were run.

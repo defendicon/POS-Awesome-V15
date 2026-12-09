@@ -145,6 +145,12 @@ class RuntimeAcceptance(unittest.TestCase):
             for doctype in ("GL Entry", "Payment Ledger Entry", "Sales Invoice", "Payment Entry")
         }
 
+    def ledger_balance(self, invoice):
+        from erpnext.accounts.utils import get_balance_on
+
+        return get_balance_on(account=invoice.debit_to, date=self.day,
+                              party_type="Customer", party=self.customer, company=self.company)
+
     def recovery_state(self):
         return {doctype: frappe.get_all(doctype, fields=["*"], order_by="name", limit_page_length=0)
                 for doctype in set(migration.TYPES.values())}
@@ -227,10 +233,12 @@ class RuntimeAcceptance(unittest.TestCase):
     def test_accounting_receipts_allocations_and_standard_cancellation(self):
         self.enable()
         invoice = self.invoice()
+        self.assertEqual(self.ledger_balance(invoice), 1000)
         self.assertEqual(receivables.get_outstanding_reconciliation(self.account)[0]["outstanding"], 1000)
         first = self.promise(200, invoice)
         second = self.promise(300, invoice)
         payment = self.receipt(invoice, 300)
+        self.assertEqual(self.ledger_balance(invoice), 700)
         self.assertEqual(receivables.get_outstanding_reconciliation(self.account)[0]["outstanding"], 700)
         before = self.accounting_state()
         request = dict(account=self.account, payment_entry=payment.name,
@@ -254,6 +262,7 @@ class RuntimeAcceptance(unittest.TestCase):
         self.assertEqual({row.status for row in recovery.list_commitments(self.account)}, {"Completed"})
         self.assertEqual(self.accounting_state(), before2)
         self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 0)
+        self.assertEqual(self.ledger_balance(invoice), 0)
         # Cancellation is deliberately performed as an accounting-only user with
         # Recovery disabled. The registered ERPNext event must unwind the matches.
         recovery.set_company_settings(self.company, 0)
@@ -269,6 +278,7 @@ class RuntimeAcceptance(unittest.TestCase):
         self.assertEqual(frappe.db.get_value(recovery.COMMITMENT, first, "received_amount"), 100)
         self.assertEqual(frappe.db.get_value(recovery.COMMITMENT, second, "received_amount"), 100)
         self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 300)
+        self.assertEqual(self.ledger_balance(invoice), 300)
         self.assertEqual(frappe.db.get_value("Payment Entry", payment.name, "paid_amount"), 300)
         ledger = frappe.get_all("GL Entry", filters={"voucher_no": payment.name}, fields=["is_cancelled"])
         self.assertTrue(ledger)
@@ -483,11 +493,20 @@ def run():
         raise RuntimeError("Runtime acceptance requires the dedicated disposable GitHub Actions site")
     if "payment_recovery" in frappe.get_installed_apps():
         raise RuntimeError("Standalone acceptance requires payment_recovery to be absent")
+    # install-app intentionally leaves Setup Wizard's standard master records
+    # uncreated. Use ERPNext's own initializer before constructing valid companies.
+    from erpnext.setup.setup_wizard.operations.install_fixtures import install
+
+    frappe.set_user("Administrator")
+    install("United States")
+    frappe.db.commit()
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(RuntimeAcceptance)
+    scenario_names = [test.id() for test in suite]
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     evidence = {
         "commit": os.environ.get("GITHUB_SHA"), "site": frappe.local.site,
         "installed_apps": frappe.get_installed_apps(), "tests_run": result.testsRun,
+        "scenarios": scenario_names,
         "failures": [(str(test), trace) for test, trace in result.failures],
         "errors": [(str(test), trace) for test, trace in result.errors],
         "skipped": [(str(test), reason) for test, reason in result.skipped],

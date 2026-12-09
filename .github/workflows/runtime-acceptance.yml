@@ -59,7 +59,7 @@ jobs:
           sudo apt-get install -y redis-server libmysqlclient-dev
       - name: Create disposable bench and real ERPNext database
         run: |
-          bench init --frappe-branch '${{ matrix.frappe_branch }}' --python python acceptance-bench
+          bench init --skip-assets --frappe-branch '${{ matrix.frappe_branch }}' --python python acceptance-bench
           cd acceptance-bench
           for service in redis_cache redis_queue redis_socketio; do
             if [ -f "config/${service}.conf" ]; then
@@ -67,9 +67,9 @@ jobs:
             fi
           done
           bench new-site runtime-acceptance.localhost --mariadb-root-password frappe --admin-password frappe --no-mariadb-socket
-          bench get-app --branch '${{ matrix.frappe_branch }}' https://github.com/frappe/erpnext
+          bench get-app --skip-assets --branch '${{ matrix.frappe_branch }}' https://github.com/frappe/erpnext
           bench --site runtime-acceptance.localhost install-app erpnext
-          bench get-app "$GITHUB_WORKSPACE"
+          bench get-app --skip-assets "$GITHUB_WORKSPACE"
           bench --site runtime-acceptance.localhost install-app posawesome
           bench --site runtime-acceptance.localhost migrate
       - name: Exercise real business workflows
