@@ -41,5 +41,9 @@ failed during company fixture creation: Setup Wizard's standard Warehouse Type
 `Transit` was absent. No Recovery business assertion passed. The remaining v15
 job was cancelled after identifying this shared prerequisite. The suite now calls
 ERPNext's standard setup-fixture initializer before creating synthetic companies.
+The next run at `4d218d5c` installed both versions and initialized the standard
+records, then correctly rejected root/group Customer Group fixtures. The suite
+now creates synthetic leaf Customer Group/Territory records and uses the standard
+Services Item Group. No business acceptance is claimed from either failed run.
 Corrected isolated execution is PENDING. Local guarded syntax validation passed;
 no local database tests or full baseline checks were run.

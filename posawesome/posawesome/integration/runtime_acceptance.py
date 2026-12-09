@@ -33,6 +33,14 @@ class RuntimeAcceptance(unittest.TestCase):
         self.day = getdate(today())
         self.token = uuid4().hex[:10]
         self.company = self.make_company("A")
+        self.customer_group = frappe.get_doc(
+            doctype="Customer Group", customer_group_name=f"Runtime Group {self.token}",
+            parent_customer_group="All Customer Groups", is_group=0,
+        ).insert().name
+        self.territory = frappe.get_doc(
+            doctype="Territory", territory_name=f"Runtime Territory {self.token}",
+            parent_territory="All Territories", is_group=0,
+        ).insert().name
         self.customer = self.make_customer("Customer")
         self.officer = self.make_user("officer", [recovery.OFFICER_ROLE, "Accounts User"])
         self.other_officer = self.make_user("other", [recovery.OFFICER_ROLE, "Accounts User"])
@@ -68,8 +76,8 @@ class RuntimeAcceptance(unittest.TestCase):
     def make_customer(self, suffix, disabled=0):
         return frappe.get_doc(
             doctype="Customer", customer_name=f"Runtime {self.token} {suffix}",
-            customer_type="Company", customer_group="All Customer Groups",
-            territory="All Territories", disabled=disabled,
+            customer_type="Company", customer_group=self.customer_group,
+            territory=self.territory, disabled=disabled,
         ).insert().name
 
     def make_user(self, suffix, roles):
@@ -92,7 +100,7 @@ class RuntimeAcceptance(unittest.TestCase):
         customer = customer or self.customer
         item = frappe.get_doc(
             doctype="Item", item_code=f"Runtime Service {uuid4().hex[:10]}",
-            item_name="Runtime acceptance service", item_group="All Item Groups",
+            item_name="Runtime acceptance service", item_group="Services",
             stock_uom="Nos", is_stock_item=0,
         ).insert()
         receivable = frappe.db.get_value("Account", {
