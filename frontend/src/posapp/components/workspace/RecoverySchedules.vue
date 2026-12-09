@@ -4,7 +4,7 @@
 		<v-alert v-if="message" :type="failed ? 'error' : 'success'" variant="tonal">{{ message }}</v-alert>
 		<v-list density="compact" bg-color="transparent">
 			<v-list-item v-for="row in schedules" :key="row.name" :title="row.purpose"
-				:subtitle="[translate(row.frequency), row.amount + ' ' + row.currency, row.starts_on,
+				:subtitle="[scheduleFrequency(row), row.amount + ' ' + row.currency, row.starts_on,
 					row.stopped ? translate('Stopped') : row.ends_on].filter(Boolean).join(' · ')"
 				:active="selected === row.name" :disabled="busy" @click="choose(row.name)" />
 		</v-list>
@@ -44,6 +44,7 @@ interface Schedule {
 	currency: string;
 	amount: number;
 	frequency: string;
+	interval_months?: number | null;
 	starts_on: string;
 	ends_on: string | null;
 	stopped: boolean | number;
@@ -68,6 +69,13 @@ const startsOn = ref("");
 const endsOn = ref("");
 const through = ref("");
 const stopReason = ref("");
+
+function scheduleFrequency(row: Schedule) {
+	const months = row.interval_months ?? 1;
+	return row.frequency === "Monthly" && months > 1
+		? translate("Every {0} months").replace("{0}", String(months))
+		: translate(row.frequency);
+}
 
 function choose(name: string) {
 	selected.value = name;

@@ -13,6 +13,7 @@
   "ends_on",
   "frequency",
   "interval_days",
+  "interval_months",
   "next_index",
   "stopped",
   "stop_reason",
@@ -87,6 +88,13 @@
    "fieldname": "stop_reason",
    "fieldtype": "Small Text",
    "label": "Stop Reason"
+  },
+  {
+   "fieldname": "interval_months",
+   "fieldtype": "Int",
+   "label": "Monthly Interval",
+   "default": "1",
+   "read_only": 1
   },
   {
    "fieldname": "next_due_date",

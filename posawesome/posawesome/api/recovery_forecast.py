@@ -59,7 +59,7 @@ def _forecast(accounts, as_of, through):
     )
     schedules = frappe.get_all(
         SCHEDULE, filters={"account": ("in", accounts), "stopped": 0, "starts_on": ("<=", through)},
-        fields=["currency", "amount", "starts_on", "ends_on", "frequency", "interval_days", "next_index"],
+        fields=["currency", "amount", "starts_on", "ends_on", "frequency", "interval_days", "interval_months", "next_index"],
         limit_page_length=0,
     )
     totals = {}
@@ -79,6 +79,7 @@ def _forecast(accounts, as_of, through):
         ends = min(through, getdate(row.ends_on)) if row.ends_on else through
         for due in occurrences_between(
             getdate(row.starts_on), row.frequency, row.interval_days, row.next_index or 0, as_of, ends,
+            interval_months=getattr(row, "interval_months", None) or 1,
         ):
             bucket(due, row.currency)["recurring"] += Decimal(str(row.amount))
     return {

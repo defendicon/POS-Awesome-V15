@@ -10,6 +10,15 @@ from posawesome.posawesome.api.recovery import ACCOUNT, SCHEDULE, SETTINGS, _aut
 
 BATCH_SIZE = 20
 MAX_LEAD_DAYS = 30
+CUSTOMER_ELIGIBILITY_SQL = """
+and (coalesce(settings.exclude_internal_customers, 0) = 0
+     or coalesce(customer.is_internal_customer, 0) = 0)
+and locate(concat(char(10), customer.name, char(10)),
+           concat(char(10), coalesce(settings.excluded_customers, ''), char(10))) = 0
+and (coalesce(customer.customer_group, '') = ''
+     or locate(concat(char(10), customer.customer_group, char(10)),
+               concat(char(10), coalesce(settings.excluded_customer_groups, ''), char(10))) = 0)
+"""
 
 
 @frappe.whitelist()
@@ -58,6 +67,7 @@ def generate_due_commitments():
         inner join `tabCustomer` customer on customer.name = account.customer
         where settings.enabled = 1 and settings.auto_generate_commitments = 1
           and customer.disabled = 0 and schedule.stopped = 0
+          {CUSTOMER_ELIGIBILITY_SQL}
           and coalesce(schedule.next_due_date, schedule.starts_on)
               <= date_add(%(as_of)s, interval settings.generation_lead_days day)
           and (schedule.ends_on is null
@@ -79,10 +89,13 @@ def generate_due_commitments():
 def _generate_candidate(candidate, as_of):
     account = frappe.get_doc(ACCOUNT, candidate.account, for_update=True)
     settings = frappe.db.get_value(
-        SETTINGS, account.company, ["enabled", "auto_generate_commitments", "generation_lead_days"],
+        SETTINGS, account.company, ["enabled", "auto_generate_commitments", "generation_lead_days",
+                                    "exclude_internal_customers", "excluded_customers", "excluded_customer_groups"],
         as_dict=True, for_update=True,
     )
     if not settings or not settings.enabled or not settings.auto_generate_commitments:
+        return 0
+    if not _customer_eligible(account.customer, settings):
         return 0
     schedule = frappe.get_doc(SCHEDULE, candidate.name, for_update=True)
     if schedule.account != account.name:
@@ -104,6 +117,7 @@ def refresh_follow_up_reminders():
         inner join `tabCustomer` customer on customer.name = account.customer
         where settings.enabled = 1 and settings.enable_follow_up_reminders = 1
           and customer.disabled = 0 and account.next_follow_up is not null
+          {CUSTOMER_ELIGIBILITY_SQL}
           and account.next_follow_up <= date_add(%(as_of)s, interval settings.reminder_lead_days day)
           and (account.reminder_for_date is null or account.reminder_for_date != account.next_follow_up)
         order by account.next_follow_up, account.name
@@ -115,7 +129,8 @@ def refresh_follow_up_reminders():
     for candidate in candidates:
         account = frappe.get_doc(ACCOUNT, candidate.name, for_update=True)
         settings = frappe.db.get_value(
-            SETTINGS, account.company, ["enabled", "enable_follow_up_reminders", "reminder_lead_days"],
+            SETTINGS, account.company, ["enabled", "enable_follow_up_reminders", "reminder_lead_days",
+                                        "exclude_internal_customers", "excluded_customers", "excluded_customer_groups"],
             as_dict=True, for_update=True,
         )
         if _mark_follow_up_reminder(account, settings, as_of):
@@ -127,9 +142,23 @@ def refresh_follow_up_reminders():
 def _mark_follow_up_reminder(account, settings, as_of):
     if not settings or not settings.enabled or not settings.enable_follow_up_reminders or not account.next_follow_up:
         return False
+    if not _customer_eligible(account.customer, settings):
+        return False
     due = getdate(account.next_follow_up)
     if (account.reminder_for_date and getdate(account.reminder_for_date) == due
             or due > as_of + timedelta(days=settings.reminder_lead_days or 0)):
         return False
     frappe.db.set_value(ACCOUNT, account.name, "reminder_for_date", due, update_modified=False)
     return True
+
+
+def _customer_eligible(customer_name, settings):
+    customer = frappe.db.get_value(
+        "Customer", customer_name, ["disabled", "is_internal_customer", "customer_group"], as_dict=True,
+    )
+    return bool(
+        customer and not customer.disabled
+        and not (settings.exclude_internal_customers and customer.is_internal_customer)
+        and customer_name not in (settings.excluded_customers or "").splitlines()
+        and customer.customer_group not in (settings.excluded_customer_groups or "").splitlines()
+    )

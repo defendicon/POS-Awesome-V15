@@ -38,6 +38,18 @@ class TestNativeRecovery(unittest.TestCase):
             self.module.set_company_settings("Company A", 1)
         self.frappe.new_doc.assert_not_called()
 
+    def test_settings_creation_locks_company_before_checking_for_settings(self):
+        self.roles.return_value = {"System Manager"}
+        self.frappe.db.get_value.return_value = None
+        self.frappe.new_doc.return_value.follow_up_outcomes = ""
+        self.module.set_company_settings("Company A", 1)
+        calls = self.frappe.mock_calls
+        company_lock = calls.index(unittest.mock.call.get_doc("Company", "Company A", for_update=True))
+        settings_check = calls.index(
+            unittest.mock.call.db.get_value(self.module.SETTINGS, "Company A", "name", for_update=True),
+        )
+        self.assertLess(company_lock, settings_check)
+
     def test_officer_cannot_read_another_officers_account_history(self):
         account = SimpleNamespace(company="Company A", officer="other")
         self.frappe.get_doc.side_effect = [account, Mock()]
@@ -675,21 +687,28 @@ class TestNativeRecovery(unittest.TestCase):
         }):
             spec.loader.exec_module(module)
         self.frappe.db.sql.return_value = [
-            SimpleNamespace(name="SKIPPED", account="OFF"), SimpleNamespace(name="SCHEDULE", account="ON"),
+            SimpleNamespace(name="SKIPPED", account="OFF"),
+            SimpleNamespace(name="EXCLUDED-SCHEDULE", account="EXCLUDED"),
+            SimpleNamespace(name="SCHEDULE", account="ON"),
         ]
         off = SimpleNamespace(name="OFF", company="Company Off")
-        on = SimpleNamespace(name="ON", company="Company On")
+        excluded = SimpleNamespace(name="EXCLUDED", company="Company On", customer="CUSTOMER-EXCLUDED")
+        on = SimpleNamespace(name="ON", company="Company On", customer="CUSTOMER")
         schedule = SimpleNamespace(account="ON")
-        self.frappe.get_doc.side_effect = [off, on, schedule]
+        self.frappe.get_doc.side_effect = [off, excluded, on, schedule]
+        settings = SimpleNamespace(enabled=1, auto_generate_commitments=1, generation_lead_days=2,
+                                   exclude_internal_customers=0, excluded_customers="CUSTOMER-EXCLUDED",
+                                   excluded_customer_groups="")
+        customer = SimpleNamespace(disabled=0, is_internal_customer=0, customer_group="GROUP")
         self.frappe.db.get_value.side_effect = [
             SimpleNamespace(enabled=1, auto_generate_commitments=0),
-            SimpleNamespace(enabled=1, auto_generate_commitments=1, generation_lead_days=2),
+            settings, customer, settings, customer,
         ]
         with patch.object(module, "_generate_locked_schedule", return_value={"commitments": ["PROMISE"]}) as generate:
             self.assertEqual(module.generate_due_commitments(), 1)
         generate.assert_called_once_with(on, schedule, date(2026, 12, 10))
-        self.assertTrue(self.frappe.db.get_value.call_args.kwargs["for_update"])
-        self.assertEqual(self.frappe.db.commit.call_count, 2)
+        self.assertTrue(self.frappe.db.get_value.call_args_list[-2].kwargs["for_update"])
+        self.assertEqual(self.frappe.db.commit.call_count, 3)
 
     def test_follow_up_reminder_marks_only_once_per_follow_up_date(self):
         spec = importlib.util.spec_from_file_location(
@@ -702,9 +721,20 @@ class TestNativeRecovery(unittest.TestCase):
             "posawesome.posawesome.api.recovery": self.module,
         }):
             spec.loader.exec_module(module)
-        account = SimpleNamespace(name="ACCOUNT", next_follow_up=date(2026, 12, 10), reminder_for_date=None)
-        settings = SimpleNamespace(enabled=1, enable_follow_up_reminders=1, reminder_lead_days=2)
+        account = SimpleNamespace(name="ACCOUNT", customer="CUSTOMER",
+                                  next_follow_up=date(2026, 12, 10), reminder_for_date=None)
+        settings = SimpleNamespace(enabled=1, enable_follow_up_reminders=1, reminder_lead_days=2,
+                                   exclude_internal_customers=0, excluded_customers="", excluded_customer_groups="")
+        self.frappe.db.get_value.return_value = SimpleNamespace(
+            disabled=0, is_internal_customer=0, customer_group="GROUP",
+        )
         self.assertFalse(module._mark_follow_up_reminder(account, settings, date(2026, 12, 7)))
+        settings.excluded_customers = "OTHER\nCUSTOMER"
+        self.assertFalse(module._mark_follow_up_reminder(account, settings, date(2026, 12, 8)))
+        settings.excluded_customers = ""
+        settings.excluded_customer_groups = "GROUP"
+        self.assertFalse(module._mark_follow_up_reminder(account, settings, date(2026, 12, 8)))
+        settings.excluded_customer_groups = ""
         self.assertTrue(module._mark_follow_up_reminder(account, settings, date(2026, 12, 8)))
         account.reminder_for_date = account.next_follow_up
         self.assertFalse(module._mark_follow_up_reminder(account, settings, date(2026, 12, 9)))

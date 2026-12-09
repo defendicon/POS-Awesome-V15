@@ -16,7 +16,7 @@
 				</form>
 				<v-list density="compact">
 					<v-list-item v-for="event in state.events" :key="event.name"
-						:title="`${event.previous_officer} → ${event.officer}`"
+						:title="`${event.previous_officer || translate('Unassigned')} → ${event.officer}`"
 						:subtitle="[event.creation, event.owner, event.reason].join(' · ')" />
 				</v-list>
 				<v-btn v-if="more" :loading="loading" variant="text" @click="load(true)">{{ translate("More history") }}</v-btn>
@@ -33,7 +33,7 @@ import { translate } from "../../utils/translate";
 interface AssignmentHistory {
 	officer: string;
 	enabled: boolean;
-	events: { name: string; previous_officer: string; officer: string; creation: string; owner: string; reason: string }[];
+	events: { name: string; previous_officer: string | null; officer: string; creation: string; owner: string; reason: string }[];
 }
 const props = defineProps<{ account: string; company: string; manager: boolean; online: boolean }>();
 const emit = defineEmits<{ assigned: [officer: string] }>();

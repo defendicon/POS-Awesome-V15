@@ -1,6 +1,6 @@
 # Unified Business Workspace roadmap
 
-Follow OWNER_SCOPE.md sequentially. Phases 1–7 are synchronized. The Phase 8 source milestone awaits supervisor synchronization.
+Follow OWNER_SCOPE.md sequentially. Phases 1–8 are synchronized. Phase 9 migration and release verification are underway.
 The owner-approved continuation policy in OWNER_SCOPE.md governs verification deferrals.
 
 | Phase | Deliverables | Status |
@@ -12,8 +12,8 @@ The owner-approved continuation policy in OWNER_SCOPE.md governs verification de
 | 5 | Operational Recovery Center, queues/detail/inline follow-up/promises/payments/ledger/history/reminders/Save & Next | Complete — source milestone synchronized. Isolated checks remain registered |
 | 6 | Advanced assignments, targets/performance, forecasting/snapshots, optional automation and reports | Complete — source milestone synchronized. Isolated checks remain registered |
 | 7 | Inventory/Parties workspaces and missing approved purchase/inventory workflows | Complete — source milestone synchronized. Isolated checks remain registered |
-| 8 | Search/keyboard/quick actions/favorites/recent/drafts; measured performance and responsive improvements | Source milestone verified with focused checks. Isolated checks remain registered |
-| 9 | Optional legacy migration, isolated regression/security/accounting/offline tests, v15/v16 verification, final documentation/release readiness | Pending |
+| 8 | Search/keyboard/quick actions/favorites/recent/drafts; measured performance and responsive improvements | Complete — source milestone synchronized. Isolated checks remain registered |
+| 9 | Optional legacy migration, isolated regression/security/accounting/offline tests, v15/v16 verification, final documentation/release readiness | In progress — isolated acceptance pending |
 
 A completed phase requires working backend/UI, authorization, focused functional and regression
 available checks, no unresolved critical functional defects, accurate applicable docs, commit and verified remote synchronization,

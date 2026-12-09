@@ -23,8 +23,7 @@
    "fieldname": "previous_officer",
    "fieldtype": "Link",
    "label": "Previous Officer",
-   "options": "User",
-   "reqd": 1
+   "options": "User"
   },
   {
    "fieldname": "officer",

@@ -109,7 +109,9 @@ def set_company_settings(
         or any(not isinstance(name, str) or name not in OUTCOMES for name in follow_up_outcomes)
     ):
         frappe.throw(_("Select valid follow-up outcomes."))
-    if frappe.db.exists(SETTINGS, company):
+    # Share the company lock with migration even when the settings row does not exist yet.
+    frappe.get_doc("Company", company, for_update=True)
+    if frappe.db.get_value(SETTINGS, company, "name", for_update=True):
         settings = frappe.get_doc(SETTINGS, company, for_update=True)
     else:
         settings = frappe.new_doc(SETTINGS)
@@ -132,12 +134,7 @@ def set_company_settings(
     ):
         if exclusions is None:
             continue
-        if not isinstance(exclusions, str):
-            frappe.throw(_("Enter one exclusion per line."))
-        names = list(dict.fromkeys(name.strip() for name in exclusions.splitlines() if name.strip()))
-        for name in names:
-            frappe.get_doc(doctype, name).check_permission("read")
-        settings.set(field, "\n".join(names))
+        settings.set(field, _normalize_exclusions(doctype, exclusions))
     if match_single_invoice_receipts is not None:
         if str(match_single_invoice_receipts) not in {"0", "1"}:
             frappe.throw(_("Recovery settings flags must be 0 or 1."))
@@ -180,6 +177,10 @@ def _validate_officer(company, customer, officer):
         frappe.throw(_("The officer must have access to this company and customer."), frappe.PermissionError)
 
 
+def _account_key(company, customer):
+    return sha256(json.dumps([company, customer]).encode()).hexdigest()
+
+
 @frappe.whitelist(methods=["POST"])
 def enroll_customer(company, customer, officer=None, priority=None):
     user, manager = _authorize(company)
@@ -200,7 +201,7 @@ def enroll_customer(company, customer, officer=None, priority=None):
     priority = priority or settings.default_priority or "Normal"
     if priority not in PRIORITIES:
         frappe.throw(_("Select a valid recovery priority."))
-    account_key = sha256(json.dumps([company, customer]).encode()).hexdigest()
+    account_key = _account_key(company, customer)
     existing = frappe.db.get_value(ACCOUNT, {"account_key": account_key}, "name", for_update=True)
     if existing:
         return {"account": _account(existing).name}
@@ -209,6 +210,15 @@ def enroll_customer(company, customer, officer=None, priority=None):
         priority=priority, account_key=account_key,
     ).insert(ignore_permissions=True)
     return {"account": account.name}
+
+
+def _normalize_exclusions(doctype, exclusions):
+    if not isinstance(exclusions, str):
+        frappe.throw(_("Enter one exclusion per line."))
+    names = list(dict.fromkeys(name.strip() for name in exclusions.splitlines() if name.strip()))
+    for name in names:
+        frappe.get_doc(doctype, name).check_permission("read")
+    return "\n".join(names)
 
 
 def _follow_up_fields(outcome, remarks, next_follow_up):
@@ -429,7 +439,8 @@ def _generate_locked_schedule(account, schedule, through):
         return {"commitments": [], "has_more": False}
     starts_on = getdate(schedule.starts_on)
     index = schedule.next_index or 0
-    due = occurrence_date(starts_on, schedule.frequency, schedule.interval_days, index)
+    due = occurrence_date(starts_on, schedule.frequency, schedule.interval_days, index,
+                          interval_months=getattr(schedule, "interval_months", None) or 1)
     names = []
     while due <= through and len(names) < 31:
         doc = frappe.get_doc(
@@ -439,7 +450,8 @@ def _generate_locked_schedule(account, schedule, through):
         ).insert(ignore_permissions=True)
         names.append(doc.name)
         index += 1
-        due = occurrence_date(starts_on, schedule.frequency, schedule.interval_days, index)
+        due = occurrence_date(starts_on, schedule.frequency, schedule.interval_days, index,
+                          interval_months=getattr(schedule, "interval_months", None) or 1)
     if names or not schedule.get("next_due_date"):
         schedule.next_index = index
         schedule.next_due_date = due
@@ -463,7 +475,7 @@ def list_schedules(account, start=0):
     return frappe.get_all(
         SCHEDULE, filters={"account": account.name},
         fields=["name", "purpose", "currency", "amount", "starts_on", "ends_on",
-                "frequency", "interval_days", "stopped", "stop_reason"],
+                "frequency", "interval_days", "interval_months", "stopped", "stop_reason"],
         order_by="creation desc, name desc", start=max(0, int(start)), page_length=50,
     )
 
