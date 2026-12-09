@@ -115,7 +115,31 @@ test("opens the POS in a fresh tab and reloads with the network offline", async 
 		await online.reload();
 		await expect(online.getByRole("heading", { name: "POS ready" })).toBeVisible();
 		await expectCorrectIcon(online);
+		console.log("[CACHE SHELL CHECK]", await online.evaluate(async () => {
+			const keys = await caches.keys();
+			return Promise.all(keys.map(async (key) => {
+				const cache = await caches.open(key);
+				const response = await cache.match("/app/posapp");
+				const html = response ? await response.text() : "";
+				return {
+					key,
+					shellExists: Boolean(response),
+					hasMetadata: html.includes("posa-offline-desk-docs"),
+					hasBootScript: html.includes("offline-desk-boot.js"),
+					contentType: response?.headers.get("content-type"),
+				};
+			}));
+		}));
+
 		const response = await offline.goto(origin + "/app/posapp/pos");
+
+		const responseHtml = await response?.text() ?? "";
+
+		console.log("[NAVIGATION SHELL CHECK]", {
+			hasMetadata: responseHtml.includes("posa-offline-desk-docs"),
+			hasBootScript: responseHtml.includes("offline-desk-boot.js"),
+			responseUrl: response?.url(),
+		});
 		expect(response?.fromServiceWorker()).toBe(true);
 		await expect(offline).toHaveURL(origin + "/desk/posapp/pos");
 
