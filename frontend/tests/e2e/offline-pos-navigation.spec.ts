@@ -88,6 +88,22 @@ test("opens the POS in a fresh tab and reloads with the network offline", async 
 			await navigator.serviceWorker.ready;
 		});
 		await expect.poll(() => online.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+		// Stop the fixture server so Service Worker network requests
+		// cannot succeed even outside page-level offline emulation.
+		await new Promise<void>((resolve, reject) => {
+			server.close((error) => {
+				if (error) reject(error);
+				else resolve();
+			});
+			server.closeAllConnections();
+		});
+
+		console.log("[NETWORK ISOLATION]", {
+			serverListening: server.listening,
+		});
+
+		expect(server.listening).toBe(false);
+
 		await context.setOffline(true);
 		const offline = await context.newPage();
 
@@ -160,6 +176,6 @@ test("opens the POS in a fresh tab and reloads with the network offline", async 
 		await expectCorrectIcon(offline);
 	} finally {
 		await browser.close();
-		server.close();
+		if (server.listening) server.close();
 	}
 });

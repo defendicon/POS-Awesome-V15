@@ -609,9 +609,7 @@ self.addEventListener("fetch", (event) => {
 		event.respondWith(
 			(async () => {
 				try {
-					// Bypass the HTTP cache so an unprepared Desk response
-					// cannot bypass the prepared offline shell fallback.
-					const response = await fetch(request, { cache: "no-store" });
+					const response = await fetch(request);
 					// A navigation redirect is opaque here. Let the browser handle it.
 					if (response.status === 401 || response.status === 403) {
 						await clearCachedDeskShells().catch((error) => {
