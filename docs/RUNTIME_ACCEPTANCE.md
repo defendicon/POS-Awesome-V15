@@ -64,5 +64,11 @@ Native invoices and receipts submitted, exposing v16's rejection of SQL aggregat
 strings in permission-aware queries. Recovery balances, remaining commitments,
 queue receipt metrics and target totals now share a v15/v16 aggregate-field helper.
 The migration fixture also now supplies its required historical allocation reason.
+At `e72c661c`, five of six v16 scenarios passed, including native accounting,
+cancellation-hook reversal and assignment/forecast/report totals. Migration apply
+and replay completed; the reconciliation assertion compared decimal strings
+literally (`200` versus `200.0`). v15 produced the same five passes and assertion.
+The test now compares decimal amounts by currency and creates its extra rollback
+customer under the Administrator fixture session before returning to the manager.
 Corrected isolated execution is PENDING. Local guarded syntax validation passed;
 no local database tests or full baseline checks were run.

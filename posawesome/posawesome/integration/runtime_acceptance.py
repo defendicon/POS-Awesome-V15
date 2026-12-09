@@ -10,6 +10,7 @@ import json
 import os
 import unittest
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -453,7 +454,13 @@ class RuntimeAcceptance(unittest.TestCase):
         self.assertTrue(all(row["action"] == "exists" for row in replay["records"]))
         self.assertEqual(self.recovery_state(), replay_before)
         reconciled = migration.reconcile_legacy_export(manifest)
-        self.assertEqual(reconciled["manifest"], reconciled["persisted"])
+
+        def currency_totals(rows):
+            return {row["currency"]: tuple(Decimal(row[field]) for field in
+                                           ("promised", "received", "active_allocated"))
+                    for row in rows}
+
+        self.assertEqual(currency_totals(reconciled["manifest"]), currency_totals(reconciled["persisted"]))
         for field, value in reconciled.items():
             if field.startswith("different_") or field.startswith("unlisted_") or field == "allocation_currency_mismatches":
                 self.assertFalse(value, field)
@@ -469,7 +476,9 @@ class RuntimeAcceptance(unittest.TestCase):
         self.assertEqual(self.recovery_state(), replay_before)
         # Reject a target insert in MariaDB after earlier planned inserts. This
         # exercises real savepoint rollback, including the new account and mapping.
+        frappe.set_user("Administrator")
         rollback_customer = self.make_customer("Rollback")
+        frappe.set_user(self.manager)
         broken = {"version": 1, "source": "rollback-export", "company": self.company,
                   "accounts": [dict(name="rollback-account", company=self.company,
                                     customer=rollback_customer, assigned_user=self.officer)],

@@ -8,6 +8,8 @@ on:
       - '.github/workflows/runtime-acceptance.yml'
       - 'posawesome/posawesome/integration/**'
       - 'posawesome/posawesome/api/recovery*.py'
+      - 'posawesome/posawesome/api/query_fields.py'
+      - 'posawesome/recovery_permissions.py'
       - 'posawesome/posawesome/doctype/posa_recovery*/**'
       - 'posawesome/hooks.py'
 
