@@ -95,6 +95,10 @@ jobs:
           bench get-app "$GITHUB_WORKSPACE"
           bench --site example.com install-app posawesome
 
+      - name: Native Payment Recovery regression tests
+        run: |
+          python -m unittest discover -v -s posawesome/posawesome/api -p "test_recovery*.py"
+
       - name: POS Awesome backend unit smoke
         run: |
           python -m unittest discover -s posawesome/posawesome/api -p "test_offline_sync_*.py"
