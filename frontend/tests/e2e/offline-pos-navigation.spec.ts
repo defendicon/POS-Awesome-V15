@@ -90,6 +90,22 @@ test("opens the POS in a fresh tab and reloads with the network offline", async 
 		await expect.poll(() => online.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 		await context.setOffline(true);
 		const offline = await context.newPage();
+
+		offline.on("pageerror", (error) => {
+			console.log("[OFFLINE PAGE ERROR]", error.message);
+		});
+
+		offline.on("console", (message) => {
+			console.log("[OFFLINE CONSOLE]", message.type(), message.text());
+		});
+
+		offline.on("requestfailed", (request) => {
+			console.log("[OFFLINE REQUEST FAILED]", request.url(), request.failure());
+		});
+
+		offline.on("response", (response) => {
+			console.log("[OFFLINE RESPONSE]", response.status(), response.url(), response.fromServiceWorker());
+		});
 		const expectCorrectIcon = async (page: typeof offline) => {
 			expect(await page.evaluate(() => document.characterSet)).toBe("UTF-8");
 			await expect.poll(() => page.locator("#icon").evaluate(
@@ -102,6 +118,17 @@ test("opens the POS in a fresh tab and reloads with the network offline", async 
 		const response = await offline.goto(origin + "/app/posapp/pos");
 		expect(response?.fromServiceWorker()).toBe(true);
 		await expect(offline).toHaveURL(origin + "/desk/posapp/pos");
+
+		console.log("[OFFLINE DOCUMENT]", await offline.evaluate(async () => ({
+			url: location.href,
+			online: navigator.onLine,
+			controlled: Boolean(navigator.serviceWorker.controller),
+			readyState: document.readyState,
+			heading: document.querySelector("h1")?.textContent,
+			startupMetadata: Boolean(document.getElementById("posa-offline-desk-docs")),
+			scripts: Array.from(document.scripts).map(script => script.src),
+			caches: await caches.keys(),
+		})));
 		await expect(offline.getByRole("heading", { name: "POS ready" })).toBeVisible();
 		await expectCorrectIcon(offline);
 		await offline.reload();
