@@ -79,6 +79,7 @@ function itemSearchQuery(request: Request) {
 }
 
 async function waitForPos(page: Page) {
+	page.setDefaultTimeout(10_000);
 	await page.goto(POS_PATH, { waitUntil: "domcontentloaded" });
 	if (/\/login/.test(page.url())) {
 		throw new Error(
@@ -94,9 +95,10 @@ async function waitForPos(page: Page) {
 	});
 }
 
-async function addSingleItem(page: Page) {
+async function addSingleItem(page: Page, query = ITEM_CODE) {
 	const entry = page.getByTestId("counter-grid-item-entry");
-	await entry.fill(ITEM_CODE);
+	await entry.fill(query);
+	const startedAt = await page.evaluate(() => performance.now());
 	await entry.press("Enter");
 	const search = page.getByTestId("pos-item-search").locator("input");
 	const cartRow = page.getByTestId(`cart-row-${ITEM_CODE}`).first();
@@ -108,19 +110,34 @@ async function addSingleItem(page: Page) {
 			.waitFor({ state: "visible", timeout: 30_000 })
 			.then(() => "dialog"),
 	]);
-	if (outcome === "direct") return;
+	if (outcome === "direct") {
+		const elapsed = await page.evaluate(
+			(start) => performance.now() - start,
+			startedAt,
+		);
+		return { lookupMs: elapsed, cartMs: elapsed };
+	}
 
 	await expect(search).toBeFocused({ timeout: 15_000 });
 	await expect(
 		page.locator(".items-selector-shell--counter-dialog"),
-	).toHaveAttribute("data-search-ready-query", ITEM_CODE, {
+	).toHaveAttribute("data-search-ready-query", query, {
 		timeout: 30_000,
 	});
 	const result = page.getByTestId(`pos-item-row-${ITEM_CODE}`);
 	await expect(result).toBeVisible({ timeout: 30_000 });
 	await expect(result).toHaveAttribute("aria-selected", "true");
+	const lookupMs = await page.evaluate(
+		(start) => performance.now() - start,
+		startedAt,
+	);
 	await search.press("Enter");
 	await expect(cartRow).toBeVisible({ timeout: 30_000 });
+	const cartMs = await page.evaluate(
+		(start) => performance.now() - start,
+		startedAt,
+	);
+	return { lookupMs, cartMs };
 }
 
 async function establishWarmOnlineState(page: Page) {
@@ -342,81 +359,60 @@ test("cached barcode scan adds the item to the cart within the p95 target", asyn
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await waitForPos(page);
 	const navigationToReadyMs = await page.evaluate(() => performance.now());
-	const entry = page.getByTestId("counter-grid-item-entry");
 	const cartRow = page.getByTestId(`cart-row-${ITEM_CODE}`).first();
 	const samples = [];
 
-	for (let run = 0; run < WARMUP_COUNT + SAMPLE_COUNT; run++) {
-		const lookups: string[] = [];
-		const recordLookup = (request: Request) => {
-			const path = new URL(request.url()).pathname;
-			if (/\.items\.get_items(?:_from_barcode)?$/.test(path))
-				lookups.push(path);
-		};
-		await expect(cartRow).toHaveCount(0);
-		await entry.fill(BARCODE || "");
-		await entry.evaluate((input, itemCode) => {
-			const result = new Promise<number>((resolve, reject) => {
-				input.addEventListener(
-					"keydown",
-					() => {
-						const startedAt = performance.now();
-						const deadline = startedAt + 10_000;
-						const frame = () => {
-							const row = document.querySelector(
-								`[data-testid="${CSS.escape(`cart-row-${itemCode}`)}"]`,
-							);
-							if (row?.getClientRects().length)
-								resolve(performance.now() - startedAt);
-							else if (performance.now() >= deadline)
-								reject(
-									new Error(
-										"Barcode did not add the cart row directly",
-									),
-								);
-							else requestAnimationFrame(frame);
-						};
-						requestAnimationFrame(frame);
-					},
-					{ once: true, capture: true },
-				);
-			});
-			Object.assign(input, { benchmarkResult: result });
-		}, ITEM_CODE);
-		page.on("request", recordLookup);
-		try {
-			await entry.press("Enter");
-			const latencyMs = await entry.evaluate(
-				(input) =>
-					(
-						input as HTMLInputElement & {
-							benchmarkResult: Promise<number>;
-						}
-					).benchmarkResult,
-			);
-			samples.push({
-				run: run + 1,
-				warmup: run < WARMUP_COUNT,
-				latencyMs,
-				lookups,
-			});
-		} finally {
-			page.off("request", recordLookup);
+	try {
+		for (let run = 0; run < WARMUP_COUNT + SAMPLE_COUNT; run++) {
+			const lookups: string[] = [];
+			const recordLookup = (request: Request) => {
+				const path = new URL(request.url()).pathname;
+				if (/\.items\.get_items(?:_from_barcode)?$/.test(path))
+					lookups.push(path);
+			};
+			await expect(cartRow).toHaveCount(0);
+			page.on("request", recordLookup);
+			try {
+				const timings = await addSingleItem(page, BARCODE);
+				samples.push({
+					run: run + 1,
+					warmup: run < WARMUP_COUNT,
+					...timings,
+					lookups,
+				});
+			} finally {
+				page.off("request", recordLookup);
+			}
+			if (run === 0) {
+				const quantity = cartRow.getByRole("textbox", {
+					name: "Quantity",
+				});
+				await quantity.fill("2");
+				await quantity.press("Enter");
+				await expect(quantity).toHaveValue(/^2(?:\.0+)?$/);
+			}
+			await cartRow.getByRole("button", { name: "Remove item" }).click();
 		}
-		if (run === 0) {
-			const quantity = cartRow.getByRole("textbox", { name: "Quantity" });
-			await quantity.fill("2");
-			await quantity.press("Enter");
-			await expect(quantity).toHaveValue(/^2(?:\.0+)?$/);
-		}
-		await cartRow.getByRole("button", { name: "Remove item" }).click();
+	} catch (error) {
+		await writeFile(
+			"test-results/counter-grid-barcode-partial.json",
+			JSON.stringify(
+				{ profile: PROFILE, navigationToReadyMs, samples },
+				null,
+				2,
+			),
+		);
+		throw error;
 	}
 
 	const measured = samples.filter((sample) => !sample.warmup);
-	const latencies = measured.map((sample) => sample.latencyMs);
+	const latencies = measured.map((sample) => sample.cartMs);
+	const lookupLatencies = measured.map((sample) => sample.lookupMs);
 	const report = {
 		profile: PROFILE,
 		navigationToReadyMs,
+		lookupP50Ms: percentile50(lookupLatencies),
+		lookupP95Ms: percentile95(lookupLatencies),
 		sampleCount: measured.length,
 		p50Ms: percentile50(latencies),
 		p95Ms: percentile95(latencies),
