@@ -88,6 +88,12 @@ test("opens the POS in a fresh tab and reloads with the network offline", async 
 			await navigator.serviceWorker.ready;
 		});
 		await expect.poll(() => online.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+		// Chromium can still reach the origin from a service worker during a
+		// fresh-tab navigation, even when Playwright emulates an offline context.
+		await new Promise<void>((resolve, reject) => {
+			server.close((error) => (error ? reject(error) : resolve()));
+			server.closeAllConnections();
+		});
 		await context.setOffline(true);
 		const offline = await context.newPage();
 		const expectCorrectIcon = async (page: typeof offline) => {
@@ -109,6 +115,6 @@ test("opens the POS in a fresh tab and reloads with the network offline", async 
 		await expectCorrectIcon(offline);
 	} finally {
 		await browser.close();
-		server.close();
+		if (server.listening) server.close();
 	}
 });
