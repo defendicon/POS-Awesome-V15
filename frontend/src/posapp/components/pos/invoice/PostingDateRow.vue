@@ -55,7 +55,7 @@
 
 			<!-- Customer Balance -->
 			<v-col
-				v-if="pos_profile?.posa_allow_change_posting_date && showBalance"
+				v-if="showBalance && (pos_profile?.posa_allow_change_posting_date || showStandaloneBalance)"
 				cols="12"
 				:sm="showPriceList ? 12 : 6"
 				:md="showPriceList ? 4 : 7"
@@ -121,6 +121,7 @@ import type { POSProfile } from "../../../types/models";
 
 interface Props {
 	compact?: boolean;
+	showStandaloneBalance?: boolean;
 	pos_profile: POSProfile | Record<string, any>;
 	posting_date_display?: string;
 	customer_balance?: number | null;

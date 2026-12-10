@@ -53,6 +53,19 @@ const mountBalance = (balance: any, loading = false, show = true, extra: Record<
 };
 
 describe("PostingDateRow customer balance", () => {
+	it("shows the Counter Grid balance with posting date changes disabled", async () => {
+		const profile = { posa_allow_change_posting_date: 0, posa_show_customer_balance: 1 };
+		const { wrapper } = mountBalance(125.5, false, true, {
+			pos_profile: profile,
+			showStandaloneBalance: true,
+		});
+
+		expect(wrapper.get(".balance-amount").text()).toBe("USD 125.50");
+		expect(wrapper.find(".pos-date-picker").exists()).toBe(false);
+		await wrapper.setProps({ pos_profile: { ...profile, posa_show_customer_balance: 0 } });
+		expect(wrapper.find(".balance-container").exists()).toBe(false);
+	});
+
 	it("keeps customer balance, configured controls and profile visibility in compact presentation", async () => {
 		const { wrapper } = mountBalance(125.5, false, true, { compact: true, showPriceList: true, priceLists: ["Retail", "Wholesale"], priceList: "Retail" });
 		expect(wrapper.get(".balance-amount").text()).toBe("USD 125.50");

@@ -120,11 +120,14 @@
 						>
 							<div class="invoice-section-heading">
 								<h3 class="invoice-section-heading__title">
-									{{ __("Posting and Price List") }}
+									{{ pos_profile?.posa_allow_change_posting_date || showPriceListDropdown
+										? __("Posting and Price List")
+										: __("Customer Account") }}
 								</h3>
 							</div>
 							<PostingDateRow
 								:compact="isRetailPresentation"
+								:show-standalone-balance="isCounterGridPresentation"
 								ref="postingDateComponent"
 								:pos_profile="pos_profile"
 								:posting_date_display="posting_date_display"
@@ -229,6 +232,7 @@
 									:changePriceListRate="change_price_list_rate"
 									:isNegative="isNegative"
 									:counter-grid="isCounterGridPresentation"
+									:customer="customer"
 									@update:expanded="handleExpandedUpdate"
 									@batch-serial-changed="handleBatchSerialChanged"
 									@reorder-items="handleItemReorder"
@@ -549,7 +553,11 @@ export default {
 			return [
 				"customer",
 				...(this.pos_profile?.posa_use_delivery_charges ? ["delivery"] : []),
-				...(this.pos_profile?.posa_allow_change_posting_date || this.showPriceListDropdown ? ["posting"] : []),
+				...(this.pos_profile?.posa_allow_change_posting_date ||
+				this.showPriceListDropdown ||
+				(this.isCounterGridPresentation && this.pos_profile?.posa_show_customer_balance)
+					? ["posting"]
+					: []),
 				...(this.pos_profile?.posa_allow_multi_currency ? ["currency"] : []),
 				"items",
 			];

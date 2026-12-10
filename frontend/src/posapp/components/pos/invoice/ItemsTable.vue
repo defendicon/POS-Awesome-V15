@@ -188,6 +188,7 @@
 		<ItemSalesHistoryModal
 			v-model="itemHistoryDialog"
 			:item="itemHistoryTarget"
+			:rate-customer="counterGrid ? customer : undefined"
 			:pos-profile="pos_profile"
 			:invoice-type="invoiceType"
 			:is-return-invoice="isReturnInvoice"
@@ -300,6 +301,7 @@ interface Props {
 	invoiceType?: string;
 	stock_settings?: any;
 	displayCurrency?: string;
+	customer?: string;
 	formatFloat: (_value: number, _precision?: number | string) => string;
 	formatCurrency: (_value: number, _precision?: number | string) => string;
 	currencySymbol: (_currency?: string) => string;
