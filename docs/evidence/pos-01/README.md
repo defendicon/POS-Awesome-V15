@@ -23,7 +23,7 @@ yarn playwright test tests/e2e/counter-grid-performance.spec.ts --workers=1
 
 The server-search test correlates the visible result with the HTTP request for that query. The barcode test uses the Counter Grid lookup and keyboard selection path. It records time from Enter to the visible lookup result and to the visible cart row, including browser automation overhead, and checks for catalog lookup requests during that interval. Cash submission records UI confirmation and later ERPNext ledger confirmation separately. The cash test cancels its verified submitted invoices after each sample.
 
-## Verification
+## Initial verification
 
 The fixture used Frappe 16.65.0 and ERPNext 16.63.0, Chromium 156 headless at 1280 × 720, local HTTP on loopback, one synthetic USD item at USD 10, 100 units in the profile warehouse, and a one-item cart. Two warm-ups and six measured runs were requested per scenario. The diagnostic run reused one disposable profile and toggled fast-counter caching between the server and barcode attempts. Use separate profiles for the full acceptance matrix.
 
@@ -33,6 +33,14 @@ The fixture used Frappe 16.65.0 and ERPNext 16.63.0, Chromium 156 headless at 12
 - **Backend integration passed.** Scoped search returned the fixture at USD 10 and the ERPNext Bin confirmed 100 units in the profile warehouse. A separate ERPNext Sales Invoice integration submitted USD 10 cash at zero outstanding, verified a USD 10 cash ledger debit and one stock unit issued, then rolled back the transaction.
 - **Unit tests passed.** 22 focused frontend checks for cash movement, offline cash, loader paths and cache key parity, and 21 backend checks for ERPNext compatibility, POS access and write guards.
 - **Build passed.** Type check, production build, Chrome 109 CSS audit, asset manifest verification and the v16 site migration completed.
+
+## Cashier recovery follow-up
+
+- **Live reconnect passed.** Chromium started with connectivity probes unavailable and recorded the offline cashier-list load. After restoring connectivity, the browser received the assigned cashier from the live v16 endpoint without a page reload.
+- **Backend integration passed.** The v16 HTTP cashier roster returned the first-use cashier with PIN length 0 and issued an offline grant for the enrolled fixture cashier. The response contained no framework message modal. Before the fix, the same profile produced two missing-PIN messages.
+- **Cached barcode timing measured.** Six measured runs after two warm-ups on the single-item fixture made zero catalog lookup requests. Lookup p50/p95 was 134.9/238.3 ms. Enter through cart visibility was 210.5/313.6 ms, above the 100 ms p95 target. These timings include browser automation and keyboard selection.
+- **Live cash passed.** Six measured one-item cash sales after two warm-ups. Cashier confirmation p50/p95 was 605.7/1,016.0 ms against the 2,000 ms gate. ERPNext confirmation p50/p95 was 621.3/1,031.6 ms. The cashier flow explicitly closed the payment-method refresh notice before reopening Pay and selected the configured cash tender. All eight invoices were confirmed by request ID and canceled after measurement. Receipt and QZ coverage remain under POS-03.
+- **Unit and build passed.** 46 focused frontend tests and 48 backend tests passed. The production build and Chrome 109 CSS audit also passed. The reconnect tests cover keeping the terminal locked until an offline-verified cashier completes online PIN verification.
 
 ## Roadmap dependencies
 

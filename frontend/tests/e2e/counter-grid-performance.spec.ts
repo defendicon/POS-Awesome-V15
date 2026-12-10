@@ -472,6 +472,7 @@ test("warm one-item cash submission stays below the p95 target", async ({
 		status?: number;
 		ledgerState?: string;
 		ledgerConfirmationMs: number;
+		paymentRefreshNotices: number;
 	}> = [];
 	const uncancelled = new Set<string>();
 
@@ -480,6 +481,18 @@ test("warm one-item cash submission stays below the p95 target", async ({
 			await establishWarmOnlineState(page);
 			await addSingleItem(page);
 			await unlockTerminalDialogIfVisible(page);
+			const paymentRefreshNotice = page.getByRole("status").filter({
+				hasText:
+					"Payment methods refreshed. Please review before proceeding.",
+			});
+			const paymentRefreshNotices = await paymentRefreshNotice.count();
+			for (let index = 0; index < paymentRefreshNotices; index++) {
+				const notice = paymentRefreshNotice.first();
+				if (!(await notice.isVisible())) break;
+				await notice
+					.getByRole("button", { name: "Close", exact: true })
+					.click();
+			}
 			await clickWithTerminalUnlockRetry(
 				page,
 				page.getByTestId("invoice-action-pay"),
@@ -596,6 +609,7 @@ test("warm one-item cash submission stays below the p95 target", async ({
 				docstatus: response.docstatus,
 				status: response.status,
 				ledgerState: response.ledgerState,
+				paymentRefreshNotices,
 				ledgerConfirmationMs: Number(
 					(ledgerConfirmedAt - startedAt).toFixed(2),
 				),

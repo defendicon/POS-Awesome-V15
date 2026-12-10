@@ -333,6 +333,7 @@ export default {
 			terminalLockRetryAttempt: 0,
 			terminalLockRequestInFlight: null,
 			terminalEmployeesRequestId: 0,
+			terminalEmployeesLoadedOffline: false,
 		};
 	},
 	watch: {
@@ -361,6 +362,11 @@ export default {
 			},
 			immediate: true,
 		},
+		terminalOnline(online) {
+			if (online && this.terminalEmployeesLoadedOffline) {
+				void this.fetchTerminalEmployees();
+			}
+		},
 		offlineStatusState: {
 			handler() {
 				this.syncOfflineStatusSurface();
@@ -378,6 +384,9 @@ export default {
 	computed: {
 		posProfileName() {
 			return String(this.posProfile?.name || "").trim();
+		},
+		terminalOnline() {
+			return this.networkOnline && this.serverOnline && !this.manualOffline;
 		},
 		appBarColor() {
 			return this.isDark ? this.$vuetify.theme.themes.dark.colors.surface : "white";
@@ -598,6 +607,9 @@ export default {
 		async fetchTerminalEmployees() {
 			const profileName = this.posProfileName;
 			const requestId = ++this.terminalEmployeesRequestId;
+			// An offline cashier must verify their PIN before resuming online checkout.
+			const needsOnlineVerification = this.employeeStore.cashierVerifiedOffline;
+			this.terminalEmployeesLoadedOffline = Boolean(profileName) && isOffline();
 			if (!profileName) {
 				this.employeeStore.resetTerminalEmployeesLoad();
 				this.employeeStore.applyTerminalState(null);
@@ -612,7 +624,7 @@ export default {
 				timeoutMs: TERMINAL_SECURITY_REQUEST_TIMEOUT_MS,
 			});
 			this.employeeStore.beginTerminalEmployeesLoad(profileName, cachedEmployees);
-			if (isOffline()) {
+			if (this.terminalEmployeesLoadedOffline) {
 				this.employeeStore.completeTerminalEmployeesLoad(
 					profileName,
 					loadOfflineCashiers(profileName),
@@ -684,12 +696,12 @@ export default {
 			if (stateResult.status === "fulfilled") {
 				if (this.employeeStore.terminalLockPending && stateResult.value?.message?.locked !== true) {
 					this.scheduleTerminalLockRetry();
-				} else {
+				} else if (!needsOnlineVerification) {
 					this.employeeStore.applyTerminalState(stateResult.value?.message);
 				}
 			} else {
 				console.error("Failed to load authoritative terminal state", stateResult.reason);
-				this.employeeStore.applyTerminalState(null);
+				if (!needsOnlineVerification) this.employeeStore.applyTerminalState(null);
 			}
 			finishStartupPhase(
 				phase,
