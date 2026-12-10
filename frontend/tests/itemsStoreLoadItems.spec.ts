@@ -578,6 +578,12 @@ describe("itemsStore loadItems", () => {
 		await store.initialize(profile);
 		itemServiceMocks.getItemsData.mockClear();
 
+		expect(store.resolveCounterGridEntry("12345")).toMatchObject({
+			kind: "direct",
+			matchType: "barcode",
+			item: { item_code: "HOT-BAR" },
+		});
+
 		const result = await store.searchItems("12345");
 
 		expect(result.map((item) => item.item_code)).toEqual(["HOT-BAR"]);
@@ -585,6 +591,12 @@ describe("itemsStore loadItems", () => {
 			"HOT-BAR",
 		]);
 		expect(itemServiceMocks.getItemsData).not.toHaveBeenCalled();
+
+		store.customer = "Another Customer";
+		expect(store.resolveCounterGridEntry("12345")).toEqual({
+			kind: "dialog",
+			reason: "not-found",
+		});
 	});
 
 	it("uses the resolved price list when seeding fetched detail rows", async () => {

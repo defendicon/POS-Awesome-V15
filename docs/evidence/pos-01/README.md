@@ -21,7 +21,7 @@ yarn playwright test tests/e2e/counter-grid-performance.spec.ts --workers=1
 | `POSA_COUNTER_GRID_PERF_CASH_METHOD` | Cash tender label, if explicitly selecting it |
 | `POSA_COUNTER_GRID_PERF_RUNS` | Measured sample count per scenario |
 
-The server-search test correlates the visible result with the HTTP request for that query. The barcode test uses the Counter Grid lookup and keyboard selection path. It records time from Enter to the visible lookup result and to the visible cart row, including browser automation overhead, and checks for catalog lookup requests during that interval. Cash submission records UI confirmation and later ERPNext ledger confirmation separately. The cash test cancels its verified submitted invoices after each sample.
+The server-search test correlates the visible result with the HTTP request for that query. The barcode test verifies exact direct entry and checks for catalog lookup requests. Its 100 ms gate measures from the Enter keydown to the first browser frame with a visible cart row. The report also retains the Playwright-observed duration, including test-driver overhead, for comparison with earlier runs. Cash submission records UI confirmation and later ERPNext ledger confirmation separately. The cash test cancels its verified submitted invoices after each sample.
 
 ## Initial verification
 
@@ -41,6 +41,12 @@ The fixture used Frappe 16.65.0 and ERPNext 16.63.0, Chromium 156 headless at 12
 - **Cached barcode timing measured.** Six measured runs after two warm-ups on the single-item fixture made zero catalog lookup requests. Lookup p50/p95 was 134.9/238.3 ms. Enter through cart visibility was 210.5/313.6 ms, above the 100 ms p95 target. These timings include browser automation and keyboard selection.
 - **Live cash passed.** Six measured one-item cash sales after two warm-ups. Cashier confirmation p50/p95 was 605.7/1,016.0 ms against the 2,000 ms gate. ERPNext confirmation p50/p95 was 621.3/1,031.6 ms. The cashier flow explicitly closed the payment-method refresh notice before reopening Pay and selected the configured cash tender. All eight invoices were confirmed by request ID and canceled after measurement. Receipt and QZ coverage remain under POS-03.
 - **Unit and build passed.** 46 focused frontend tests and 48 backend tests passed. The production build and Chrome 109 CSS audit also passed. The reconnect tests cover keeping the terminal locked until an offline-verified cashier completes online PIN verification.
+
+## Fast Counter direct-entry follow-up
+
+- **Live cached barcode passed on the fixture.** All six measured scans after two warm-ups added the item directly without opening search or calling the catalog lookup API. Browser keydown-to-visible-cart p50/p95 was **15.3/19.6 ms**. The same run's Playwright-observed p50/p95 was **61.1/97.0 ms** with the unit suite idle. The first direct-entry run alongside the unit suite measured **137.7/252.8 ms** with the original automation timer. The earlier dialog-based p95 of **313.6 ms** used that original timer. A standalone timing for the lookup alone, cold-start timing, and a representative catalog and physical terminal remain pending.
+- **Live cash regression passed.** Six measured cash sales gave a cashier confirmation p95 of **1,035 ms** and ERPNext confirmation p95 of **1,056.8 ms**. The eight invoices, including warm-ups, were confirmed by request ID and canceled. Refreshed server-search timing with matched requests remains pending.
+- **Tests and build passed.** 1,373 frontend unit tests and the production build passed. Focused checks included conflicting catalog matches, non-stock barcode UOM and stale customer scope. Direct entry continues through the existing cart add and stock handling.
 
 ## Roadmap dependencies
 

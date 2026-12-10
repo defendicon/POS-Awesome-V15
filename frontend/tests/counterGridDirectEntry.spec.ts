@@ -43,6 +43,31 @@ describe("Counter Grid direct entry", () => {
 		expect(result).toEqual({ kind: "dialog", reason: "ambiguous" });
 	});
 
+	it("keeps conflicting catalog and hot catalog matches in the dialog", () => {
+		expect(
+			resolveCounterGridDirectEntry(
+				"12345",
+				lookup({ item_code: "12345" }),
+				lookup(null, { item_code: "HOT-BAR" }),
+			),
+		).toEqual({ kind: "dialog", reason: "ambiguous" });
+	});
+
+	it("retains selection requirements when a hot match has a non-stock barcode UOM", () => {
+		const catalog = { item_code: "PACKED", stock_uom: "Nos" };
+		const hot = {
+			...catalog,
+			item_barcode: [{ barcode: "PACK-12", uom: "Box" }],
+		};
+		expect(
+			resolveCounterGridDirectEntry(
+				"PACK-12",
+				lookup(null, catalog),
+				lookup(null, hot),
+			),
+		).toMatchObject({ kind: "dialog", reason: "selection-required" });
+	});
+
 	it.each([
 		[{ item_code: "TEMPLATE", has_variants: 1 }, "item-code"],
 		[{ item_code: "BATCH", has_batch_no: true }, "item-code"],

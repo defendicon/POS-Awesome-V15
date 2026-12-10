@@ -115,7 +115,7 @@ async function addSingleItem(page: Page, query = ITEM_CODE) {
 			(start) => performance.now() - start,
 			startedAt,
 		);
-		return { lookupMs: elapsed, cartMs: elapsed };
+		return { lookupMs: elapsed, cartMs: elapsed, path: outcome };
 	}
 
 	await expect(search).toBeFocused({ timeout: 15_000 });
@@ -137,7 +137,7 @@ async function addSingleItem(page: Page, query = ITEM_CODE) {
 		(start) => performance.now() - start,
 		startedAt,
 	);
-	return { lookupMs, cartMs };
+	return { lookupMs, cartMs, path: outcome };
 }
 
 async function establishWarmOnlineState(page: Page) {
@@ -348,6 +348,42 @@ test("warm server-backed item search stays below the p95 target", async ({
 	).toBeLessThanOrEqual(SEARCH_P95_LIMIT_MS);
 });
 
+async function startBrowserCartTiming(page: Page) {
+	return page
+		.getByTestId("counter-grid-item-entry")
+		.evaluateHandle((input, itemCode) => {
+			const selector = `[data-testid="${CSS.escape(`cart-row-${itemCode}`)}"]`;
+			const visible = new Promise<number | null>((resolve) => {
+				input.addEventListener(
+					"keydown",
+					(event) => {
+						if (event.key !== "Enter") {
+							resolve(null);
+							return;
+						}
+						const start = performance.now();
+						const checkFrame = () => {
+							const row = document.querySelector(selector);
+							if (
+								row?.getClientRects().length &&
+								getComputedStyle(row).visibility === "visible"
+							) {
+								resolve(performance.now() - start);
+							} else if (performance.now() - start < 10_000) {
+								requestAnimationFrame(checkFrame);
+							} else {
+								resolve(null);
+							}
+						};
+						requestAnimationFrame(checkFrame);
+					},
+					{ capture: true, once: true },
+				);
+			});
+			return { visible };
+		}, ITEM_CODE);
+}
+
 test("cached barcode scan adds the item to the cart within the p95 target", async ({
 	page,
 }, testInfo) => {
@@ -371,17 +407,27 @@ test("cached barcode scan adds the item to the cart within the p95 target", asyn
 					lookups.push(path);
 			};
 			await expect(cartRow).toHaveCount(0);
+			const browserTiming = await startBrowserCartTiming(page);
 			page.on("request", recordLookup);
 			try {
 				const timings = await addSingleItem(page, BARCODE);
+				const browserCartMs = await browserTiming.evaluate(
+					(timing) => timing.visible,
+				);
+				if (browserCartMs === null)
+					throw new Error(
+						"Browser did not observe a visible cart row",
+					);
 				samples.push({
 					run: run + 1,
 					warmup: run < WARMUP_COUNT,
 					...timings,
+					browserCartMs,
 					lookups,
 				});
 			} finally {
 				page.off("request", recordLookup);
+				await browserTiming.dispose();
 			}
 			if (run === 0) {
 				const quantity = cartRow.getByRole("textbox", {
@@ -411,6 +457,12 @@ test("cached barcode scan adds the item to the cart within the p95 target", asyn
 	const report = {
 		profile: PROFILE,
 		navigationToReadyMs,
+		browserCartP50Ms: percentile50(
+			measured.map((sample) => sample.browserCartMs),
+		),
+		browserCartP95Ms: percentile95(
+			measured.map((sample) => sample.browserCartMs),
+		),
 		lookupP50Ms: percentile50(lookupLatencies),
 		lookupP95Ms: percentile95(lookupLatencies),
 		sampleCount: measured.length,
@@ -426,8 +478,9 @@ test("cached barcode scan adds the item to the cart within the p95 target", asyn
 		"test-results/counter-grid-barcode-performance.json",
 		JSON.stringify(report, null, 2),
 	);
+	expect(measured.every((sample) => sample.path === "direct")).toBe(true);
 	expect(measured.flatMap((sample) => sample.lookups)).toEqual([]);
-	expect(report.p95Ms).toBeLessThan(100);
+	expect(report.browserCartP95Ms).toBeLessThan(100);
 });
 
 test("warm one-item cash submission stays below the p95 target", async ({

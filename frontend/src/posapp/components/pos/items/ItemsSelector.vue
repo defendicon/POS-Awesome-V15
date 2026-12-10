@@ -378,7 +378,6 @@ import { useEmployeeStore } from "../../../stores/employeeStore";
 
 import { parseBooleanSetting, shouldBlockSaleForStock } from "../../../utils/stock";
 import { shouldFocusCartQtyAfterItemAdd } from "../../../utils/cartFocusSettings";
-import { resolveCounterGridDirectEntry } from "../../../utils/counterGridDirectEntry";
 import { createItemSearchFocusClearGuard } from "../../../utils/itemSearchFocusClearGuard";
 import {
 	getPharmacyItemResultId,
@@ -1164,10 +1163,7 @@ const tryDirectCounterGridEntry = async (rawQuery: unknown) => {
 		return { handled: false, reason: "not-ready" };
 	}
 
-	const resolution = resolveCounterGridDirectEntry(rawQuery, {
-		getItemByCode: itemsIntegration.getItemByCode,
-		getItemByBarcode: itemsIntegration.getItemByBarcode,
-	});
+	const resolution = itemsIntegration.resolveCounterGridEntry(rawQuery);
 	if (resolution.kind !== "direct") {
 		return { handled: false, reason: resolution.reason };
 	}
