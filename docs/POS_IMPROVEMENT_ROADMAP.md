@@ -9,7 +9,7 @@ Development PRs target `stage-develop`. Use a separate branch for each task and 
 - **Open** means available to claim. Add your name and issue or PR link in the owner column and change the status to **In progress**.
 - **In progress** means someone is working on it. Add a short handoff note if you stop.
 - **In review** means the patch is ready for review. Link the PR and attach measured results or test output.
-- **Done** means the acceptance checks passed and the change landed on `develop`. Check the box and link the verifying PR or run.
+- **Done** means the acceptance checks passed and the change landed on `stage-develop`. Check the box and link the verifying PR or run.
 - **Blocked** means a named dependency or decision prevents completion. Record that dependency and leave the box unchecked.
 - Test against a disposable ERPNext v16 site. Use a separate POS Profile for each scenario when settings differ. Record the revision, runtime, terminal/browser, catalog and cart size, network conditions, sample count and result for performance work.
 
@@ -17,7 +17,7 @@ Development PRs target `stage-develop`. Use a separate branch for each task and 
 
 | ID | Done | Status | Owner | Scope and acceptance checks |
 | --- | --- | --- | --- | --- |
-| POS-01 | [ ] | Open | — | **Checkout benchmark.** Exercise cold start, cached keyboard/barcode lookup, scan-to-cart, quantity edits, tender selection and online submission. Record p50/p95 separately for local lookup, server lookup, input-to-visible-cart and submit-to-confirmation. Initial targets are cached scan/add p95 under 100 ms and ordinary online submit p95 at or below 2 s. Compare using the same catalog, profile, network and terminal. |
+| POS-01 | [ ] | In review | @defendicon · [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Checkout benchmark.** Exercise cold start, cached keyboard/barcode lookup, scan-to-cart, quantity edits, tender selection and online submission. Record p50/p95 separately for local lookup, server lookup, input-to-visible-cart and submit-to-confirmation. Initial targets are cached scan/add p95 under 100 ms and ordinary online submit p95 at or below 2 s. Compare using the same catalog, profile, network and terminal. |
 | POS-02 | [ ] | Open | — | **Retail and wholesale presets.** Use the existing Counter Grid and Card View. Retail defaults should put scan, quantity, tender and print within keyboard reach. Wholesale should surface customer, UOM, rate, PO reference and due date. Exercise both layouts on desktop and tablet with the same profile business rules. |
 | POS-03 | [ ] | Open | — | **Receipt completion.** Verify scan → cash tender → authoritative invoice → receipt. Cover split tender, tax/discount totals, and both browser and QZ paths. For a printer timeout or ambiguous delivery, keep the invoice reference and provide a safe reprint action. Confirm a print retry does not submit another invoice. |
 | POS-04 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Invoice Sync view.** Clarify queue state, show the original request ID and error, and distinguish loading/unreadable storage from an empty queue. Keep the existing scoped retry, reconcile, reprint and delete safeguards. Test an empty queue, a delayed/failed load, a draft and a conflicting sale, and profile switching. |
@@ -58,7 +58,7 @@ Use the same POS Profile when comparing before and after. For any affected workf
 
 | ID | Evidence | Remaining before Done |
 | --- | --- | --- |
-| POS-01 | Local ERPNext v16 Counter Grid server-backed search passed the existing 2 s gate. Test profile with one stocked item, Chromium at 1280 × 720, six measured searches after two warm-ups. p50 595 ms, p95 895 ms. | Benchmark cached scan-to-cart and repeat on a representative catalog and terminal. |
+| POS-01 | Local ERPNext v16 Counter Grid server-backed search passed the existing 2 s gate. Test profile with one stocked item, Chromium at 1280 × 720, six measured searches after two warm-ups. p50 595 ms, p95 895 ms. | See [v16 checkout evidence](evidence/pos-01/README.md). The new cashier run still needs matching server responses, cold-start and cached p95 samples, and a complete cash submission run after the terminal-lock blocker is resolved. |
 | POS-03 | Live v16 Counter Grid test submitted three one-item cash sales and canceled the test invoices. The next Pay click was intercepted by a warning toast, so the full sample and receipt checks remain open. | Reproduce the warning with the test profile, complete the submit timing sample and verify browser and QZ receipts. |
 | POS-04 | Invoice Sync uses cashier-facing status labels and shows request identity. The dialog distinguishes storage loading and read failures from an empty queue. | Review and run the live fault/reconnect matrix in POS-05. |
 | POS-06 | Scoped lookup and stale-response rejection covered by regression tests. | Review and merge. |

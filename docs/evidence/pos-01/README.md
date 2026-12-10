@@ -1,6 +1,6 @@
 # POS-01 checkout benchmark
 
-Status is **In review**. Owner is @defendicon. Review is in [draft PR #3170](https://github.com/defendicon/POS-Awesome-V15/pull/3170). The benchmark change targets `stage-develop` at `f2310ea3`. The roadmap is currently in [draft PR #3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168). This evidence file can merge independently and be linked from the roadmap when it lands.
+Status is **In review**. Owner is @defendicon. Review is in [draft PR #3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168). The benchmark change targets `stage-develop` at `f2310ea3`. See the [roadmap](../../POS_IMPROVEMENT_ROADMAP.md) for linked tasks and acceptance status.
 
 ## Reproduction
 
