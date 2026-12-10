@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 
 import {
 	cleanupProvisionedTerminalCashier,
@@ -19,6 +19,13 @@ const SAMPLE_COUNT = Math.max(
 	1,
 	Number(process.env.POSA_COUNTER_GRID_PERF_RUNS || 30),
 );
+const SERVER_QUERIES = process.env.POSA_COUNTER_GRID_PERF_SERVER_QUERIES?.split(
+	"|",
+)
+	.map((query) => query.trim())
+	.filter(Boolean);
+const BARCODE = process.env.POSA_COUNTER_GRID_PERF_BARCODE;
+const CASH_METHOD = process.env.POSA_COUNTER_GRID_PERF_CASH_METHOD;
 const WARMUP_COUNT = 2;
 const P95_LIMIT_MS = Number(
 	process.env.POSA_COUNTER_GRID_SUBMISSION_P95_MS || 2000,
@@ -55,7 +62,24 @@ async function callFrappe<T = any>(
 	) as Promise<T>;
 }
 
+function itemSearchQuery(request: Request) {
+	if (
+		!new URL(request.url()).pathname.endsWith(
+			"/posawesome.posawesome.api.items.get_items",
+		)
+	) {
+		return null;
+	}
+	const body = request.postData();
+	if (!body) return new URL(request.url()).searchParams.get("search_value");
+	if (request.headers()["content-type"]?.includes("application/json")) {
+		return JSON.parse(body).search_value;
+	}
+	return new URLSearchParams(body).get("search_value");
+}
+
 async function waitForPos(page: Page) {
+	page.setDefaultTimeout(10_000);
 	await page.goto(POS_PATH, { waitUntil: "domcontentloaded" });
 	if (/\/login/.test(page.url())) {
 		throw new Error(
@@ -71,9 +95,10 @@ async function waitForPos(page: Page) {
 	});
 }
 
-async function addSingleItem(page: Page) {
+async function addSingleItem(page: Page, query = ITEM_CODE) {
 	const entry = page.getByTestId("counter-grid-item-entry");
-	await entry.fill(ITEM_CODE);
+	await entry.fill(query);
+	const startedAt = await page.evaluate(() => performance.now());
 	await entry.press("Enter");
 	const search = page.getByTestId("pos-item-search").locator("input");
 	const cartRow = page.getByTestId(`cart-row-${ITEM_CODE}`).first();
@@ -85,19 +110,34 @@ async function addSingleItem(page: Page) {
 			.waitFor({ state: "visible", timeout: 30_000 })
 			.then(() => "dialog"),
 	]);
-	if (outcome === "direct") return;
+	if (outcome === "direct") {
+		const elapsed = await page.evaluate(
+			(start) => performance.now() - start,
+			startedAt,
+		);
+		return { lookupMs: elapsed, cartMs: elapsed };
+	}
 
 	await expect(search).toBeFocused({ timeout: 15_000 });
 	await expect(
 		page.locator(".items-selector-shell--counter-dialog"),
-	).toHaveAttribute("data-search-ready-query", ITEM_CODE, {
+	).toHaveAttribute("data-search-ready-query", query, {
 		timeout: 30_000,
 	});
 	const result = page.getByTestId(`pos-item-row-${ITEM_CODE}`);
 	await expect(result).toBeVisible({ timeout: 30_000 });
 	await expect(result).toHaveAttribute("aria-selected", "true");
+	const lookupMs = await page.evaluate(
+		(start) => performance.now() - start,
+		startedAt,
+	);
 	await search.press("Enter");
 	await expect(cartRow).toBeVisible({ timeout: 30_000 });
+	const cartMs = await page.evaluate(
+		(start) => performance.now() - start,
+		startedAt,
+	);
+	return { lookupMs, cartMs };
 }
 
 async function establishWarmOnlineState(page: Page) {
@@ -226,42 +266,36 @@ test("warm server-backed item search stays below the p95 target", async ({
 		latencyMs: number;
 		searchDurationMs: number;
 		resultCount: number;
+		query: string;
 	}> = [];
 
 	for (let run = 0; run < WARMUP_COUNT + SAMPLE_COUNT; run += 1) {
+		const query = SERVER_QUERIES?.[run] || SEARCH_QUERY;
 		const entry = page.getByTestId("counter-grid-item-entry");
-		await entry.fill(SEARCH_QUERY);
+		await entry.fill(query);
 		const startedAt = await page.evaluate(() => performance.now());
-		await entry.press("Enter");
+		const [response] = await Promise.all([
+			page.waitForResponse(
+				(response) => itemSearchQuery(response.request()) === query,
+				{ timeout: 10_000 },
+			),
+			entry.press("Enter"),
+		]);
+		expect(response.ok()).toBe(true);
+		await response.finished();
 
 		const selector = page.locator(".items-selector-shell--counter-dialog");
 		await expect(selector).toHaveAttribute(
 			"data-search-ready-query",
-			SEARCH_QUERY,
-			{ timeout: 30_000 },
+			query,
 		);
 		const finishedAt = await page.evaluate(() => performance.now());
-		const details = await page.evaluate((query) => {
-			const rows = document.querySelectorAll(
-				'[data-testid^="pos-item-row-"]',
-			).length;
-			const entries = performance
-				.getEntriesByType("resource")
-				.filter(
-					(entry) =>
-						entry.name.includes(
-							"posawesome.posawesome.api.items.get_items",
-						) &&
-						entry.startTime >=
-							performance.timeOrigin - performance.timeOrigin,
-				);
-			const latest = entries.at(-1);
-			return {
-				query,
-				resultCount: rows,
-				searchDurationMs: latest?.duration || 0,
-			};
-		}, SEARCH_QUERY);
+		const details = {
+			resultCount: await selector
+				.locator('[data-testid^="pos-item-row-"]')
+				.count(),
+			searchDurationMs: response.request().timing().responseEnd,
+		};
 
 		expect(details.resultCount).toBeGreaterThan(0);
 		samples.push({
@@ -270,24 +304,28 @@ test("warm server-backed item search stays below the p95 target", async ({
 			latencyMs: Number((finishedAt - startedAt).toFixed(2)),
 			searchDurationMs: Number(details.searchDurationMs.toFixed(2)),
 			resultCount: details.resultCount,
+			query,
 		});
 
 		await page.getByRole("button", { name: "Close item search" }).click();
 		await expect(entry).toBeFocused({ timeout: 15_000 });
 	}
 
-	const measured = samples
-		.filter((sample) => !sample.warmup)
-		.map((sample) => sample.latencyMs);
+	const measuredSamples = samples.filter((sample) => !sample.warmup);
+	const measured = measuredSamples.map((sample) => sample.latencyMs);
+	const requestDurations = measuredSamples.map(
+		(sample) => sample.searchDurationMs,
+	);
 	const p95Ms = percentile95(measured);
 	const report = {
 		profile: PROFILE,
-		query: SEARCH_QUERY,
 		warmupCount: WARMUP_COUNT,
 		sampleCount: measured.length,
 		p95LimitMs: SEARCH_P95_LIMIT_MS,
 		p50Ms: percentile50(measured),
 		p95Ms,
+		requestP50Ms: percentile50(requestDurations),
+		requestP95Ms: percentile95(requestDurations),
 		minMs: Math.min(...measured),
 		maxMs: Math.max(...measured),
 		averageMs: Number(
@@ -308,6 +346,88 @@ test("warm server-backed item search stays below the p95 target", async ({
 		p95Ms,
 		`Warm server-backed search p95 ${p95Ms}ms exceeded ${SEARCH_P95_LIMIT_MS}ms.`,
 	).toBeLessThanOrEqual(SEARCH_P95_LIMIT_MS);
+});
+
+test("cached barcode scan adds the item to the cart within the p95 target", async ({
+	page,
+}, testInfo) => {
+	test.skip(
+		!BARCODE,
+		"Set POSA_COUNTER_GRID_PERF_BARCODE to an existing barcode for the fixture item.",
+	);
+	test.setTimeout(5 * 60_000);
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await waitForPos(page);
+	const navigationToReadyMs = await page.evaluate(() => performance.now());
+	const cartRow = page.getByTestId(`cart-row-${ITEM_CODE}`).first();
+	const samples = [];
+
+	try {
+		for (let run = 0; run < WARMUP_COUNT + SAMPLE_COUNT; run++) {
+			const lookups: string[] = [];
+			const recordLookup = (request: Request) => {
+				const path = new URL(request.url()).pathname;
+				if (/\.items\.get_items(?:_from_barcode)?$/.test(path))
+					lookups.push(path);
+			};
+			await expect(cartRow).toHaveCount(0);
+			page.on("request", recordLookup);
+			try {
+				const timings = await addSingleItem(page, BARCODE);
+				samples.push({
+					run: run + 1,
+					warmup: run < WARMUP_COUNT,
+					...timings,
+					lookups,
+				});
+			} finally {
+				page.off("request", recordLookup);
+			}
+			if (run === 0) {
+				const quantity = cartRow.getByRole("textbox", {
+					name: "Quantity",
+				});
+				await quantity.fill("2");
+				await quantity.press("Enter");
+				await expect(quantity).toHaveValue(/^2(?:\.0+)?$/);
+			}
+			await cartRow.getByRole("button", { name: "Remove item" }).click();
+		}
+	} catch (error) {
+		await writeFile(
+			"test-results/counter-grid-barcode-partial.json",
+			JSON.stringify(
+				{ profile: PROFILE, navigationToReadyMs, samples },
+				null,
+				2,
+			),
+		);
+		throw error;
+	}
+
+	const measured = samples.filter((sample) => !sample.warmup);
+	const latencies = measured.map((sample) => sample.cartMs);
+	const lookupLatencies = measured.map((sample) => sample.lookupMs);
+	const report = {
+		profile: PROFILE,
+		navigationToReadyMs,
+		lookupP50Ms: percentile50(lookupLatencies),
+		lookupP95Ms: percentile95(lookupLatencies),
+		sampleCount: measured.length,
+		p50Ms: percentile50(latencies),
+		p95Ms: percentile95(latencies),
+		samples,
+	};
+	await testInfo.attach("cached-barcode-performance", {
+		body: JSON.stringify(report, null, 2),
+		contentType: "application/json",
+	});
+	await writeFile(
+		"test-results/counter-grid-barcode-performance.json",
+		JSON.stringify(report, null, 2),
+	);
+	expect(measured.flatMap((sample) => sample.lookups)).toEqual([]);
+	expect(report.p95Ms).toBeLessThan(100);
 });
 
 test("warm one-item cash submission stays below the p95 target", async ({
@@ -351,6 +471,7 @@ test("warm one-item cash submission stays below the p95 target", async ({
 		docstatus?: number;
 		status?: number;
 		ledgerState?: string;
+		ledgerConfirmationMs: number;
 	}> = [];
 	const uncancelled = new Set<string>();
 
@@ -365,6 +486,11 @@ test("warm one-item cash submission stays below the p95 target", async ({
 			);
 			const paymentRoot = page.getByTestId("payment-root");
 			await expect(paymentRoot).toBeVisible({ timeout: 30_000 });
+			if (CASH_METHOD) {
+				await paymentRoot
+					.getByRole("button", { name: CASH_METHOD, exact: true })
+					.click();
+			}
 			const submit = page.getByTestId("payment-submit");
 			await expect(submit).toBeEnabled({ timeout: 15_000 });
 			await establishWarmOnlineState(page);
@@ -444,6 +570,9 @@ test("warm one-item cash submission stays below the p95 target", async ({
 					{ timeout: 60_000 },
 				)
 				.toBe(response.invoice);
+			const ledgerConfirmedAt = await page.evaluate(() =>
+				performance.now(),
+			);
 			const invoiceName = submittedInvoice?.name || "";
 			uncancelled.add(invoiceName);
 
@@ -467,11 +596,20 @@ test("warm one-item cash submission stays below the p95 target", async ({
 				docstatus: response.docstatus,
 				status: response.status,
 				ledgerState: response.ledgerState,
+				ledgerConfirmationMs: Number(
+					(ledgerConfirmedAt - startedAt).toFixed(2),
+				),
 			});
 
 			await cancelInvoice(page, invoiceDoctype, invoiceName);
 			uncancelled.delete(invoiceName);
 		}
+	} catch (error) {
+		await writeFile(
+			"test-results/counter-grid-submission-partial.json",
+			JSON.stringify({ profile: PROFILE, samples }, null, 2),
+		);
+		throw error;
 	} finally {
 		for (const invoiceName of uncancelled) {
 			await cancelInvoice(page, invoiceDoctype, invoiceName).catch(
@@ -488,6 +626,16 @@ test("warm one-item cash submission stays below the p95 target", async ({
 		profile: PROFILE,
 		itemCode: ITEM_CODE,
 		invoiceDoctype,
+		ledgerConfirmationP50Ms: percentile50(
+			samples
+				.filter((sample) => !sample.warmup)
+				.map((sample) => sample.ledgerConfirmationMs),
+		),
+		ledgerConfirmationP95Ms: percentile95(
+			samples
+				.filter((sample) => !sample.warmup)
+				.map((sample) => sample.ledgerConfirmationMs),
+		),
 		warmupCount: WARMUP_COUNT,
 		sampleCount: measured.length,
 		p95LimitMs: P95_LIMIT_MS,

@@ -1,9 +1,16 @@
 <template>
 	<div
 		class="pos-main-container dynamic-container"
-		:class="[rtlClasses, { 'pos-main-container--counter-grid': counterGridActive }]"
+		:class="[
+			rtlClasses,
+			{
+				'pos-main-container--counter-grid': counterGridActive,
+				'pos-main-container--retail': retailActive,
+			},
+		]"
 		:style="[responsiveStyles, layoutStyleOverrides, rtlStyles]"
 	>
+		<WorkspaceCustomizer />
 		<Drafts></Drafts>
 		<InvoiceManagement></InvoiceManagement>
 		<SalesOrders></SalesOrders>
@@ -34,7 +41,9 @@
 			v-if="counterGridActive"
 			v-model="counterItemSearchOpen"
 			eager
-			:retain-focus="true"
+			:retain-focus="!customizationActive"
+			:persistent="customizationActive"
+			:no-click-animation="customizationActive"
 			width="calc(100vw - 32px)"
 			max-width="1500"
 			class="counter-item-search-dialog"
@@ -96,7 +105,7 @@
 			v-show="!dialog"
 			dense
 			class="ma-0 dynamic-main-row"
-			:class="{ 'dynamic-main-row--phone': isPhone }"
+			:class="{ 'dynamic-main-row--phone': isPhone, 'retail-main-row': retailActive }"
 		>
 			<v-col
 				v-show="(!useCompactPosSwitcher || compactPanel === 'selector') && activeView === 'items'"
@@ -107,7 +116,7 @@
 				cols="12"
 				class="pos dynamic-col dynamic-col--selector"
 			>
-				<ItemsSelector context="pos" />
+				<ItemsSelector context="pos" :presentation="retailActive ? 'retail' : 'classic'" />
 			</v-col>
 			<v-col
 				v-show="(!useCompactPosSwitcher || compactPanel === 'selector') && activeView === 'offers'"
@@ -156,7 +165,7 @@
 				cols="12"
 				class="pos dynamic-col dynamic-col--invoice"
 			>
-				<Invoice ref="invoicePanel"></Invoice>
+				<Invoice ref="invoicePanel" :presentation="retailActive ? 'retail' : 'classic'"></Invoice>
 			</v-col>
 		</v-row>
 		<section v-else v-show="!dialog" class="counter-grid-pos" data-testid="counter-grid-pos">
@@ -283,6 +292,8 @@
 </template>
 
 <script>
+import { workspaceCustomization } from "../../../composables/core/workspaceCustomization";
+import WorkspaceCustomizer from "../../ui/WorkspaceCustomizer.vue";
 import ItemsSelector from "../items/ItemsSelector.vue";
 import Invoice from "../Invoice.vue";
 import CounterGridHealthStrip from "./CounterGridHealthStrip.vue";
@@ -309,7 +320,7 @@ import { useInvoiceStore } from "../../../stores/invoiceStore.js";
 import { useToastStore } from "../../../stores/toastStore";
 import { storeToRefs } from "pinia";
 import { useCustomerDisplayPublisher } from "../../../composables/pos/shared/useCustomerDisplayPublisher";
-import { isCounterGridTemplate } from "../../../utils/posUiTemplate";
+import { isCounterGridTemplate, isRetailTemplate } from "../../../utils/posUiTemplate";
 import { collectUnavailableCartItems } from "../../../utils/alternateCart";
 import { shouldRedirectPosTabToItemSearch } from "../../../utils/keyboardNavigation";
 import { shouldFocusCartQtyAfterItemAdd } from "../../../utils/cartFocusSettings";
@@ -346,6 +357,9 @@ export default {
 		const usePaymentDialog = computed(() => responsive.windowWidth.value >= 992);
 		const counterGridActive = computed(() =>
 			isCounterGridTemplate(posProfile.value, responsive.windowWidth.value),
+		);
+		const retailActive = computed(() =>
+			isRetailTemplate(posProfile.value, responsive.windowWidth.value),
 		);
 		const useCompactPosSwitcher = computed(() => responsive.windowWidth.value < 1100);
 		const compactPanel = ref("selector");
@@ -831,7 +845,10 @@ export default {
 			{ immediate: true },
 		);
 
+		watch(counterItemSearchOpen, (open) => { if (!open && workspaceCustomization.isEditing("selector")) workspaceCustomization.cancel(); });
+
 		return {
+			customizationActive: workspaceCustomization.active,
 			...responsive,
 			...rtl,
 			...shift,
@@ -854,6 +871,7 @@ export default {
 			isPhone,
 			usePaymentDialog,
 			counterGridActive,
+			retailActive,
 			counterItemSearchOpen,
 			counterItemSearchQuery,
 			counterAlternateSources,
@@ -902,6 +920,7 @@ export default {
 	},
 
 	components: {
+		WorkspaceCustomizer,
 		ItemsSelector,
 		Invoice,
 		CounterGridHealthStrip,
