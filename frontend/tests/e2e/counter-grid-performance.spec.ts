@@ -254,6 +254,107 @@ function percentile50(values: number[]) {
 	return sorted[Math.max(0, Math.ceil(sorted.length * 0.5) - 1)] || 0;
 }
 
+test("cold browser reaches an unlocked Counter Grid with stock and pricing ready", async ({
+	browser,
+	page,
+	baseURL,
+}, testInfo) => {
+	const runs = Number(process.env.POSA_COUNTER_GRID_PERF_COLD_RUNS || 0);
+	test.skip(
+		runs === 0,
+		"Set POSA_COUNTER_GRID_PERF_COLD_RUNS to measure fresh browser contexts.",
+	);
+	expect(Number.isSafeInteger(runs) && runs > 0).toBe(true);
+	expect(baseURL).toBeTruthy();
+	test.setTimeout((runs + 1) * 120_000);
+
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await waitForPos(page);
+	const { cookies } = await page.context().storageState();
+	const samples = [];
+
+	for (let run = 1; run <= runs; run++) {
+		const context = await browser.newContext({
+			baseURL,
+			viewport: { width: 1280, height: 720 },
+			storageState: { cookies, origins: [] },
+		});
+		try {
+			const coldPage = await context.newPage();
+			let navigationCount = 0;
+			coldPage.on("framenavigated", (frame) => {
+				if (frame === coldPage.mainFrame()) navigationCount++;
+			});
+			const startedAt = performance.now();
+			await coldPage.goto(POS_PATH, { waitUntil: "domcontentloaded" });
+			expect(new URL(coldPage.url()).pathname).not.toBe("/login");
+			await expect(coldPage.getByTestId("counter-grid-pos")).toBeVisible({
+				timeout: 90_000,
+			});
+			await expect(
+				coldPage.getByTestId("counter-grid-item-entry"),
+			).toBeEditable();
+			await expect(coldPage.locator(".loading-overlay")).toHaveCount(0, {
+				timeout: 90_000,
+			});
+			await expect(
+				coldPage.locator('[data-test="terminal-lock-dialog"]'),
+			).toBeHidden({ timeout: 30_000 });
+			const inputReadyMs = performance.now() - startedAt;
+
+			await Promise.all([
+				expect(
+					coldPage.getByTestId("counter-grid-health-pricing"),
+				).toHaveText("Pricing ready", { timeout: 90_000 }),
+				expect(
+					coldPage.getByTestId("counter-grid-health-stock"),
+				).toHaveText("Stock ready", { timeout: 90_000 }),
+			]);
+			const stockAndPricingReadyMs = performance.now() - startedAt;
+			const startupTimeouts = await coldPage.evaluate(() =>
+				((window as any).__POS_STARTUP_TRACE__?.snapshot() || [])
+					.filter(
+						(event: { status: string }) =>
+							event.status === "timeout",
+					)
+					.map((event: { phase: string }) => event.phase),
+			);
+			samples.push({
+				run,
+				inputReadyMs,
+				stockAndPricingReadyMs,
+				navigationCount,
+				startupTimeouts,
+			});
+		} finally {
+			await context.close();
+		}
+	}
+
+	const input = samples.map((sample) => sample.inputReadyMs);
+	const stockAndPricing = samples.map(
+		(sample) => sample.stockAndPricingReadyMs,
+	);
+	const report = JSON.stringify(
+		{
+			profile: PROFILE,
+			sampleCount: samples.length,
+			inputReadyP50Ms: percentile50(input),
+			inputReadyP95Ms: percentile95(input),
+			stockAndPricingReadyP50Ms: percentile50(stockAndPricing),
+			stockAndPricingReadyP95Ms: percentile95(stockAndPricing),
+			samples,
+		},
+		null,
+		2,
+	);
+	await testInfo.attach("counter-grid-cold-start", {
+		body: report,
+		contentType: "application/json",
+	});
+	await writeFile("test-results/counter-grid-cold-start.json", report);
+});
+
 test("warm server-backed item search stays below the p95 target", async ({
 	page,
 }) => {

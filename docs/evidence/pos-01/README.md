@@ -4,7 +4,7 @@ Status is **In review**. Owner is @defendicon. Review is in [draft PR #3168](htt
 
 ## Reproduction
 
-Use a disposable ERPNext v16 site and an authorized Counter Grid terminal. Assign a synthetic customer, a stocked item with a real test barcode and price, and a cash tender to the test POS Profile. Use separate profiles when changing settings between scenarios. For server search, enable limited search and use distinct queries that miss the local catalog. For cached barcode, warm the catalog with the target barcode before collecting samples.
+Use a disposable ERPNext v16 site and an authorized Counter Grid terminal. Assign a synthetic customer, a stocked item with a real test barcode and price, and a cash tender to the test POS Profile. Use separate profiles when changing settings between scenarios. For server search, enable limited search and supply distinct lowercase partial queries that avoid exact local matches and return the fixture item. For cached barcode, warm the catalog with the target barcode before collecting samples.
 
 From `frontend`, set `POSA_COUNTER_GRID_PERF_E2E=1`, set the existing `POSA_SMOKE_BASE_URL` and authentication variables, then run:
 
@@ -19,9 +19,10 @@ yarn playwright test tests/e2e/counter-grid-performance.spec.ts --workers=1
 | `POSA_COUNTER_GRID_PERF_BARCODE` | Barcode for the same item |
 | `POSA_COUNTER_GRID_PERF_SERVER_QUERIES` | Pipe-separated search terms, one per sample including two warm-ups |
 | `POSA_COUNTER_GRID_PERF_CASH_METHOD` | Cash tender label, if explicitly selecting it |
-| `POSA_COUNTER_GRID_PERF_RUNS` | Measured sample count per scenario |
+| `POSA_COUNTER_GRID_PERF_RUNS` | Warm measured sample count per scenario |
+| `POSA_COUNTER_GRID_PERF_COLD_RUNS` | Number of fresh browser contexts to measure, if enabled |
 
-The server-search test correlates the visible result with the HTTP request for that query. The barcode test verifies exact direct entry and checks for catalog lookup requests. Its 100 ms gate measures from the Enter keydown to the first browser frame with a visible cart row. The report also retains the Playwright-observed duration, including test-driver overhead, for comparison with earlier runs. Cash submission records UI confirmation and later ERPNext ledger confirmation separately. The cash test cancels its verified submitted invoices after each sample.
+The server-search test correlates the visible result with the HTTP request for that query. The barcode test verifies exact direct entry and checks for catalog lookup requests. Its 100 ms gate measures from the Enter keydown to the first browser frame with a visible cart row. The report also retains the Playwright-observed duration, including test-driver overhead, for comparison with earlier runs. Cash submission records UI confirmation and later ERPNext ledger confirmation separately. The cash test cancels its verified submitted invoices after each sample. Cold-browser measurements reuse the signed-in, unlocked test terminal and start with an empty browser cache and origin storage. They report document navigation to an editable, unlocked Counter Grid and to visible stock and pricing readiness.
 
 ## Initial verification
 
@@ -44,9 +45,14 @@ The fixture used Frappe 16.65.0 and ERPNext 16.63.0, Chromium 156 headless at 12
 
 ## Fast Counter direct-entry follow-up
 
-- **Live cached barcode passed on the fixture.** All six measured scans after two warm-ups added the item directly without opening search or calling the catalog lookup API. Browser keydown-to-visible-cart p50/p95 was **15.3/19.6 ms**. The same run's Playwright-observed p50/p95 was **61.1/97.0 ms** with the unit suite idle. The first direct-entry run alongside the unit suite measured **137.7/252.8 ms** with the original automation timer. The earlier dialog-based p95 of **313.6 ms** used that original timer. A standalone timing for the lookup alone, cold-start timing, and a representative catalog and physical terminal remain pending.
-- **Live cash regression passed.** Six measured cash sales gave a cashier confirmation p95 of **1,035 ms** and ERPNext confirmation p95 of **1,056.8 ms**. The eight invoices, including warm-ups, were confirmed by request ID and canceled. Refreshed server-search timing with matched requests remains pending.
+- **Live cached barcode passed on the fixture.** All six measured scans after two warm-ups added the item directly without opening search or calling the catalog lookup API. Browser keydown-to-visible-cart p50/p95 was **15.3/19.6 ms**. The same run's Playwright-observed p50/p95 was **61.1/97.0 ms** with the unit suite idle. The first direct-entry run alongside the unit suite measured **137.7/252.8 ms** with the original automation timer. The earlier dialog-based p95 of **313.6 ms** used that original timer. A standalone timing for the lookup alone and validation on a representative catalog and physical terminal remain pending.
+- **Live cash regression passed.** Six measured cash sales gave a cashier confirmation p95 of **1,035 ms** and ERPNext confirmation p95 of **1,056.8 ms**. The eight invoices, including warm-ups, were confirmed by request ID and canceled.
 - **Tests and build passed.** 1,373 frontend unit tests and the production build passed. Focused checks included conflicting catalog matches, non-stock barcode UOM and stale customer scope. Direct entry continues through the existing cart add and stock handling.
+
+## Server search and cold-browser follow-up
+
+- **Fresh server-backed search passed.** On the same disposable v16 site with limited search and Fast Counter enabled, six measured lowercase partial queries after two warm-ups returned one row each. The benchmark matched every query to its live HTTP response. Result-ready p50/p95 was **97.0/107.5 ms** against the 2,000 ms gate. HTTP request p50/p95 was **27.7/35.7 ms**. A diagnostic run with Fast Counter disabled also passed at **102.7/114.0 ms** result-ready p50/p95. The fixture profile was returned to Fast Counter mode.
+- **Cold-browser startup observed.** In six fresh Chromium contexts with cookies only, the browser-clock pass measured **22.81/23.01 s** p50/p95 to the unlocked grid and **22.84/23.02 s** to stock and pricing readiness. The server and authenticated shift were already running. A second run measured three fresh contexts with a single test-driver clock across navigation events. Unlocked-grid p50/p95 was **23.09/23.16 s**, and stock plus pricing readiness was **23.10/23.18 s**. All three recorded the `items.cache_bootstrap` and `ui.product_catalog_progress` timeouts, plus four main-frame navigation events. The product catalog grace period is 20 seconds. Investigate why that progress source reaches its deadline before optimizing startup. This is a one-item fixture baseline, with no cold-start target set in the roadmap.
 
 ## Roadmap dependencies
 
