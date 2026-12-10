@@ -564,6 +564,8 @@ These commands will rewrite files in-place so the CI checks pass.
 
 ### Contributing
 
+Use the [POS Awesome improvement roadmap](docs/POS_IMPROVEMENT_ROADMAP.md) to find open work, claim tasks, and record verification.
+
 1. [Issue Guidelines](https://github.com/frappe/erpnext/wiki/Issue-Guidelines)
 2. [Pull Request Requirements](https://github.com/frappe/erpnext/wiki/Contribution-Guidelines)
 

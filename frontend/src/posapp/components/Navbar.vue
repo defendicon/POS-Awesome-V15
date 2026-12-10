@@ -128,6 +128,7 @@
 			v-model="showOfflineInvoices"
 			:pos-profile="posProfile"
 			:pending-count="pendingInvoices"
+			:offline="manualOffline || !networkOnline || !serverOnline"
 			@deleted="updateAfterDelete"
 			@sync-all="syncPendingInvoices"
 		/>
@@ -1130,8 +1131,7 @@ export default {
 
 			if (normalized.pending === 0 && previous.pending > 0 && diffSynced === 0 && diffDrafted === 0) {
 				this.toastStore.show({
-					title: this.__("Offline invoices synced"),
-					detail: this.__("All pending invoices are up to date"),
+					title: this.__("No pending offline invoices"),
 					color: "success",
 				});
 			}
