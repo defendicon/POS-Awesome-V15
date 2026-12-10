@@ -58,6 +58,8 @@ Use the same POS Profile when comparing before and after. For any affected workf
 
 | ID | Evidence | Remaining before Done |
 | --- | --- | --- |
+| POS-01 | Local ERPNext v16 Counter Grid server-backed search passed the existing 2 s gate. Test profile with one stocked item, Chromium at 1280 × 720, six measured searches after two warm-ups. p50 595 ms, p95 895 ms. | Benchmark cached scan-to-cart and repeat on a representative catalog and terminal. |
+| POS-03 | Live v16 Counter Grid test submitted three one-item cash sales and canceled the test invoices. The next Pay click was intercepted by a warning toast, so the full sample and receipt checks remain open. | Reproduce the warning with the test profile, complete the submit timing sample and verify browser and QZ receipts. |
 | POS-04 | Invoice Sync uses cashier-facing status labels and shows request identity. The dialog distinguishes storage loading and read failures from an empty queue. | Review and run the live fault/reconnect matrix in POS-05. |
 | POS-06 | Scoped lookup and stale-response rejection covered by regression tests. | Review and merge. |
 | POS-06B, POS-09 | Active development already includes standalone Counter Grid balance and customer last-sale rate. | Review the open acceptance checks on the active change before starting another implementation. |
@@ -67,4 +69,5 @@ Completed checks in this delivery:
 
 - [x] Implement and test customer lookup across profile cache initialization and switching.
 - [x] Implement and test clear invoice queue loading and error states.
+- [x] Pass the frontend unit suite (1,303 tests), lint, production build, and Chrome 109 CSS audit.
 - [x] Verify partial credit payment allocation and the resulting customer balance in the local ERPNext v16 database.
