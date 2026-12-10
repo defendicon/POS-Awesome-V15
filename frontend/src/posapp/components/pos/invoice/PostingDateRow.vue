@@ -54,7 +54,7 @@
 
 			<!-- Customer Balance -->
 			<v-col
-				v-if="showBalance"
+				v-if="pos_profile?.posa_allow_change_posting_date && showBalance"
 				cols="12"
 				:sm="showPriceList ? 12 : 6"
 				:md="showPriceList ? 4 : 7"
@@ -108,15 +108,6 @@
 					>
 						<span class="balance-amount">{{ formattedBalance }}</span>
 					</v-chip>
-					<v-btn
-						v-if="hasCustomer"
-						icon="mdi-refresh"
-						size="small"
-						variant="text"
-						:disabled="balance_loading"
-						:aria-label="__('Refresh customer balance')"
-						@click="emit('refresh-customer-balance')"
-					/>
 				</div>
 			</v-col>
 		</v-row>
@@ -133,7 +124,6 @@ interface Props {
 	customer_balance?: number | null;
 	customer_balance_currency?: string;
 	balance_loading?: boolean;
-	hasCustomer?: boolean;
 	formatCurrency: (val: number | undefined, currency?: string) => string;
 	priceList?: string;
 	priceLists?: string[];
@@ -148,7 +138,6 @@ const __ = (str: string) => (window.__ ? window.__(str) : str);
 const emit = defineEmits<{
 	"update:posting_date_display": [val: string];
 	"update:priceList": [val: string];
-	"refresh-customer-balance": [];
 }>();
 
 const internal_posting_date_display = ref(props.posting_date_display);

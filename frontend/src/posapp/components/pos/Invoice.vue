@@ -94,13 +94,13 @@
 
 					<div class="invoice-meta-grid">
 						<v-card
-							v-if="pos_profile.posa_allow_change_posting_date || showPriceListDropdown || pos_profile.posa_show_customer_balance"
+							v-if="pos_profile.posa_allow_change_posting_date || showPriceListDropdown"
 							flat
 							class="invoice-section-card pos-themed-card"
 						>
 							<div class="invoice-section-heading">
 								<h3 class="invoice-section-heading__title">
-									{{ __("Invoice Details") }}
+									{{ __("Posting and Price List") }}
 								</h3>
 							</div>
 							<PostingDateRow
@@ -110,8 +110,6 @@
 								:customer_balance="customer_balance"
 								:customer_balance_currency="customer_balance_currency"
 								:balance_loading="customer_balance_loading"
-								:has-customer="Boolean(customer)"
-								@refresh-customer-balance="fetch_customer_balance"
 								:price-list="selected_price_list"
 								:price-lists="price_lists"
 								:show-price-list="showPriceListDropdown"
