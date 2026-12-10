@@ -54,6 +54,16 @@ The fixture used Frappe 16.65.0 and ERPNext 16.63.0, Chromium 156 headless at 12
 - **Fresh server-backed search passed.** On the same disposable v16 site with limited search and Fast Counter enabled, six measured lowercase partial queries after two warm-ups returned one row each. The benchmark matched every query to its live HTTP response. Result-ready p50/p95 was **97.0/107.5 ms** against the 2,000 ms gate. HTTP request p50/p95 was **27.7/35.7 ms**. A diagnostic run with Fast Counter disabled also passed at **102.7/114.0 ms** result-ready p50/p95. The fixture profile was returned to Fast Counter mode.
 - **Cold-browser startup observed.** In six fresh Chromium contexts with cookies only, the browser-clock pass measured **22.81/23.01 s** p50/p95 to the unlocked grid and **22.84/23.02 s** to stock and pricing readiness. The server and authenticated shift were already running. A second run measured three fresh contexts with a single test-driver clock across navigation events. Unlocked-grid p50/p95 was **23.09/23.16 s**, and stock plus pricing readiness was **23.10/23.18 s**. All three recorded the `items.cache_bootstrap` and `ui.product_catalog_progress` timeouts, plus four main-frame navigation events. The product catalog grace period is 20 seconds. Investigate why that progress source reaches its deadline before optimizing startup. This is a one-item fixture baseline, with no cold-start target set in the roadmap.
 
+## Cold catalog recovery after connectivity confirmation
+
+On the local v16 Bench, a fresh Chromium context used an authenticated opening shift and a synthetic one-item Counter Grid profile. The trace started with server connectivity unconfirmed, blocked the realtime socket, and added 1.8 seconds to connectivity probes so profile initialization could finish first.
+
+Before the fix, the item store finished with zero items after skipping its initial catalog request. It did not resume when the server came online, and the startup overlay cleared at **22.76 s** after the 20-second catalog progress timeout.
+
+After the fix, connectivity confirmation resumed catalog initialization. The first trace fetched one item from the live catalog endpoint. In the next two traces, the retry found the item in the scoped cache after background sync populated it. Navigation to Counter Grid with the startup overlay gone took **7.32 s, 5.84 s, and 5.66 s**. The catalog progress timeout did not fire. The separate 250 ms cache grace still elapsed in these traces.
+
+These samples isolate catalog startup under delayed connectivity on the synthetic fixture. The representative catalog and physical-terminal measurements, including cashier unlock and stock and pricing readiness, remain open.
+
 ## Roadmap dependencies
 
 - **POS-03** remains open for complete receipt coverage. The earlier evidence reports three cash invoices followed by a warning toast intercepting Pay.

@@ -830,6 +830,13 @@ watch(
 	{ deep: true, immediate: true },
 );
 
+watch(serverOnline, (online) => {
+	if (!online) return;
+	void itemsStore.resumeCatalogInitialization().catch((error) => {
+		console.error("Failed to resume POS item catalog initialization", error);
+	});
+});
+
 watch(
 	() => [
 		initialBootstrapSyncSettled.value,

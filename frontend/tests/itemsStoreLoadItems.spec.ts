@@ -772,6 +772,43 @@ describe("itemsStore loadItems", () => {
 		}
 	});
 
+	it("resumes an empty cold catalog once the server becomes reachable", async () => {
+		const store = useItemsStore();
+		offlineMocks.isOffline.mockReturnValue(true);
+		await store.initialize(
+			{
+				name: "POS-COLD-RECONNECT",
+				warehouse: "Main WH",
+				selling_price_list: "Retail",
+				currency: "PKR",
+				posa_use_limit_search: 1,
+			} as any,
+			"Walk In",
+			"Retail",
+		);
+
+		await store.resumeCatalogInitialization();
+		expect(store.itemsLoaded).toBe(false);
+		expect(itemServiceMocks.getItemsData).not.toHaveBeenCalled();
+
+		offlineMocks.isOffline.mockReturnValue(false);
+		await Promise.all([
+			store.resumeCatalogInitialization(),
+			store.resumeCatalogInitialization(),
+		]);
+
+		expect(itemServiceMocks.getItemsData).toHaveBeenCalledTimes(1);
+		expect(itemServiceMocks.getItemsData).toHaveBeenCalledWith(
+			expect.objectContaining({ price_list: "Retail", customer: "Walk In" }),
+			expect.any(AbortSignal),
+		);
+		expect(store.itemsLoaded).toBe(true);
+		expect(store.items.map((item) => item.item_code)).toEqual(["ITEM-1"]);
+
+		await store.resumeCatalogInitialization();
+		expect(itemServiceMocks.getItemsData).toHaveBeenCalledTimes(1);
+	});
+
 	it("bypasses memory result cache when scoped offline catalog is large", async () => {
 		const store = useItemsStore();
 		const profile = {

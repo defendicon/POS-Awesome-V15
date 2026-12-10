@@ -908,7 +908,7 @@ export const useItemsStore = defineStore("items", () => {
 		let operation: Promise<void>;
 		operation = runInitialization(profile, cust, priceList)
 			.then(() => {
-				if (generation === initializationGeneration) {
+				if (generation === initializationGeneration && itemsLoaded.value) {
 					completedInitializationKey = key;
 				}
 			})
@@ -919,6 +919,13 @@ export const useItemsStore = defineStore("items", () => {
 			});
 		initializationInFlight = { key, promise: operation };
 		return operation;
+	};
+
+	const resumeCatalogInitialization = async () => {
+		await initializationInFlight?.promise;
+		if (!posProfile.value || itemsLoaded.value || isOffline()) return;
+
+		await initialize(posProfile.value, customer.value, customerPriceList.value);
 	};
 
 	const loadCachedItems = async () => {
@@ -2208,6 +2215,7 @@ export const useItemsStore = defineStore("items", () => {
 		initialize,
 		loadItems,
 		loadItemGroups,
+		resumeCatalogInitialization,
 		loadCachedItems,
 		searchItems,
 		filterByGroup,
