@@ -64,9 +64,30 @@ After the fix, connectivity confirmation resumed catalog initialization. The fir
 
 These samples isolate catalog startup under delayed connectivity on the synthetic fixture. The representative catalog and physical-terminal measurements, including cashier unlock and stock and pricing readiness, remain open.
 
+## 1,000-item catalog benchmark
+
+The local Frappe 16.65.0 and ERPNext 16.63.0 Bench ran POS Awesome commit `650ff4f1` with Chromium Headless Shell 145 at 1280 × 720 over loopback. The synthetic catalog contained 1,000 eligible and priced items, including 25 with positive warehouse stock. The barcode target had 100 units at USD 10. Cold start and barcode used the full-catalog Counter Grid profile with Fast Counter enabled. Tests ran serially with one worker.
+
+| Measurement | Samples | p50 | p95 | Outcome |
+| --- | ---: | ---: | ---: | --- |
+| Cold browser to unlocked, editable grid | 3 | 7.85 s | 11.57 s | No 20-second catalog progress timeout |
+| Cold browser to visible stock and pricing readiness | 3 | 11.93 s | 16.64 s | All runs reached both readiness indicators |
+| Cached barcode Enter to visible cart row, browser clock | 6 | 15.7 ms | 19.9 ms | Passed the 100 ms target |
+| Fresh server search to visible result | 6 | 467.6 ms | 667.6 ms | Passed the 2 s target |
+| Cash submit to cashier confirmation, first run | 6 | 1,586.6 ms | 2,014.2 ms | Exceeded the 2 s target by 14.2 ms |
+| Cash submit to ERPNext confirmation, first run | 6 | 1,691.3 ms | 2,201.0 ms | All invoices confirmed by request ID |
+| Cash submit to cashier confirmation, repeat | 6 | 1,447.7 ms | 1,605.5 ms | Passed the 2 s target |
+| Cash submit to ERPNext confirmation, repeat | 6 | 1,584.1 ms | 1,745.8 ms | All invoices confirmed by request ID |
+
+Each cold sample started with authentication cookies and empty origin storage. All three recorded the 250 ms cache grace timeout. The six barcode samples followed two warm-ups and added the same stocked item directly with zero catalog lookup requests. The first warm-up also verified changing the quantity to two. Playwright-observed barcode-to-cart p95 was 408.4 ms, which includes driver overhead and differs from the browser-clock gate.
+
+Server search used a separate Counter Grid profile with limited search and Fast Counter enabled, sharing the same catalog and warehouse. After two warm-ups, each distinct partial query matched its own live HTTP response and returned one visible result. HTTP request p50/p95 was 33.38/47.81 ms.
+
+Cash used the limited-search profile and the same stocked item. All 16 invoices across the two runs, including warm-ups, were confirmed and canceled. In the slowest measured sample, dispatch took 200.5 ms, dispatch to response took 899.0 ms, and response to the focused empty cart took 914.7 ms. The response-to-cart interval includes the harness's UI assertions. The cash target passed on the repeat and was exceeded on the first run. Representative merchant catalog and physical-terminal coverage remain open.
+
 ## Roadmap dependencies
 
-- **POS-03** remains open for complete receipt coverage. The earlier evidence reports three cash invoices followed by a warning toast intercepting Pay.
+- **POS-03** remains open for browser and QZ receipts, split tender, totals, and retry without resubmission. Invoice confirmation and cancellation were exercised in the cash benchmark.
 - **POS-05** remains pending POS-04 and real offline fault/replay coverage.
 - **POS-07** remains pending POS-06 and the full live cashier credit and allocation matrix. The earlier backend partial-payment evidence still applies to that task.
 - **POS-06B and POS-09** are already represented on `stage-develop` by commit `00340a8b`, merged in [PR #3169](https://github.com/defendicon/POS-Awesome-V15/pull/3169). Their remaining tracker acceptance checks still need their own evidence.
