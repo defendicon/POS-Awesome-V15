@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1588,12 +1589,12 @@ test("cashier collects a credit sale in two payments", async ({ page }) => {
 			page.getByRole("button", { name: "Receive", exact: true }),
 		).toBeVisible();
 
+		const paymentMethod =
+			"posawesome.posawesome.api.payment_entry.process_pos_payment";
+		const paymentPath = "/api/method/" + paymentMethod;
 		const paymentResponse = () =>
 			page.waitForResponse(
-				(response) =>
-					response
-						.url()
-						.endsWith(".payment_entry.process_pos_payment"),
+				(response) => response.url().endsWith(paymentPath),
 				{ timeout: 30_000 },
 			);
 		let remaining = total;
@@ -1617,7 +1618,8 @@ test("cashier collects a credit sale in two payments", async ({ page }) => {
 			await page
 				.getByRole("button", { name: "Submit", exact: true })
 				.click();
-			const result = await (await responsePromise).json();
+			const response = await responsePromise;
+			const result = await response.json();
 			const entries = result.message?.new_payments_entry || [];
 			paymentEntries.push(
 				...entries.map((entry: { name: string }) => entry.name),
@@ -1650,6 +1652,94 @@ test("cashier collects a credit sale in two payments", async ({ page }) => {
 				.filter({ hasText: entries[0].name });
 			await summary.locator(".btn-modal-close").click();
 			await expect(summary).toBeHidden();
+			if (amount === 1 && remaining > 0) {
+				const request = response.request();
+				const form = new URLSearchParams(request.postData() || "");
+				const payload = JSON.parse(form.get("payload") || "{}");
+				expect(payload.company).toBe(invoice.company);
+				expect(payload.selected_invoices).toHaveLength(1);
+				payload.selected_invoices[0].outstanding_amount = remaining;
+				payload.total_selected_invoices = remaining;
+				const assertRejected = async (
+					company: string,
+					reason: RegExp,
+				) => {
+					const client_request_id = randomUUID();
+					const rejected = await page.request.post(paymentPath, {
+						headers: {
+							"X-Frappe-CSRF-Token": (await request.allHeaders())[
+								"x-frappe-csrf-token"
+							],
+						},
+						form: {
+							payload: JSON.stringify({
+								...payload,
+								company,
+								client_request_id,
+							}),
+						},
+					});
+					expect(rejected.status()).toBe(403);
+					const error = await rejected.json();
+					expect(error._server_messages).toMatch(reason);
+					expect(
+						await callFrappe(page, "frappe.client.get_count", {
+							doctype: "Payment Entry",
+							filters: {
+								posa_client_request_id: client_request_id,
+							},
+						}),
+					).toBe(0);
+					const unchanged = await readDocument(
+						"Sales Invoice",
+						invoiceName,
+					);
+					expect(Number(unchanged.outstanding_amount)).toBeCloseTo(
+						remaining,
+						2,
+					);
+				};
+				const [otherCompany] = await callFrappe(
+					page,
+					"frappe.client.get_list",
+					{
+						doctype: "Company",
+						fields: ["name"],
+						filters: { name: ["!=", invoice.company] },
+						limit_page_length: 1,
+					},
+				);
+				await assertRejected(
+					otherCompany?.name || "Unrelated POS fixture company",
+					/not available for company/i,
+				);
+				const cashier = process.env.POSA_E2E_CASHIER;
+				const pin = process.env.POSA_E2E_CASHIER_PIN;
+				expect(
+					cashier && pin,
+					"Prepared fixture cashier credentials are required",
+				).toBeTruthy();
+				await callFrappe(
+					page,
+					"posawesome.posawesome.api.employees.lock_terminal",
+					{
+						pos_profile: PROFILE,
+					},
+				);
+				try {
+					await assertRejected(
+						invoice.company,
+						/terminal is locked/i,
+					);
+				} finally {
+					const unlocked = await callFrappe(
+						page,
+						"posawesome.posawesome.api.employees.verify_terminal_employee_pin",
+						{ pos_profile: PROFILE, user: cashier, pin },
+					);
+					expect(unlocked.terminal_state.locked).toBe(false);
+				}
+			}
 		}
 	} finally {
 		try {

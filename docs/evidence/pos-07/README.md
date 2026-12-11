@@ -10,4 +10,4 @@ Use the disposable Counter Grid fixture and authentication from the [POS-01 evid
 yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'collects a credit sale' --workers=1
 ```
 
-The POS-05 [credit-limit case](../pos-05/README.md) covers a rejection during offline replay. The payment-processing unit suite covers denied profile access, a mismatched company and cross-scope invoice references. Live collection permissions and company-mismatch cases remain open.
+The POS-05 [credit-limit case](../pos-05/README.md) covers a rejection during offline replay. The payment-processing unit suite covers denied profile access, a mismatched company and cross-scope invoice references. The live test also resubmits the collection with fresh request IDs, first with a mismatched company and then while the cashier terminal is locked. ERPNext returns HTTP 403 with the corresponding reason for each request. Both requests leave Payment Entry count at zero for their request ID and the original invoice outstanding at USD 10. After PIN verification, the authorized final USD 10 payment clears the balance.
