@@ -1505,3 +1505,164 @@ async function verifyOfflineReplay(
 		}
 	}
 }
+
+test("cashier collects a credit sale in two payments", async ({ page }) => {
+	test.skip(
+		process.env.POSA_COUNTER_GRID_COLLECTION_E2E !== "1",
+		"Enable collections verification on a disposable fixture.",
+	);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await waitForPos(page);
+	const profile = await callFrappe(page, "frappe.client.get", {
+		doctype: "POS Profile",
+		name: PROFILE,
+	});
+	const fields = [
+		"posa_allow_credit_sale",
+		"posa_use_pos_awesome_payments",
+		"posa_allow_make_new_payments",
+		"posa_allow_reconcile_payments",
+	];
+	const setProfileFields = (values: Record<string, number>) =>
+		callFrappe(page, "frappe.client.set_value", {
+			doctype: "POS Profile",
+			name: PROFILE,
+			fieldname: values,
+		});
+	const readDocument = (doctype: string, name: string) =>
+		callFrappe(page, "frappe.client.get", { doctype, name });
+	const paymentEntries: string[] = [];
+	let invoiceName = "";
+	try {
+		await setProfileFields(
+			Object.fromEntries(fields.map((key) => [key, 1])),
+		);
+		await waitForPos(page);
+		await addSingleItem(page, BARCODE);
+		await establishWarmOnlineState(page);
+		await clickWithTerminalUnlockRetry(
+			page,
+			page.getByTestId("invoice-action-pay"),
+		);
+		const root = page.getByTestId("payment-root");
+		await root.getByText("Credit Sale?", { exact: true }).click();
+		await root.getByText("7 days", { exact: true }).click();
+		const dueDate = root.getByPlaceholder("Due Date");
+		await expect(dueDate).toHaveValue(/^\d{2}-\d{2}-\d{4}$/);
+		const [day, month, year] = (await dueDate.inputValue()).split("-");
+
+		const saleResponse = page.waitForResponse((response) =>
+			response.url().endsWith(".invoices.submit_invoice"),
+		);
+		await root.getByTestId("payment-submit").click();
+		const sale = await (await saleResponse).json();
+		invoiceName = sale.message?.name || "";
+		expect(invoiceName).toBeTruthy();
+		const invoice = await readDocument("Sales Invoice", invoiceName);
+		expect(invoice.docstatus).toBe(1);
+		expect(invoice.due_date).toBe([year, month, day].join("-"));
+		const expectedDue = new Date(invoice.posting_date + "T00:00:00Z");
+		expectedDue.setUTCDate(expectedDue.getUTCDate() + 7);
+		expect(invoice.due_date).toBe(expectedDue.toISOString().slice(0, 10));
+		expect(invoice.debit_to).toBeTruthy();
+		expect(Number(invoice.paid_amount)).toBe(0);
+		const total = Number(invoice.grand_total);
+		expect(Number(invoice.outstanding_amount)).toBeCloseTo(total, 2);
+		expect(total).toBeGreaterThan(1);
+
+		await expect(root).toBeHidden();
+		await page
+			.getByRole("button", { name: "Invoices", exact: true })
+			.click();
+		const invoiceManagement = page.getByTestId("invoice-management-dialog");
+		await invoiceManagement.getByRole("tab", { name: /Unpaid/ }).click();
+		await invoiceManagement
+			.getByRole("button", { name: "List", exact: true })
+			.click();
+		await invoiceManagement
+			.getByRole("row")
+			.filter({ hasText: invoiceName })
+			.getByRole("button", { name: "Add payment to invoice" })
+			.click();
+		await expect(
+			page.getByRole("button", { name: "Receive", exact: true }),
+		).toBeVisible();
+
+		const paymentResponse = () =>
+			page.waitForResponse(
+				(response) =>
+					response
+						.url()
+						.endsWith(".payment_entry.process_pos_payment"),
+				{ timeout: 30_000 },
+			);
+		let remaining = total;
+		for (const amount of [1, Number((total - 1).toFixed(2))]) {
+			const invoiceRow = page
+				.getByRole("row")
+				.filter({ hasText: invoiceName });
+			const selected = invoiceRow.getByRole("checkbox");
+			if (remaining === total) {
+				await expect(selected).toBeChecked();
+			} else {
+				await expect(selected).not.toBeChecked();
+				await invoiceRow.click();
+			}
+
+			const cashCard = page.locator(".new-payment-card").filter({
+				has: page.getByText("Cash", { exact: true }),
+			});
+			await cashCard.getByRole("spinbutton").fill(String(amount));
+			const responsePromise = paymentResponse();
+			await page
+				.getByRole("button", { name: "Submit", exact: true })
+				.click();
+			const result = await (await responsePromise).json();
+			const entries = result.message?.new_payments_entry || [];
+			paymentEntries.push(
+				...entries.map((entry: { name: string }) => entry.name),
+			);
+			expect(entries).toHaveLength(1);
+			const payment = await readDocument(
+				"Payment Entry",
+				entries[0].name,
+			);
+			expect(payment.docstatus).toBe(1);
+			expect(payment.paid_from).toBe(invoice.debit_to);
+			expect(payment.company).toBe(invoice.company);
+			expect(payment.references).toHaveLength(1);
+			expect(payment.references[0].reference_name).toBe(invoiceName);
+			expect(Number(payment.references[0].allocated_amount)).toBeCloseTo(
+				amount,
+				2,
+			);
+			remaining -= amount;
+			await expect
+				.poll(async () =>
+					Number(
+						(await readDocument("Sales Invoice", invoiceName))
+							.outstanding_amount,
+					),
+				)
+				.toBeCloseTo(remaining, 2);
+			const summary = page
+				.locator(".modal.show")
+				.filter({ hasText: entries[0].name });
+			await summary.locator(".btn-modal-close").click();
+			await expect(summary).toBeHidden();
+		}
+	} finally {
+		try {
+			for (const paymentName of paymentEntries.reverse()) {
+				await cancelInvoice(page, "Payment Entry", paymentName);
+			}
+			await cancelInvoice(page, "Sales Invoice", invoiceName);
+		} finally {
+			await setProfileFields(
+				Object.fromEntries(
+					fields.map((key) => [key, Number(profile[key] || 0)]),
+				),
+			);
+		}
+	}
+});
