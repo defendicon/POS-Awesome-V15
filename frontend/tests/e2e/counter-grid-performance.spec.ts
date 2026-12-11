@@ -1065,13 +1065,40 @@ test("live invoice outbox replays after a committed response is lost", async ({
 	}
 });
 
-test("offline sale survives a Chromium restart and replays once", async ({
-	context,
-	baseURL,
-}) => {
+const offlineReplayCases = [
+	{
+		title: "offline sale survives a Chromium restart and replays once",
+		conflict: null,
+	},
+	{
+		title: "offline replay retains a stock conflict in Invoice Sync",
+		conflict: "stock",
+	},
+	{
+		title: "offline replay retains a credit conflict in Invoice Sync",
+		conflict: "credit",
+	},
+] as const;
+
+for (const { title, conflict } of offlineReplayCases) {
+	test(title, ({ context, baseURL, page }) =>
+		verifyOfflineReplay({ context, baseURL, page }, conflict),
+	);
+}
+
+async function verifyOfflineReplay(
+	{
+		context,
+		baseURL,
+		page: observer,
+	}: { context: BrowserContext; baseURL?: string; page: Page },
+	conflict: (typeof offlineReplayCases)[number]["conflict"],
+) {
 	test.skip(
-		process.env.POSA_COUNTER_GRID_RESTART_E2E !== "1",
-		"Set POSA_COUNTER_GRID_RESTART_E2E=1 to verify live offline replay across a browser restart.",
+		(conflict
+			? process.env.POSA_COUNTER_GRID_CONFLICT_E2E
+			: process.env.POSA_COUNTER_GRID_RESTART_E2E) !== "1",
+		"Enable the corresponding live offline replay test for a disposable fixture.",
 	);
 	test.setTimeout(150_000);
 	const cashier = process.env.POSA_E2E_CASHIER;
@@ -1091,6 +1118,8 @@ test("offline sale survives a Chromium restart and replays once", async ({
 	let page = browser.pages()[0];
 	let invoiceName = "";
 	let requestId = "";
+	let undoConflict: (() => Promise<unknown>) | undefined;
+	let restoreCreditSale: (() => Promise<unknown>) | undefined;
 	type QueuedSale = {
 		payload: {
 			invoice: {
@@ -1098,6 +1127,9 @@ test("offline sale survives a Chromium restart and replays once", async ({
 				posting_date: string;
 				posting_time: string;
 				grand_total: number;
+				company: string;
+				customer: string;
+				items: { warehouse: string }[];
 			};
 		};
 	};
@@ -1136,6 +1168,30 @@ test("offline sale survives a Chromium restart and replays once", async ({
 				}),
 		);
 	try {
+		if (conflict) {
+			await observer.goto(POS_PATH, {
+				waitUntil: "domcontentloaded",
+			});
+			await observer.waitForFunction(
+				() => typeof (window as any).frappe?.call === "function",
+			);
+		}
+		if (conflict === "credit") {
+			const profile = await callFrappe(observer, "frappe.client.get", {
+				doctype: "POS Profile",
+				name: PROFILE,
+			});
+			const setCreditSale = (value: number) =>
+				callFrappe(observer, "frappe.client.set_value", {
+					doctype: "POS Profile",
+					name: PROFILE,
+					fieldname: "posa_allow_credit_sale",
+					value,
+				});
+			restoreCreditSale = () =>
+				setCreditSale(profile.posa_allow_credit_sale);
+			await setCreditSale(1);
+		}
 		await browser.addCookies(cookies);
 		await waitForPos(page);
 		await expect(
@@ -1173,7 +1229,13 @@ test("offline sale survives a Chromium restart and replays once", async ({
 		);
 		const root = page.getByTestId("payment-root");
 		await expect(root).toBeVisible();
-		await root.getByRole("button", { name: "Cash", exact: true }).click();
+		if (conflict === "credit") {
+			await root.getByText("Credit Sale?", { exact: true }).click();
+		} else {
+			await root
+				.getByRole("button", { name: "Cash", exact: true })
+				.click();
+		}
 		await root.getByTestId("payment-submit").click();
 		console.log("Pressed Submit while offline.");
 		await expect(
@@ -1186,7 +1248,149 @@ test("offline sale survives a Chromium restart and replays once", async ({
 		expect(requestId).toBeTruthy();
 		expect(invoice.posting_date).toBeTruthy();
 		expect(invoice.posting_time).toBeTruthy();
-		console.log("Offline browser queued sale before restart.");
+		console.log("Offline browser queued the sale.");
+		if (conflict) {
+			if (conflict === "stock") {
+				const profile = await callFrappe(
+					observer,
+					"frappe.client.get",
+					{
+						doctype: "POS Profile",
+						name: PROFILE,
+					},
+				);
+				const warehouse =
+					invoice.items[0].warehouse || profile.warehouse;
+				expect(warehouse).toBeTruthy();
+				const [bin] = await callFrappe(
+					observer,
+					"frappe.client.get_list",
+					{
+						doctype: "Bin",
+						filters: { item_code: ITEM_CODE, warehouse },
+						fields: ["actual_qty"],
+					},
+				);
+				expect(Number(bin.actual_qty)).toBeGreaterThan(0);
+				const issue = await callFrappe(
+					observer,
+					"frappe.client.insert",
+					{
+						doc: {
+							doctype: "Stock Entry",
+							stock_entry_type: "Material Issue",
+							purpose: "Material Issue",
+							company: invoice.company,
+							items: [
+								{
+									item_code: ITEM_CODE,
+									qty: bin.actual_qty,
+									s_warehouse: warehouse,
+									expense_account: profile.expense_account,
+									cost_center: profile.cost_center,
+								},
+							],
+						},
+					},
+				);
+				undoConflict = async () => {
+					const current = await callFrappe(
+						observer,
+						"frappe.client.get",
+						{
+							doctype: "Stock Entry",
+							name: issue.name,
+						},
+					);
+					if (current.docstatus === 1) {
+						await callFrappe(observer, "frappe.client.cancel", {
+							doctype: "Stock Entry",
+							name: issue.name,
+						});
+					} else if (current.docstatus === 0) {
+						await callFrappe(observer, "frappe.client.delete", {
+							doctype: "Stock Entry",
+							name: issue.name,
+						});
+					}
+				};
+				await callFrappe(observer, "frappe.client.submit", {
+					doc: issue,
+				});
+			} else {
+				const customer = await callFrappe(
+					observer,
+					"frappe.client.get",
+					{
+						doctype: "Customer",
+						name: invoice.customer,
+					},
+				);
+				const originalLimits = customer.credit_limits || [];
+				const limits = originalLimits.filter(
+					(row: { company: string }) =>
+						row.company !== invoice.company,
+				);
+				await callFrappe(observer, "frappe.client.save", {
+					doc: {
+						...customer,
+						credit_limits: [
+							...limits,
+							{ company: invoice.company, credit_limit: 1 },
+						],
+					},
+				});
+				undoConflict = async () => {
+					const current = await callFrappe(
+						observer,
+						"frappe.client.get",
+						{ doctype: "Customer", name: invoice.customer },
+					);
+					await callFrappe(observer, "frappe.client.save", {
+						doc: { ...current, credit_limits: originalLimits },
+					});
+				};
+			}
+			const replayResponse = page.waitForResponse(
+				(response) =>
+					response.url().endsWith(".submit_invoice_outbox_entry"),
+				{ timeout: 60_000 },
+			);
+			await browser.setOffline(false);
+			const rejection = await replayResponse;
+			expect(rejection.ok()).toBe(false);
+			const responseBody = await rejection.json();
+			expect(responseBody._server_messages).toMatch(
+				conflict === "stock" ? /available_qty/ : /credit limit/i,
+			);
+			await page
+				.getByRole("button", { name: /View invoice sync/i })
+				.first()
+				.click();
+			const row = page
+				.getByRole("dialog")
+				.getByRole("row")
+				.filter({ hasText: requestId });
+			await expect(row).toBeVisible();
+			const error =
+				conflict === "stock"
+					? /has only 0 in stock.*requested 1/i
+					: /^Please contact your administrator to extend the credit limits/i;
+			await expect(
+				row.locator('[data-test="invoice-sync-error"]'),
+			).toContainText(error);
+			await expect(
+				row.getByRole("button", { name: "Retry", exact: true }),
+			).toBeVisible();
+			expect(
+				await findSubmittedInvoiceByRequestId(
+					observer,
+					"Sales Invoice",
+					requestId,
+				),
+			).toBeNull();
+			return;
+		}
 		await browser.close();
 
 		browser = await launch();
@@ -1246,7 +1450,10 @@ test("offline sale survives a Chromium restart and replays once", async ({
 		expect(
 			await callFrappe(page, "frappe.client.get_count", {
 				doctype: "Sales Invoice",
-				filters: { docstatus: 1, posa_client_request_id: requestId },
+				filters: {
+					docstatus: 1,
+					posa_client_request_id: requestId,
+				},
 			}),
 		).toBe(1);
 		await expect
@@ -1263,14 +1470,38 @@ test("offline sale survives a Chromium restart and replays once", async ({
 		);
 	} finally {
 		try {
-			if (invoiceName)
+			if (conflict && requestId) {
+				const submitted = await findSubmittedInvoiceByRequestId(
+					observer,
+					"Sales Invoice",
+					requestId,
+				);
+				if (submitted)
+					await cancelInvoice(
+						observer,
+						"Sales Invoice",
+						submitted.name,
+					);
+			} else if (invoiceName) {
 				await cancelInvoice(page, "Sales Invoice", invoiceName);
+			}
 		} finally {
 			try {
 				await browser.close();
 			} finally {
-				await rm(directory, { recursive: true, force: true });
+				try {
+					await undoConflict?.();
+				} finally {
+					try {
+						await restoreCreditSale?.();
+					} finally {
+						await rm(directory, {
+							recursive: true,
+							force: true,
+						});
+					}
+				}
 			}
 		}
 	}
-});
+}

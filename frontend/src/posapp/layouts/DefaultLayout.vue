@@ -588,13 +588,14 @@ async function refreshOfflineProductCatalog() {
 	}
 }
 
-async function callOfflineSyncMethod(method, args = {}) {
+async function callOfflineSyncMethod(method, args = {}, options = {}) {
 	if (typeof frappe === "undefined" || typeof frappe.call !== "function") {
 		throw new Error("Frappe call API is unavailable");
 	}
 	const response = await frappe.call({
 		method,
 		args,
+		...options,
 	});
 	return typeof response?.message === "undefined" ? response || {} : response.message;
 }

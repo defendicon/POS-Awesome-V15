@@ -172,7 +172,7 @@
 										class="text-caption"
 										data-test="invoice-sync-error"
 									>
-										{{ item.last_error }}
+										{{ invoiceSyncError(item.last_error) }}
 									</div>
 									<div class="text-caption">
 										{{ __("Attempts") }}: {{ item.retry_count || 0 }}
@@ -254,7 +254,9 @@
 <script setup>
 import { computed, ref, watch, onUnmounted } from "vue";
 import { formatUtils } from "../format";
+import { extractServerMessage } from "../services/api";
 import { reprintOfflineReceipt } from "../services/offlineReceiptPrint";
+import { formatStockShortageError } from "../utils/stock";
 import {
 	getInvoiceRecoveryRows,
 	retryInvoiceRecovery,
@@ -297,6 +299,39 @@ const statusLabels = {
 	dead_letter: "Needs attention",
 	draft: "ERPNext draft awaiting submission",
 };
+
+function parseSyncErrorJson(value) {
+	try {
+		return JSON.parse(value);
+	} catch {
+		return null;
+	}
+}
+
+function invoiceSyncError(value) {
+	const saved = parseSyncErrorJson(value);
+	const response = saved?.responseJSON || saved?.xhr?.responseJSON || saved;
+	const fallback = __("Invoice sync failed");
+	const message =
+		extractServerMessage(response, true) ||
+		response?.message ||
+		response?.statusText ||
+		(saved && typeof saved === "object" ? fallback : value);
+	const stock = parseSyncErrorJson(message)?.errors || response?.errors;
+	if (
+		Array.isArray(stock) &&
+		stock.length &&
+		stock.every((row) => row?.item_code && row.requested_qty != null && row.available_qty != null)
+	) {
+		return stock.map((row) => {
+			const item = row.item_name || row.item_code;
+			const label = row.warehouse ? `${item} (${row.warehouse})` : item;
+			return formatStockShortageError(label, row.available_qty, row.requested_qty);
+		}).join(" ");
+	}
+	if (typeof message !== "string") return fallback;
+	return window.frappe?.utils?.strip_html?.(message) || message;
+}
 
 function statusLabel(row) {
 	const status = row.recovery_state === "draft" ? "draft" : row.status;

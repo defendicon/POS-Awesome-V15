@@ -1,6 +1,6 @@
 # POS-05 offline invoice replay
 
-Status is **In progress** in [draft PR #3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168).
+Status is **In review** in [draft PR #3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168).
 
 ## Committed response lost
 
@@ -34,4 +34,12 @@ Use the disposable Counter Grid fixture and authentication settings in the [POS-
 yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'survives a Chromium' --workers=1
 ```
 
-Cashier-facing stock and credit conflict verification remains open.
+## Stock and customer credit conflicts
+
+The stock scenario queues a cash sale offline, then submits a Material Issue from an online browser to exhaust the item's stock in the configured warehouse. The credit scenario queues an unpaid credit sale and lowers the fixture customer's company credit limit before reconnecting. Both scenarios exercise ERPNext's live validation and check that Invoice Sync retains the original request ID, shows the rejection reason, and still offers Retry. ERPNext had no submitted Sales Invoice for either request ID. Background replay leaves the validation message on the queue row. The stock message shows the item, warehouse, and quantities, and the credit message shows the ERPNext credit-limit reason.
+
+Use a disposable Counter Grid fixture with a stocked item in a single warehouse, profile expense account and cost center, a fixture customer, and an administrative test session that can submit and cancel Stock Entries and update customer credit limits. The test restores the credit settings and reverses the Material Issue. Set `POSA_COUNTER_GRID_CONFLICT_E2E=1` in addition to the normal fixture settings and run from `frontend`:
+
+```sh
+yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'conflict in Invoice Sync' --workers=1
+```
