@@ -830,3 +830,130 @@ test("warm one-item cash submission stays below the p95 target", async ({
 		`Warm one-item submission p95 ${p95Ms}ms exceeded ${P95_LIMIT_MS}ms.`,
 	).toBeLessThanOrEqual(P95_LIMIT_MS);
 });
+
+test("live invoice outbox replays after a committed response is lost", async ({
+	page,
+}) => {
+	test.skip(
+		process.env.POSA_COUNTER_GRID_REPLAY_E2E !== "1",
+		"Set POSA_COUNTER_GRID_REPLAY_E2E=1 to run live response-loss verification.",
+	);
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await waitForPos(page);
+	const doctype = await resolveInvoiceDoctype(page);
+	await addSingleItem(page, BARCODE);
+	await unlockTerminalDialogIfVisible(page);
+	const notice = page
+		.getByRole("status")
+		.filter({
+			hasText:
+				"Payment methods refreshed. Please review before proceeding.",
+		})
+		.first();
+	if (await notice.isVisible())
+		await notice
+			.getByRole("button", { name: "Close", exact: true })
+			.click();
+	await clickWithTerminalUnlockRetry(
+		page,
+		page.getByTestId("invoice-action-pay"),
+	);
+	const root = page.getByTestId("payment-root");
+	await expect(root).toBeVisible();
+	await root.getByRole("button", { name: "Cash", exact: true }).click();
+	await establishWarmOnlineState(page);
+
+	const submitPath =
+		"**/api/method/posawesome.posawesome.api.invoices.submit_invoice";
+	const replayMethod =
+		"posawesome.posawesome.api.offline_sync.invoices.submit_invoice_outbox_entry";
+	const replayPath = "**/api/method/" + replayMethod;
+	let payload: Record<string, unknown> = {};
+	let response: { name?: string } | undefined;
+	let requestId = "";
+	let originalName = "";
+	await page.route(replayPath, (route) => route.abort("failed"));
+	await page.route(
+		submitPath,
+		async (route) => {
+			const params = new URLSearchParams(
+				route.request().postData() || "",
+			);
+			const invoice = JSON.parse(params.get("invoice") || "{}");
+			const data = JSON.parse(params.get("data") || "{}");
+			requestId =
+				invoice.posa_client_request_id ||
+				data.posa_client_request_id ||
+				data.client_request_id;
+			payload = { client_request_id: requestId, invoice, data };
+			const result = await route.fetch();
+			response = (await result.json()).message;
+			await route.abort("connectionreset");
+		},
+		{ times: 1 },
+	);
+
+	try {
+		await root.getByTestId("payment-submit").click();
+		await expect
+			.poll(() => response?.name || "", { timeout: 30_000 })
+			.not.toBe("");
+		expect(requestId).toBeTruthy();
+		originalName = response?.name || "";
+		await expect
+			.poll(
+				async () =>
+					(
+						await findSubmittedInvoiceByRequestId(
+							page,
+							doctype,
+							requestId,
+						)
+					)?.name,
+				{ timeout: 40_000 },
+			)
+			.toBe(originalName);
+		await expect
+			.poll(() => hasDurableInvoiceIntent(page, requestId))
+			.toBe(true);
+		const readInvoice = () =>
+			callFrappe(page, "frappe.client.get", {
+				doctype,
+				name: originalName,
+			});
+		const before = await readInvoice();
+		await page.unroute(replayPath);
+		const results = await Promise.all([
+			callFrappe(page, replayMethod, payload),
+			callFrappe(page, replayMethod, payload),
+		]);
+		for (const replay of results) {
+			expect(replay.acknowledged).toBe(true);
+			expect(replay.invoice.name).toBe(originalName);
+			expect(replay.client_request_id).toBe(requestId);
+		}
+		const after = await readInvoice();
+		expect([
+			after.posting_date,
+			after.posting_time,
+			after.grand_total,
+			after.paid_amount,
+		]).toEqual([
+			before.posting_date,
+			before.posting_time,
+			before.grand_total,
+			before.paid_amount,
+		]);
+		const count = await callFrappe(page, "frappe.client.get_count", {
+			doctype,
+			filters: { docstatus: 1, posa_client_request_id: requestId },
+		});
+		expect(count).toBe(1);
+		console.log(
+			"POS-05 confirmed lost response, durable intent, and two acknowledged retries for exactly one submitted invoice.",
+		);
+	} finally {
+		await page.unroute(replayPath);
+		await cancelInvoice(page, doctype, originalName);
+	}
+});
