@@ -21,6 +21,8 @@ On the same v16 Bench at revision `5b1f0d1a`, the synthetic Counter Grid profile
 
 The cashier scanned the USD 10 item, entered a USD 1.10 additional discount, and paid USD 4.00 cash plus USD 5.90 card. The submitted invoice and the browser preview for that invoice both showed USD 0.90 tax and a USD 9.90 total, with both allocations. The test invoice was canceled.
 
-Before locking the card amount, the automatic remainder showed USD 5.91 while ERPNext's draft total was USD 9.90. That attempt reached ERPNext's change-account validation. The completed verification used the payment amount lock and exact allocations. Automatic remainder rounding requires separate investigation.
+The first automated run combined focusing and filling the unlocked card field in one Playwright action. The focus handler filled USD 5.90 while Playwright was entering the same amount. The field contained `5.905.90` before blur, and normalization produced USD 5.91. That attempt reached ERPNext's change-account validation.
+
+On revision `c7db2b6d`, entering USD 4.00 cash and focusing the unlocked card field without editing it produced USD 5.90. The sale submitted at USD 9.90 with zero overpayment, and the browser receipt matched both ERPNext allocations. A repeat focused the card field, selected its value, and replaced it using keyboard input. The exact allocations and receipt passed again. Both test invoices were canceled. For automation, focus the tender field and assert its automatic value before sending any input.
 
 ERPNext stored USD 1.00 on the tax row before discount and USD 0.90 after discount. Raw ESC/POS receipts now use the after-discount amount for that row when it is available on a discounted invoice. The regression test checks the tax line, discount, total, and both tenders. Live QZ Tray printer delivery and timeout recovery remain pending.
