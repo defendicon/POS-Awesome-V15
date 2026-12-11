@@ -14,6 +14,14 @@ To reproduce, use the disposable Counter Grid fixture and authentication setting
 yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'outbox replays' --workers=1
 ```
 
+## Concurrent replay from separate sessions
+
+The response-loss test also ran with two separate browser contexts and independently authenticated Frappe sessions for the same authorized fixture account. Both sessions sent the original outbox payload concurrently and acknowledged the same submitted invoice.
+
+Before retry, the invoice had one Stock Ledger Entry for the item with the expected outbound quantity, and one GL Entry for its cash account with the expected base paid amount. The stock rows and all active GL rows for that invoice matched before and after retry. The test canceled the fixture invoice after the checks.
+
+To include this case in the response-loss command above, set `POSA_COUNTER_GRID_REPLAY_USER` and `POSA_COUNTER_GRID_REPLAY_PASSWORD` to a disposable account authorized to replay that fixture invoice. The primary fixture session must also be able to read Stock Ledger Entry and GL Entry.
+
 ## Offline sale across a Chromium restart
 
 On the same live v16 fixture, the cashier submitted a cash sale while Chromium was offline. The POS confirmed the offline save and stored the invoice intent in IndexedDB. The test closed Chromium and reopened the same browser profile. Before releasing the outbox request on reconnect, it checked that the original request ID and posting timestamp were still queued.
@@ -26,4 +34,4 @@ Use the disposable Counter Grid fixture and authentication settings in the [POS-
 yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'survives a Chromium' --workers=1
 ```
 
-An independently authenticated competing terminal, stock and credit conflict visibility, and separate stock and payment ledger counts remain open.
+Cashier-facing stock and credit conflict verification remains open.

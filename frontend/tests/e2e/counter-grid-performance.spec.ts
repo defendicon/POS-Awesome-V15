@@ -2,7 +2,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { chromium, expect, test, type Page, type Request } from "@playwright/test";
+import {
+	chromium,
+	expect,
+	test,
+	type Page,
+	type Request,
+} from "@playwright/test";
 
 import {
 	cleanupProvisionedTerminalCashier,
@@ -835,11 +841,19 @@ test("warm one-item cash submission stays below the p95 target", async ({
 
 test("live invoice outbox replays after a committed response is lost", async ({
 	page,
+	browser,
+	baseURL,
 }) => {
 	test.skip(
 		process.env.POSA_COUNTER_GRID_REPLAY_E2E !== "1",
 		"Set POSA_COUNTER_GRID_REPLAY_E2E=1 to run live response-loss verification.",
 	);
+	const replayUser = process.env.POSA_COUNTER_GRID_REPLAY_USER;
+	const replayPassword = process.env.POSA_COUNTER_GRID_REPLAY_PASSWORD;
+	expect(
+		Boolean(replayUser) === Boolean(replayPassword),
+		"Set both replay login variables",
+	).toBe(true);
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await waitForPos(page);
 	const doctype = await resolveInvoiceDoctype(page);
@@ -895,7 +909,43 @@ test("live invoice outbox replays after a committed response is lost", async ({
 		{ times: 1 },
 	);
 
+	const secondTerminal =
+		replayUser && replayPassword
+			? await browser.newContext({
+					baseURL,
+					storageState: { cookies: [], origins: [] },
+				})
+			: undefined;
 	try {
+		let replayPage = page;
+		if (secondTerminal && replayUser && replayPassword) {
+			const login = await secondTerminal.request.post(
+				"/api/method/login",
+				{
+					form: { usr: replayUser, pwd: replayPassword },
+				},
+			);
+			expect(login.ok(), "Independent terminal login").toBe(true);
+			const firstSid = (await page.context().cookies()).find(
+				({ name }) => name === "sid",
+			);
+			const secondSid = (await secondTerminal.cookies()).find(
+				({ name }) => name === "sid",
+			);
+			expect(
+				Boolean(
+					firstSid && secondSid && firstSid.value !== secondSid.value,
+				),
+			).toBe(true);
+			replayPage = await secondTerminal.newPage();
+			await replayPage.goto(POS_PATH, { waitUntil: "domcontentloaded" });
+			await replayPage.waitForFunction(
+				() => typeof (window as any).frappe?.call === "function",
+			);
+			expect(
+				await callFrappe(replayPage, "frappe.auth.get_logged_user"),
+			).toBe(replayUser);
+		}
 		await root.getByTestId("payment-submit").click();
 		await expect
 			.poll(() => response?.name || "", { timeout: 30_000 })
@@ -924,10 +974,53 @@ test("live invoice outbox replays after a committed response is lost", async ({
 				name: originalName,
 			});
 		const before = await readInvoice();
+		const ledgerRows = (
+			ledgerDoctype: string,
+			fields: string[],
+			filters: Record<string, unknown>,
+		) =>
+			callFrappe(page, "frappe.client.get_list", {
+				doctype: ledgerDoctype,
+				fields,
+				filters: {
+					voucher_type: doctype,
+					voucher_no: originalName,
+					is_cancelled: 0,
+					...filters,
+				},
+				order_by: "name asc",
+				limit_page_length: 0,
+			});
+		const readStock = () =>
+			ledgerRows("Stock Ledger Entry", ["name", "actual_qty"], {
+				item_code: ITEM_CODE,
+			});
+		const readGl = () =>
+			ledgerRows("GL Entry", ["name", "account", "debit", "credit"], {});
+		const stockBefore = secondTerminal ? await readStock() : undefined;
+		const glBefore = secondTerminal ? await readGl() : undefined;
+		if (secondTerminal) {
+			expect(stockBefore).toHaveLength(1);
+			expect(Number(stockBefore[0].actual_qty)).toBe(
+				-Number(before.items[0].stock_qty),
+			);
+			const payment = before.payments.find(
+				(row: { mode_of_payment: string }) =>
+					row.mode_of_payment === "Cash",
+			);
+			expect(payment?.account).toBeTruthy();
+			const cashRows = glBefore.filter(
+				(row: { account: string }) => row.account === payment.account,
+			);
+			expect(cashRows).toHaveLength(1);
+			expect(Number(cashRows[0].debit) - Number(cashRows[0].credit)).toBe(
+				Number(before.base_paid_amount),
+			);
+		}
 		await page.unroute(replayPath);
 		const results = await Promise.all([
 			callFrappe(page, replayMethod, payload),
-			callFrappe(page, replayMethod, payload),
+			callFrappe(replayPage, replayMethod, payload),
 		]);
 		for (const replay of results) {
 			expect(replay.acknowledged).toBe(true);
@@ -951,12 +1044,24 @@ test("live invoice outbox replays after a committed response is lost", async ({
 			filters: { docstatus: 1, posa_client_request_id: requestId },
 		});
 		expect(count).toBe(1);
+		if (secondTerminal) {
+			expect(await readStock()).toEqual(stockBefore);
+			expect(await readGl()).toEqual(glBefore);
+			console.log(
+				"Separate authenticated sessions preserved one stock movement and one cash GL posting.",
+			);
+		}
 		console.log(
 			"POS-05 confirmed lost response, durable intent, and two acknowledged retries for exactly one submitted invoice.",
 		);
 	} finally {
 		await page.unroute(replayPath);
-		await cancelInvoice(page, doctype, originalName);
+		await secondTerminal?.close();
+		await cancelInvoice(
+			page,
+			doctype,
+			originalName || response?.name || "",
+		);
 	}
 });
 
