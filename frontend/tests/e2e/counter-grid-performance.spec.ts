@@ -1,6 +1,8 @@
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { chromium, expect, test, type Page, type Request } from "@playwright/test";
 
 import {
 	cleanupProvisionedTerminalCashier,
@@ -955,5 +957,215 @@ test("live invoice outbox replays after a committed response is lost", async ({
 	} finally {
 		await page.unroute(replayPath);
 		await cancelInvoice(page, doctype, originalName);
+	}
+});
+
+test("offline sale survives a Chromium restart and replays once", async ({
+	context,
+	baseURL,
+}) => {
+	test.skip(
+		process.env.POSA_COUNTER_GRID_RESTART_E2E !== "1",
+		"Set POSA_COUNTER_GRID_RESTART_E2E=1 to verify live offline replay across a browser restart.",
+	);
+	test.setTimeout(150_000);
+	const cashier = process.env.POSA_E2E_CASHIER;
+	const pin = process.env.POSA_E2E_CASHIER_PIN;
+	expect(
+		cashier && pin,
+		"A prepared fixture cashier and PIN are required",
+	).toBeTruthy();
+	const directory = await mkdtemp(join(tmpdir(), "posa-restart-"));
+	const cookies = await context.cookies();
+	const launch = () =>
+		chromium.launchPersistentContext(directory, {
+			baseURL,
+			viewport: { width: 1280, height: 720 },
+		});
+	let browser = await launch();
+	let page = browser.pages()[0];
+	let invoiceName = "";
+	let requestId = "";
+	type QueuedSale = {
+		payload: {
+			invoice: {
+				posa_client_request_id: string;
+				posting_date: string;
+				posting_time: string;
+				grand_total: number;
+			};
+		};
+	};
+	const readQueue = () =>
+		page.evaluate(
+			() =>
+				new Promise<QueuedSale[]>((resolve, reject) => {
+					const request = indexedDB.open("posawesome_offline");
+					request.onerror = () => reject(request.error);
+					request.onsuccess = () => {
+						const db = request.result;
+						if (!db.objectStoreNames.contains("write_queue")) {
+							db.close();
+							resolve([]);
+							return;
+						}
+						const read = db
+							.transaction("write_queue")
+							.objectStore("write_queue")
+							.getAll();
+						read.onsuccess = () => {
+							db.close();
+							resolve(
+								read.result.filter(
+									(row) =>
+										row.entity_type === "invoice" &&
+										row.status !== "synced",
+								),
+							);
+						};
+						read.onerror = () => {
+							db.close();
+							reject(read.error);
+						};
+					};
+				}),
+		);
+	try {
+		await browser.addCookies(cookies);
+		await waitForPos(page);
+		await expect(
+			page.getByTestId("counter-grid-health-pricing"),
+		).toHaveText("Pricing ready", { timeout: 60_000 });
+		await expect(page.getByTestId("counter-grid-health-stock")).toHaveText(
+			"Stock ready",
+			{ timeout: 60_000 },
+		);
+		await page.getByRole("button", { name: "Open actions menu" }).click();
+		await page.getByText("Lock Screen", { exact: true }).click();
+		await expect(
+			page.locator('[data-test="terminal-lock-dialog"]'),
+		).toBeVisible();
+		const lock = page.locator('[data-test="terminal-lock-dialog"]');
+		await lock
+			.locator(".employee-switch-dialog__option")
+			.filter({ hasText: cashier! })
+			.click();
+		await lock.getByRole("textbox", { name: "Cashier PIN" }).fill(pin!);
+		await expect(lock).toBeHidden({ timeout: 15_000 });
+		console.log("Cashier PIN verified online.");
+		await expect(
+			page.locator('[data-test="terminal-lock-dialog"]'),
+		).toBeHidden();
+		await addSingleItem(page, BARCODE);
+		console.log("Item in cart before disconnect.");
+		await browser.setOffline(true);
+		await expect
+			.poll(() => page.evaluate(() => navigator.onLine))
+			.toBe(false);
+		await clickWithTerminalUnlockRetry(
+			page,
+			page.getByTestId("invoice-action-pay"),
+		);
+		const root = page.getByTestId("payment-root");
+		await expect(root).toBeVisible();
+		await root.getByRole("button", { name: "Cash", exact: true }).click();
+		await root.getByTestId("payment-submit").click();
+		console.log("Pressed Submit while offline.");
+		await expect(
+			page.getByText("Invoice saved offline", { exact: true }),
+		).toBeVisible();
+		await expect.poll(async () => (await readQueue()).length).toBe(1);
+		const [entry] = await readQueue();
+		const invoice = entry.payload.invoice;
+		requestId = invoice.posa_client_request_id;
+		expect(requestId).toBeTruthy();
+		expect(invoice.posting_date).toBeTruthy();
+		expect(invoice.posting_time).toBeTruthy();
+		console.log("Offline browser queued sale before restart.");
+		await browser.close();
+
+		browser = await launch();
+		await browser.addCookies(cookies);
+		page = browser.pages()[0];
+		const replayPath =
+			"**/api/method/posawesome.posawesome.api.offline_sync.invoices.submit_invoice_outbox_entry";
+		let releaseReplay!: () => void;
+		const replayGate = new Promise<void>((resolve) => {
+			releaseReplay = resolve;
+		});
+		await browser.route(replayPath, async (route) => {
+			await replayGate;
+			await route.continue();
+		});
+		try {
+			await page.goto(POS_PATH, { waitUntil: "domcontentloaded" });
+			await expect
+				.poll(async () =>
+					(await readQueue()).some(
+						(row) =>
+							row.payload.invoice.posa_client_request_id ===
+							requestId,
+					),
+				)
+				.toBe(true);
+			console.log("Restarted Chromium retained the queued identity.");
+		} finally {
+			releaseReplay();
+		}
+		await expect
+			.poll(
+				async () => {
+					invoiceName =
+						(
+							await findSubmittedInvoiceByRequestId(
+								page,
+								"Sales Invoice",
+								requestId,
+							)
+						)?.name || "";
+					return invoiceName;
+				},
+				{ timeout: 60_000 },
+			)
+			.not.toBe("");
+		const actual = await callFrappe(page, "frappe.client.get", {
+			doctype: "Sales Invoice",
+			name: invoiceName,
+		});
+		expect(actual.posting_date).toBe(invoice.posting_date);
+		expect(String(actual.posting_time).split(".")[0]).toBe(
+			String(invoice.posting_time).split(".")[0],
+		);
+		expect(actual.grand_total).toBe(invoice.grand_total);
+		expect(actual.paid_amount).toBeCloseTo(invoice.grand_total, 2);
+		expect(
+			await callFrappe(page, "frappe.client.get_count", {
+				doctype: "Sales Invoice",
+				filters: { docstatus: 1, posa_client_request_id: requestId },
+			}),
+		).toBe(1);
+		await expect
+			.poll(async () =>
+				(await readQueue()).some(
+					(row) =>
+						row.payload.invoice.posa_client_request_id ===
+						requestId,
+				),
+			)
+			.toBe(false);
+		console.log(
+			"Reconnected: exactly one submitted invoice preserved the queue time and amount.",
+		);
+	} finally {
+		try {
+			if (invoiceName)
+				await cancelInvoice(page, "Sales Invoice", invoiceName);
+		} finally {
+			try {
+				await browser.close();
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		}
 	}
 });

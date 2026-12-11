@@ -14,4 +14,16 @@ To reproduce, use the disposable Counter Grid fixture and authentication setting
 yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'outbox replays' --workers=1
 ```
 
-The browser was online when the initial sale was sent. Offline enqueue followed by a fresh browser session, an independently authenticated competing terminal, stock and credit conflicts, and separate stock and payment ledger counts remain open.
+## Offline sale across a Chromium restart
+
+On the same live v16 fixture, the cashier submitted a cash sale while Chromium was offline. The POS confirmed the offline save and stored the invoice intent in IndexedDB. The test closed Chromium and reopened the same browser profile. Before releasing the outbox request on reconnect, it checked that the original request ID and posting timestamp were still queued.
+
+ERPNext submitted exactly one Sales Invoice for that request ID. The invoice posting date, posting time, grand total and paid amount matched the queued sale. The POS removed the acknowledged write from its queue. The test canceled the fixture invoice.
+
+Use the disposable Counter Grid fixture and authentication settings in the [POS-01 evidence](../pos-01/README.md), including an online cashier user with a PIN. Set `POSA_COUNTER_GRID_RESTART_E2E=1` as an additional opt-in and run from `frontend`:
+
+```sh
+yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'survives a Chromium' --workers=1
+```
+
+An independently authenticated competing terminal, stock and credit conflict visibility, and separate stock and payment ledger counts remain open.
