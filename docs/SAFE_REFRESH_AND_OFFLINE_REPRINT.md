@@ -184,3 +184,24 @@ remain subject to browser storage durability and the existing 200ms snapshot
 debounce. No screenshots or temporary test logs are included in the changes.
 
 Suggested commit: `feat(offline): add safe refresh and pending receipt reprint`
+
+
+## Zero-pending cache-clear diagnostics
+
+Pending invoice counts do not include every saved cashier cart or submission
+intent journal on the device. Safe Refresh now shows both journal counts using
+the same device-wide reader as the cache-clear guard, including other cashier or
+profile sessions. They do not prevent a normal Safe Refresh. Destructive cache
+clearing still protects those records and its failure notification includes the
+underlying error rather than only “Failed to clear cache”.
+
+The reported intermittent terminal error was no longer reproducible by the user;
+this change improves diagnostics and does not claim to resolve an unidentified
+runtime failure. No recovery record is deleted or automatically reconciled.
+
+Verification: 50 focused tests passed across safe refresh, its dialog, navbar,
+offline reliability and invoice layout. The zero-pending test retains a saved
+cart and submission intent, verifies both counts, and checks that cache deletion
+remains blocked. The dialog test verifies that these records still allow refresh,
+and the navbar test checks that the underlying failure reaches notification
+history. Production build/type checking and the Chrome 109 CSS audit passed.

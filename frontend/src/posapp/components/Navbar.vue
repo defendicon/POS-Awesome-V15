@@ -1055,6 +1055,7 @@ export default {
 				this.toastStore.show({
 					color: "error",
 					title: this.__("Failed to clear cache"),
+					detail: e instanceof Error ? e.message : String(e),
 				});
 			} finally {
 				this.clearingCache = false;

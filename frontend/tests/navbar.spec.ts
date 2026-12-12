@@ -364,6 +364,9 @@ describe("Navbar supervisor access", () => {
 			(entry: { title: string }) => entry.title,
 		);
 		expect(shownTitles).toContain("Failed to clear cache");
+		expect((wrapper.vm as any).toastStore.history.find(
+			(entry: { title: string }) => entry.title === "Failed to clear cache",
+		)?.detail).toBe("boom");
 		expect(shownTitles).not.toContain("Cache cleared successfully");
 	});
 

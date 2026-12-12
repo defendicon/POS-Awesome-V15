@@ -14,6 +14,15 @@
 					</p>
 					<p>{{ __("Pending invoices") }}: {{ summary.pendingInvoices }}</p>
 					<p>{{ __("Other pending transactions") }}: {{ summary.pendingOtherWrites }}</p>
+					<p>{{ __("Saved carts on this device") }}: {{ summary.savedCarts }}</p>
+					<p>{{ __("Submission recovery records") }}: {{ summary.submissionIntents }}</p>
+					<p v-if="summary.savedCarts || summary.submissionIntents">
+						{{
+							__(
+								"These recovery records can block cache clearing even when pending invoices are 0. Review saved carts and invoice recovery before clearing cache.",
+							)
+						}}
+					</p>
 					<p>
 						{{
 							__(

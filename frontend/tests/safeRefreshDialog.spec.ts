@@ -60,6 +60,8 @@ describe("ERP safe refresh confirmation", () => {
 			hasCart: true,
 			pendingInvoices: 2,
 			pendingOtherWrites: 1,
+			savedCarts: 0,
+			submissionIntents: 0,
 		});
 	});
 	afterEach(() => {
@@ -77,6 +79,26 @@ describe("ERP safe refresh confirmation", () => {
 		await wrapper.findAll("button")[1]!.trigger("click");
 		await flushPromises();
 		expect(prepareSafeRefresh).toHaveBeenCalledTimes(2);
+		expect(reload).toHaveBeenCalledOnce();
+	});
+	it("explains saved recovery data when pending invoices are zero without blocking refresh", async () => {
+		vi.mocked(prepareSafeRefresh).mockResolvedValue({
+			hasCart: false,
+			pendingInvoices: 0,
+			pendingOtherWrites: 0,
+			savedCarts: 1,
+			submissionIntents: 1,
+		});
+		const wrapper = mountDialog(),
+			reload = vi.fn();
+		requestSafeRefresh({ action: reload });
+		await flushPromises();
+		expect(wrapper.text()).toContain("Pending invoices: 0");
+		expect(wrapper.text()).toContain("Saved carts on this device: 1");
+		expect(wrapper.text()).toContain("Submission recovery records: 1");
+		expect(wrapper.text()).toContain("can block cache clearing");
+		await wrapper.findAll("button")[1]!.trigger("click");
+		await flushPromises();
 		expect(reload).toHaveBeenCalledOnce();
 	});
 	it("keeps the app open after a failed save and allows checks to be retried", async () => {
