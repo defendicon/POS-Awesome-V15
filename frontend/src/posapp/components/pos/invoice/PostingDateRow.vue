@@ -60,7 +60,7 @@
 				:sm="showPriceList ? 12 : 6"
 				:md="showPriceList ? 4 : 7"
 				:lg="showPriceList ? 4 : 7"
-				class="py-1"
+				class="py-1 posting-balance-column"
 			>
 				<div class="balance-container">
 					<span class="balance-label">{{ __("Customer Balance") }}</span>
@@ -286,6 +286,13 @@ defineExpose({ focusPostingDate });
 </script>
 
 <style scoped>
+.pos-header-bar {
+	padding: 6px 12px !important;
+	margin-bottom: 0 !important;
+}
+.pos-header-bar > .v-row > .posting-balance-column {
+	grid-column: 1 / -1;
+}
 .pos-header-bar > .v-row {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));

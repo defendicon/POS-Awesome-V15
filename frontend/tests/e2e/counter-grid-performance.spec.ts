@@ -2008,6 +2008,24 @@ test("posting controls wrap inside a narrow card", async ({ page }) => {
 					overflow: false,
 					balanceOverflow: false,
 				});
+				if (width === 620) {
+					const height = await header.evaluate(
+						(element) => element.getBoundingClientRect().height,
+					);
+					expect(height, "posting card stays compact").toBeLessThan(
+						160,
+					);
+					const inline = await header.evaluate((element) => {
+						const balance = element
+							.querySelector(".balance-chip")!
+							.getBoundingClientRect();
+						const button = element
+							.querySelector(".balance-container .v-btn")!
+							.getBoundingClientRect();
+						return Math.abs(balance.top - button.top);
+					});
+					expect(inline).toBeLessThan(12);
+				}
 			}
 		}
 		for (const width of [220, 320, 440, 620]) {

@@ -21,3 +21,5 @@ Run with `POSA_CARD_WRAP_E2E=1` and the same fixture settings.
 ```sh
 yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'posting controls wrap' --workers=1
 ```
+
+The compact-height follow-up aligns cards to their content height and lets the balance use the full control row. The width test also checks that the posting controls stay below 160 pixels high at 620 pixels wide and that the balance and Credit summary share a line. The LTR/RTL width checks, 24 focused unit tests, production build and Chrome 109 CSS audit passed.

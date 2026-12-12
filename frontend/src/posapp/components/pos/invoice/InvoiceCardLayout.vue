@@ -493,7 +493,7 @@ function reset() {
 	display: flex;
 	flex-wrap: wrap;
 	--workspace-layout-gap: var(--dynamic-sm, 10px);
-	align-items: stretch;
+	align-items: flex-start;
 	gap: var(--dynamic-sm, 10px);
 	min-width: 0;
 }
