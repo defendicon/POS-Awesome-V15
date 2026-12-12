@@ -2156,3 +2156,61 @@ test("header cards align with stacked customer fields", async ({ page }) => {
 		await configure(Object.fromEntries(Object.keys(settings).map((key) => [key, profile[key]])));
 	}
 });
+
+
+test("safe refresh completes a delayed navigation without reporting failure", async ({ page }) => {
+	test.skip(process.env.POSA_SAFE_REFRESH_E2E !== "1", "Enable real reload verification.");
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await waitForPos(page);
+	await expect(page.getByTestId("counter-grid-health-stock")).toHaveText("Stock ready", { timeout: 90_000 });
+	await expect(page.getByTestId("counter-grid-health-pricing")).toHaveText("Pricing ready", { timeout: 90_000 });
+	await page.evaluate(() => {
+		localStorage.setItem("posa_safe_refresh_probe", "retained");
+		window.dispatchEvent(new CustomEvent("posa:request-safe-refresh", { detail: {}, cancelable: true }));
+	});
+	const dialog = page.locator('.v-dialog .v-card').filter({ hasText: "Safe Refresh" });
+	// Periodic background sync may legitimately hold the gate; retry checks, never bypass it.
+	await expect(async () => {
+		const retry = dialog.getByRole("button", { name: "Retry checks", exact: true });
+		if (await retry.isVisible()) await retry.click();
+		await expect(dialog.getByRole("button", { name: "Refresh safely", exact: true })).toBeEnabled({ timeout: 1000 });
+	}).toPass({ timeout: 30_000 });
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	const target = new URL(page.url()).pathname;
+	await page.route((url) => url.pathname === target, async (route) => {
+		const response = await route.fetch({ maxRedirects: 0 });
+		await gate;
+		await route.fulfill({ response });
+	}, { times: 1 });
+	try {
+		// Capture from the old document: locator actions wait for pending navigation to finish.
+		const delayedState = page.evaluate(() => new Promise<{ notice: string; retryEnabled: boolean; text: string }>((resolve) => {
+			window.addEventListener("beforeunload", () => {
+				window.setTimeout(() => {
+					const card = Array.from(document.querySelectorAll('.v-dialog .v-card')).find((element) => element.textContent?.includes("Safe Refresh"))!;
+					const retry = Array.from(card.querySelectorAll('button')).find((button) => button.textContent?.includes("Retry refresh"));
+					resolve({ notice: card.querySelector('[role="status"]')?.textContent || "", retryEnabled: Boolean(retry && !retry.disabled), text: card.textContent || "" });
+				}, 6500);
+			}, { once: true });
+		}));
+		const requested = page.waitForRequest((request) => request.isNavigationRequest());
+		await dialog.getByRole("button", { name: "Refresh safely", exact: true }).click({ noWaitAfter: true });
+		await requested;
+		const state = await delayedState;
+		expect(state.notice).toContain("Reload is taking longer than usual");
+		expect(state.text).not.toContain("The browser did not finish reloading");
+		expect(state.retryEnabled).toBe(true);
+		const committed = page.waitForEvent("domcontentloaded");
+		release();
+		await committed;
+		await ensureAuthoritativeTerminalUnlock(page);
+		await expect(page.getByTestId("counter-grid-pos")).toBeVisible({ timeout: 90_000 });
+		expect(await page.evaluate(() => localStorage.getItem("posa_safe_refresh_probe"))).toBe("retained");
+		await expect(page.locator('.v-dialog .v-card').filter({ hasText: "Safe Refresh" })).toHaveCount(0);
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: "wait" });
+		await page.evaluate(() => localStorage.removeItem("posa_safe_refresh_probe"));
+	}
+});
