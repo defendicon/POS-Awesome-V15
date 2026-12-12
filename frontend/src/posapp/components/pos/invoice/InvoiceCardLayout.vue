@@ -534,7 +534,7 @@ function reset() {
 	display: flex;
 	flex-wrap: wrap;
 	--workspace-layout-gap: var(--dynamic-sm, 10px);
-	align-items: flex-start;
+	align-items: stretch;
 	gap: var(--dynamic-sm, 10px);
 	min-width: 0;
 }
@@ -693,6 +693,25 @@ function reset() {
 @container invoice-layout (max-width: 720px) {
 	.invoice-card-layout__card--auto {
 		flex-basis: 100% !important;
+	}
+}
+
+/* Stack customer/type at ordinary half-card widths so equal row heights stay useful. */
+@container invoice-card (max-width: 600px) {
+	.invoice-card-layout__card[data-invoice-card="customer"] :deep(.invoice-customer-section) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 8px;
+		margin: 0 !important;
+		padding: 8px 12px !important;
+		align-content: start;
+	}
+	.invoice-card-layout__card[data-invoice-card="customer"]
+		:deep(.invoice-customer-section > [class*="v-col"]) {
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
+		padding: 0 !important;
 	}
 }
 

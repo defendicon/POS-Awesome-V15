@@ -2108,3 +2108,51 @@ test("invoice items scroll while customer cards stay visible", async ({ page }) 
 	await expect(layout).toHaveClass(/invoice-card-layout--bounded/);
 	await page.getByTestId(`cart-row-${ITEM_CODE}`).getByRole("button", { name: "Remove item" }).click();
 });
+
+
+test("header cards align with stacked customer fields", async ({ page }) => {
+	test.skip(process.env.POSA_CARD_ALIGN_E2E !== "1", "Enable matching card geometry check.");
+	await page.setViewportSize({ width: 1920, height: 950 });
+	await waitForPos(page);
+	const profile = await callFrappe(page, "frappe.client.get", { doctype: "POS Profile", name: PROFILE });
+	const settings = {
+		posa_ui_template: "Classic",
+		posa_allow_change_posting_date: 1,
+		posa_show_customer_balance: 1,
+		posa_enable_price_list_dropdown: 1,
+		posa_allow_sales_order: 1,
+		posa_allow_multi_currency: 0,
+		posa_use_delivery_charges: 0,
+	};
+	const configure = (values: Record<string, unknown>) => callFrappe(page, "frappe.client.set_value", {
+		doctype: "POS Profile", name: PROFILE, fieldname: values,
+	});
+	try {
+		await configure(settings);
+		await page.goto(POS_PATH, { waitUntil: "domcontentloaded" });
+		await ensureAuthoritativeTerminalUnlock(page);
+		await expect(page.getByTestId("classic-invoice")).toBeVisible({ timeout: 90_000 });
+		await expect(page.locator(".loading-overlay")).toHaveCount(0, { timeout: 90_000 });
+		const customer = page.locator('[data-invoice-card="customer"] > .invoice-section-card');
+		const posting = page.locator('[data-invoice-card="posting"] > .invoice-section-card');
+		for (const direction of ["ltr", "rtl"]) {
+			await page.locator('.invoice-card-layout').evaluate((element, value) => { element.dir = value; }, direction);
+			await expect.poll(async () => {
+				const left = await customer.boundingBox();
+				const right = await posting.boundingBox();
+				return Math.max(Math.abs(left!.width - right!.width), Math.abs(left!.height - right!.height), Math.abs(left!.y - right!.y));
+			}).toBeLessThan(2);
+			const fields = customer.locator('.invoice-customer-section > [class*="v-col"]');
+			const first = await fields.nth(0).boundingBox();
+			const second = await fields.nth(1).boundingBox();
+			expect(second!.y).toBeGreaterThanOrEqual(first!.y + first!.height);
+			expect(Math.abs(first!.width - second!.width)).toBeLessThan(2);
+			const bounds = await customer.boundingBox();
+			expect(bounds!.height).toBeLessThan(210);
+			expect(bounds!.y + bounds!.height - (second!.y + second!.height)).toBeLessThan(45);
+		}
+		await page.screenshot({ path: test.info().outputPath("matching-header-cards.png"), fullPage: true });
+	} finally {
+		await configure(Object.fromEntries(Object.keys(settings).map((key) => [key, profile[key]])));
+	}
+});

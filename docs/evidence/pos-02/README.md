@@ -44,3 +44,31 @@ yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'invoice 
 
 The live item-scroll check, 11 invoice layout unit tests, ESLint, production
 build/type checking and Chrome 109 CSS audit passed for this follow-up.
+
+
+## Matching header cards
+
+The latest header layout uses the tallest content in each flex row to align card
+bottoms. It does not impose a minimum header height. At card widths up to 600px,
+Customer and Type use separate full-width rows with an 8px gap, using the extra
+space for fields rather than a blank area below a single row. Above 600px the
+existing side-by-side field layout remains. Explicit saved card widths and
+profile-controlled optional cards retain their existing behavior.
+
+The live geometry check uses Classic at 1920px, with Customer and Posting cards,
+posting date, price list, balance and invoice type enabled. It measures equal
+card widths/heights, stacked equal-width customer fields, and compact bottom
+spacing in LTR and RTL. It restores the disposable POS Profile after the check.
+Run with `POSA_CARD_ALIGN_E2E=1` and the usual fixture settings:
+
+```sh
+yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'header cards align' --workers=1
+```
+
+Verification passed: 33 layout/workspace/button/column unit tests, affected-file
+ESLint, TypeScript/production build and Chrome 109 CSS audit; live header
+alignment in LTR/RTL, narrow-card wrapping, and item-only scrolling. This is a
+presentation change; POS Profile visibility, saved widths, customer selection,
+price-list resolution and invoice/payment/offline/print data remain on their
+existing paths. Very narrow/custom card layouts still use the existing scroll
+fallback when a usable items pane cannot fit.
