@@ -11,3 +11,13 @@ Use the disposable v16 fixture and authentication in the [POS-01 evidence](../po
 ```sh
 yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'wholesale details' --workers=1
 ```
+
+## Controls in narrow cards
+
+Customer, delivery, currency and posting controls use the card's available width to wrap columns. The balance amount and Credit summary action can wrap within their column. The live check enables the optional cards and checks column overlap at 220, 320, 440 and 620 pixels. The posting card also checks LTR and RTL and a long currency amount.
+
+Run with `POSA_CARD_WRAP_E2E=1` and the same fixture settings.
+
+```sh
+yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'posting controls wrap' --workers=1
+```

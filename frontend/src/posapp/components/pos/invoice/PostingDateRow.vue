@@ -286,6 +286,20 @@ defineExpose({ focusPostingDate });
 </script>
 
 <style scoped>
+.pos-header-bar > .v-row {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+	gap: 8px;
+	margin: 0;
+}
+
+.pos-header-bar > .v-row > :is(.v-col, [class*="v-col-"]) {
+	width: 100%;
+	max-width: 100%;
+	min-width: 0;
+	padding-inline: 0;
+}
+
 .pos-header-bar--compact {
 	padding: 4px 6px !important;
 	margin-bottom: 0 !important;
@@ -392,7 +406,8 @@ defineExpose({ focusPostingDate });
 .balance-container {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
+	justify-content: flex-start;
+	flex-wrap: wrap;
 	gap: 8px;
 	min-width: 0;
 	width: 100%;
@@ -414,13 +429,21 @@ defineExpose({ focusPostingDate });
 }
 
 .balance-chip {
-	flex: 0 0 auto;
+	flex: 0 1 auto;
+	max-width: 100%;
+	height: auto;
+	min-height: 28px;
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0.01em;
 }
 
+.balance-chip :deep(.v-chip__content) {
+	min-width: 0;
+	white-space: normal;
+}
 .balance-amount {
-	white-space: nowrap;
+	overflow-wrap: anywhere;
+	white-space: normal;
 	font-size: 1rem;
 }
 

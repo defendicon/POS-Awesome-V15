@@ -1908,7 +1908,36 @@ export default {
 	box-shadow: 0 1px 3px rgba(9, 37, 61, 0.14);
 }
 
-.invoice-shell--counter-grid .invoice-section-heading {
+.invoice-shell--counter-grid .invoice-section-card:not(.invoice-items-card) :deep(.v-row) {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+	gap: 8px;
+	margin-inline: 0;
+}
+.invoice-section-card:not(.invoice-items-card) :deep(.v-row > [class*="v-col"]) {
+	width: 100%;
+	max-width: 100%;
+	min-width: 0;
+	padding-inline: 0;
+}
+.invoice-section-card:not(.invoice-items-card) :deep(.v-input),
+.invoice-section-card:not(.invoice-items-card) :deep(.v-field),
+.invoice-section-card:not(.invoice-items-card) :deep(.v-field__input) {
+	min-width: 0;
+	max-width: 100%;
+}
+.invoice-section-card:not(.invoice-items-card) :deep(.v-select__selection),
+.invoice-section-card:not(.invoice-items-card) :deep(.v-autocomplete__selection) {
+	min-width: 0;
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.invoice-section-card:not(.invoice-items-card) :deep(.v-field__append-inner) {
+	flex-shrink: 0;
+}
+
+.invoice-section-heading {
 	display: block;
 	padding: 9px 14px;
 	border-bottom: 1px solid var(--counter-rugged-cyan);

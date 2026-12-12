@@ -13,3 +13,7 @@ Run the live checkout check using the [POS-07 fixture settings](../pos-07/README
 ERPNext 16.29 exposes `get_credit_limit` and lacks `get_credit_limit_settings`. The summary uses the settings helper when available and falls back to the earlier limit helper with open-order exposure included. A regression test covers both helper interfaces and an unconfigured limit. The 53 customer and payment-processing tests passed.
 
 The local ERPNext 16.63 integration also ran the actual credit-limit function extracted from the ERPNext 16.29 release source with the newer settings helper removed from the module. A rolled-back USD 100 limit produced USD 100 available credit through the fallback. A full ERPNext 16.29 runtime was not installed for this check.
+
+## Live foreign-currency and permission follow-up
+
+In a rolled-back v16 integration transaction, a USD 30 invoice and a EUR 20 invoice at conversion rate 1.2 produced USD 54 outstanding in the customer's USD receivable account. Only the USD 30 invoice was overdue. ERPNext requires a consistent party account currency for the customer within one company. A Sales User without POS Profile read permission was rejected by the summary endpoint.

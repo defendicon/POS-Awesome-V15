@@ -1927,5 +1927,127 @@ test("purchase management shows partial receipt quantities", async ({
 	await page.keyboard.press("Escape");
 	await expect(preview).toBeHidden();
 	await row.getByRole("button", { name: "Receive", exact: true }).click();
-	await expect(page.locator(".purchase-action-table").getByRole("spinbutton")).toHaveValue("3");
+	await expect(
+		page.locator(".purchase-action-table").getByRole("spinbutton"),
+	).toHaveValue("3");
+});
+
+test("posting controls wrap inside a narrow card", async ({ page }) => {
+	test.skip(
+		process.env.POSA_CARD_WRAP_E2E !== "1",
+		"Enable the live card width check.",
+	);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await waitForPos(page);
+	const profile = await callFrappe(page, "frappe.client.get", {
+		doctype: "POS Profile",
+		name: PROFILE,
+	});
+	const fields = [
+		"posa_allow_change_posting_date",
+		"posa_show_customer_balance",
+		"posa_enable_price_list_dropdown",
+		"posa_allow_multi_currency",
+		"posa_use_delivery_charges",
+		"posa_allow_sales_order",
+	];
+	const configure = (values: Record<string, number>) =>
+		callFrappe(page, "frappe.client.set_value", {
+			doctype: "POS Profile",
+			name: PROFILE,
+			fieldname: values,
+		});
+	try {
+		await configure(Object.fromEntries(fields.map((field) => [field, 1])));
+		await waitForPos(page);
+		const header = page.locator(".pos-header-bar");
+		await expect(
+			header.getByRole("button", { name: "Credit summary", exact: true }),
+		).toBeVisible();
+		for (const direction of ["ltr", "rtl"]) {
+			for (const width of [220, 320, 440, 620]) {
+				await header.evaluate(
+					(element, options) => {
+						const card = element as HTMLElement;
+						card.style.width = options.width + "px";
+						card.style.maxWidth = "100%";
+						card.dir = options.direction;
+						const amount = card.querySelector(".balance-amount");
+						if (amount) amount.textContent = "Rs21,715.520";
+					},
+					{ width, direction },
+				);
+				const layout = await header.evaluate((element) => {
+					const columns = [
+						...element.querySelectorAll(":scope > .v-row > div"),
+					].map((column) => column.getBoundingClientRect());
+					const overlap = columns.some((left, index) =>
+						columns
+							.slice(index + 1)
+							.some(
+								(right) =>
+									Math.min(left.right, right.right) -
+										Math.max(left.left, right.left) >
+										1 &&
+									Math.min(left.bottom, right.bottom) -
+										Math.max(left.top, right.top) >
+										1,
+							),
+					);
+					const balance =
+						element.querySelector(".balance-container")!;
+					return {
+						overlap,
+						overflow: element.scrollWidth > element.clientWidth + 1,
+						balanceOverflow:
+							balance.scrollWidth > balance.clientWidth + 1,
+					};
+				});
+				expect(layout, direction + " width " + width).toEqual({
+					overlap: false,
+					overflow: false,
+					balanceOverflow: false,
+				});
+			}
+		}
+		for (const width of [220, 320, 440, 620]) {
+			const cards = page.locator(
+				".invoice-section-card:not(.invoice-items-card)",
+			);
+			for (const card of await cards.all()) {
+				await card.evaluate((element, value) => {
+					const target = element as HTMLElement;
+					target.style.width = value + "px";
+					target.style.maxWidth = "100%";
+				}, width);
+				const overlap = await card.evaluate((element) => {
+					const columns = [
+						...element.querySelectorAll(
+							".v-row > [class*='v-col']",
+						),
+					].map((node) => node.getBoundingClientRect());
+					return columns.some((left, index) =>
+						columns
+							.slice(index + 1)
+							.some(
+								(right) =>
+									Math.min(left.right, right.right) -
+										Math.max(left.left, right.left) >
+										1 &&
+									Math.min(left.bottom, right.bottom) -
+										Math.max(left.top, right.top) >
+										1,
+							),
+					);
+				});
+				expect(overlap, "card width " + width).toBe(false);
+			}
+		}
+	} finally {
+		await configure(
+			Object.fromEntries(
+				fields.map((field) => [field, Number(profile[field] || 0)]),
+			),
+		);
+	}
 });
