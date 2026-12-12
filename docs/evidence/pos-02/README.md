@@ -23,3 +23,24 @@ yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'posting 
 ```
 
 The compact-height follow-up aligns cards to their content height and lets the balance use the full control row. The width test also checks that the posting controls stay below 160 pixels high at 620 pixels wide and that the balance and Credit summary share a line. The LTR/RTL width checks, 24 focused unit tests, production build and Chrome 109 CSS audit passed.
+
+## Item-only scrolling
+
+At desktop widths, when Invoice Items is the last card and at least 160 pixels
+remain below the header cards, it fills the remaining space and its table owns
+vertical scrolling. Customer and Posting/Price List stay above it. Layout editing,
+custom orders placing another card after Items, and smaller viewports retain
+section scrolling so controls remain reachable.
+
+The live v16 check used 1280 and 1000 pixel widths (Counter Grid and compact
+Classic Cart), injected temporary table overflow, and verified both header cards
+stayed still while the table scrolled. Resizing to 600 pixels released the bounded
+pane, and resizing back restored it. No invoice was submitted. Run with
+`POSA_ITEMS_SCROLL_E2E=1` and the usual fixture settings:
+
+```sh
+yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'invoice items scroll' --workers=1
+```
+
+The live item-scroll check, 11 invoice layout unit tests, ESLint, production
+build/type checking and Chrome 109 CSS audit passed for this follow-up.

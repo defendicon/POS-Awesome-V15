@@ -2295,4 +2295,16 @@ export default {
 	opacity: 0.9;
 	font-size: 0.95rem;
 }
+@media (min-width: 768px) {
+	.invoice-main-card {
+		overflow: hidden !important;
+	}
+	.dynamic-padding {
+		height: 100%;
+		overflow: hidden;
+	}
+	.invoice-sections {
+		overflow: auto;
+	}
+}
 </style>

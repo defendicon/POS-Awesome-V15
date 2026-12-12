@@ -2069,3 +2069,42 @@ test("posting controls wrap inside a narrow card", async ({ page }) => {
 		);
 	}
 });
+
+test("invoice items scroll while customer cards stay visible", async ({ page }) => {
+	test.skip(process.env.POSA_ITEMS_SCROLL_E2E !== "1", "Enable the item viewport check.");
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await waitForPos(page);
+	await addSingleItem(page, BARCODE);
+	const layout = page.locator(".invoice-card-layout");
+	await expect(layout).toHaveClass(/invoice-card-layout--bounded/);
+	for (const width of [1280, 1000]) {
+		await page.setViewportSize({ width, height: 900 });
+		if (width < 1024) await page.locator(".mobile-pos-dock__item--cart").click();
+		await expect(layout).toHaveClass(/invoice-card-layout--bounded/);
+		const result = await layout.evaluate(async (element) => {
+			const headers = Array.from(element.querySelectorAll('[data-invoice-card="customer"], [data-invoice-card="posting"]'));
+			const table = element.querySelector<HTMLElement>(".posa-items-table-container")!;
+			const before = headers.map((header) => header.getBoundingClientRect().top);
+			const content = document.createElement("div");
+			content.style.height = "1600px";
+			table.append(content);
+			table.scrollTop = 500;
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+			const result = {
+				scrolled: table.scrollTop > 0,
+				headerMoved: headers.some((header, index) => Math.abs(header.getBoundingClientRect().top - before[index]) > 1),
+				height: table.clientHeight,
+			};
+			content.remove();
+			return result;
+		});
+		expect(result.scrolled).toBe(true);
+		expect(result.headerMoved).toBe(false);
+		expect(result.height).toBeGreaterThan(80);
+	}
+	await page.setViewportSize({ width: 600, height: 800 });
+	await expect(layout).not.toHaveClass(/invoice-card-layout--bounded/);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await expect(layout).toHaveClass(/invoice-card-layout--bounded/);
+	await page.getByTestId(`cart-row-${ITEM_CODE}`).getByRole("button", { name: "Remove item" }).click();
+});

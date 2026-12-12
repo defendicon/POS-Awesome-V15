@@ -1,7 +1,11 @@
 <template>
 	<div
 		class="invoice-card-layout"
-		:class="{ 'invoice-card-layout--editing': editing, 'invoice-card-layout--interacting': interaction, 'invoice-card-layout--compact': compact }"
+		:class="{
+			'invoice-card-layout--editing': editing,
+			'invoice-card-layout--interacting': interaction,
+			'invoice-card-layout--compact': compact,
+		}"
 	>
 		<v-alert v-if="storageError" type="warning" density="compact" role="status">{{
 			storageError
@@ -110,7 +114,7 @@ import {
 	registerCustomization,
 	workspaceCustomization,
 } from "../../../composables/core/workspaceCustomization";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { layoutBasis, layoutPixels } from "../../../utils/continuousLayout";
 import { useLayoutSurface } from "../../../composables/core/useLayoutSurface";
 import {
@@ -145,10 +149,47 @@ const interaction = ref<Interaction | null>(null);
 const dropTarget = ref<{ id: InvoiceCardId; position: CardDropPosition } | null>(null);
 const dropAtEnd = ref(false);
 let scrollFrame: number | null = null;
+let itemSizingObserver: ResizeObserver | null = null;
+let itemSizingFrame = 0;
+function sizeItemsViewport() {
+	cancelAnimationFrame(itemSizingFrame);
+	itemSizingFrame = requestAnimationFrame(() => {
+		const root = grid.value;
+		const items = root?.querySelector<HTMLElement>('[data-invoice-card="items"]');
+		if (!root || !items) return;
+		const section = root.parentElement!;
+		const available = section.getBoundingClientRect().bottom - items.getBoundingClientRect().top;
+		// Keep custom card order and small viewports scrollable when a usable item pane cannot fit.
+		const canFit =
+			!editing.value &&
+			window.innerWidth >= 768 &&
+			visibleCards.value.at(-1)?.id === "items" &&
+			available >= 160;
+		items.style.setProperty("--invoice-items-height", canFit ? available + "px" : "auto");
+		section.classList.toggle("invoice-card-layout--bounded", canFit);
+	});
+}
+onMounted(() => {
+	if (typeof ResizeObserver !== "undefined") {
+		itemSizingObserver = new ResizeObserver(sizeItemsViewport);
+	}
+	if (grid.value && itemSizingObserver) {
+		itemSizingObserver.observe(grid.value.parentElement!);
+		for (const child of grid.value.children) itemSizingObserver.observe(child);
+	}
+	window.addEventListener("resize", sizeItemsViewport);
+	sizeItemsViewport();
+});
+onBeforeUnmount(() => {
+	itemSizingObserver?.disconnect();
+	cancelAnimationFrame(itemSizingFrame);
+	window.removeEventListener("resize", sizeItemsViewport);
+});
 const storageError = ref("");
 const preferences = ref(normalizeInvoiceCardLayout(null));
 const key = computed(() => invoiceCardLayoutKey(props.user, props.profile));
 const visibleCards = computed(() => preferences.value.filter((card) => props.enabled.includes(card.id)));
+watch([editing, visibleCards], sizeItemsViewport, { flush: "post" });
 const surface = useLayoutSurface(
 	grid,
 	() => visibleCards.value.map((card) => card.id),
@@ -524,6 +565,29 @@ function reset() {
 	width: 100%;
 	flex: 1 1 auto;
 	min-width: 0;
+}
+.invoice-card-layout--bounded {
+	overflow: hidden !important;
+}
+.invoice-card-layout--bounded .invoice-card-layout__card--items {
+	height: var(--invoice-items-height);
+	min-height: 0;
+}
+.invoice-card-layout--bounded .invoice-card-layout__card--items > :deep(.invoice-items-card) {
+	min-height: 0;
+	overflow: hidden;
+}
+.invoice-card-layout--bounded :deep(.items-table-wrapper) {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: hidden;
+}
+.invoice-card-layout--bounded :deep(.items-table-wrapper .posa-items-table-container) {
+	flex: 1 1 auto;
+	min-height: 0;
+	height: 100% !important;
+	max-height: 100% !important;
+	overflow: auto !important;
 }
 .invoice-card-layout--editing .invoice-card-layout__card {
 	border-radius: var(--pos-radius-md, 12px);
