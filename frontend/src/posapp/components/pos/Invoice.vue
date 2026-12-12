@@ -1636,7 +1636,14 @@ export default {
 
 	mounted() {
 		this.setUpdateItemDetail(this.update_item_detail);
-		this.loadColumnPreferences();
+		this.$watch(
+			() => [
+				this.uiStore.posProfile?.name,
+				this.uiStore.posProfile?.posa_default_card_view,
+			],
+			this.loadColumnPreferences,
+			{ immediate: true },
+		);
 		this.loadInvoiceHeight();
 		this._cartRecovery = startCartRecovery(this);
 

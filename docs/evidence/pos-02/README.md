@@ -1,0 +1,13 @@
+# POS-02 retail and wholesale layouts
+
+For retail, select **POS Awesome Counter Grid** as the POS Profile UI template. F2 focuses the scan field and F9 opens payment. The payment screen displays the Submit & Print key binding. Counter Grid is available at widths of 1024 pixels and above.
+
+For wholesale, select **Classic** and enable **Default Card View** on the POS Profile. Enable customer purchase orders and credit sales where those operations are authorized. The catalog opens in Card View and cashiers can switch it to List. The cart exposes customer, UOM and rate. UOM is selected by default for Card View profiles when the browser has no saved cart-column preferences. Payment exposes the PO reference and, for a credit sale, due date. The same Card View default applies when Counter Grid falls back to Classic below 1024 pixels. On a compact viewport, use Browse and Cart to switch between the catalog and invoice.
+
+On the disposable v16 site, Chromium used widths of 1280, 1024 and 1000 pixels with the same profile. A two-unit cart survived the switch from Counter Grid to Classic. The test checked the cash tender and print shortcut in Counter Grid, then customer, UOM, rate, PO reference and the seven-day due-date preset in Classic. It canceled payment without submitting a sale.
+
+Use the disposable v16 fixture and authentication in the [POS-01 evidence](../pos-01/README.md). Set `POSA_COUNTER_GRID_PRESETS_E2E=1` in addition to the usual fixture settings.
+
+```sh
+yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'wholesale details' --workers=1
+```

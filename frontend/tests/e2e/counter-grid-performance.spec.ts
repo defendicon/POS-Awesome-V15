@@ -1756,3 +1756,102 @@ test("cashier collects a credit sale in two payments", async ({ page }) => {
 		}
 	}
 });
+
+test("retail checkout and wholesale details share the same cart on tablet", async ({
+	page,
+}) => {
+	test.skip(
+		process.env.POSA_COUNTER_GRID_PRESETS_E2E !== "1",
+		"Enable the layout check on a disposable Counter Grid fixture.",
+	);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await waitForPos(page);
+	const profile = await callFrappe(page, "frappe.client.get", {
+		doctype: "POS Profile",
+		name: PROFILE,
+	});
+	const setProfileFields = (values: Record<string, number>) =>
+		callFrappe(page, "frappe.client.set_value", {
+			doctype: "POS Profile",
+			name: PROFILE,
+			fieldname: values,
+		});
+	try {
+		await setProfileFields({
+			posa_allow_credit_sale: 1,
+			posa_default_card_view: 1,
+			posa_allow_customer_purchase_order: 1,
+		});
+		await waitForPos(page);
+		const entry = page.getByTestId("counter-grid-item-entry");
+		await page.keyboard.press("F2");
+		await expect(entry).toBeFocused();
+		await addSingleItem(page, BARCODE);
+		const row = page.getByTestId(`cart-row-${ITEM_CODE}`);
+		const quantity = row.getByRole("textbox", { name: "Quantity" });
+		await quantity.fill("2");
+		await quantity.press("Enter");
+		await expect(quantity).toHaveValue(/^2(?:\.0+)?$/);
+
+		await establishWarmOnlineState(page);
+		await page.keyboard.press("F9");
+		const payment = page.getByTestId("payment-root");
+		await expect(payment).toBeVisible();
+		await payment
+			.getByRole("button", { name: "Cash", exact: true })
+			.click();
+		await expect(
+			payment.getByTestId("payment-submit-print"),
+		).toHaveAttribute("aria-keyshortcuts", /Control\+Shift\+Enter/);
+		await payment.getByTestId("payment-cancel").click();
+		await expect(payment).toBeHidden();
+
+		await page.setViewportSize({ width: 1024, height: 800 });
+		await expect(page.getByTestId("counter-grid-pos")).toBeVisible();
+		await expect(quantity).toHaveValue(/^2(?:\.0+)?$/);
+
+		await page.setViewportSize({ width: 1000, height: 800 });
+		const card = page.getByTestId("classic-invoice");
+		await expect(card).toHaveCount(1);
+		await expect(page.getByTestId("counter-grid-pos")).toHaveCount(0);
+		await expect(page.locator(".items-card-container")).toBeVisible();
+		await page.locator(".mobile-pos-dock__item--cart").click();
+		await expect(card).toBeVisible();
+		await expect(
+			card.getByRole("combobox", { name: "Customer", exact: true }),
+		).toBeVisible();
+		await expect(quantity).toHaveValue(/^2(?:\.0+)?$/);
+		await expect(row.locator('[data-column-key="uom"]')).toBeVisible();
+		await expect(row.locator('[data-column-key="rate"]')).toBeVisible();
+		await clickWithTerminalUnlockRetry(
+			page,
+			card.getByTestId("invoice-action-pay"),
+		);
+		await expect(
+			payment.getByRole("textbox", {
+				name: "Purchase Order",
+				exact: true,
+			}),
+		).toBeVisible();
+		await payment.getByText("Credit Sale?", { exact: true }).click();
+		await payment.getByText("7 days", { exact: true }).click();
+		await expect(payment.getByPlaceholder("Due Date")).toHaveValue(
+			/^\d{2}-\d{2}-\d{4}$/,
+		);
+		await payment.getByTestId("payment-cancel").click();
+		await expect(payment).toBeHidden();
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await expect(entry).toBeVisible();
+		await expect(quantity).toHaveValue(/^2(?:\.0+)?$/);
+		await row.getByRole("button", { name: "Remove item" }).click();
+		await expect(row).toHaveCount(0);
+	} finally {
+		await setProfileFields({
+			posa_allow_credit_sale: Number(profile.posa_allow_credit_sale || 0),
+			posa_default_card_view: Number(profile.posa_default_card_view || 0),
+			posa_allow_customer_purchase_order: Number(
+				profile.posa_allow_customer_purchase_order || 0,
+			),
+		});
+	}
+});

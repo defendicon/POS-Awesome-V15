@@ -101,13 +101,19 @@
 			</section>
 		</v-dialog>
 		<v-row
-			v-if="!counterGridActive"
 			v-show="!dialog"
 			dense
-			class="ma-0 dynamic-main-row"
-			:class="{ 'dynamic-main-row--phone': isPhone, 'retail-main-row': retailActive }"
+			class="ma-0"
+			:class="{
+				'counter-grid-pos': counterGridActive,
+				'dynamic-main-row': !counterGridActive,
+				'dynamic-main-row--phone': !counterGridActive && isPhone,
+				'retail-main-row': retailActive,
+			}"
+			:data-testid="counterGridActive ? 'counter-grid-pos' : undefined"
 		>
 			<v-col
+				v-if="!counterGridActive"
 				v-show="(!useCompactPosSwitcher || compactPanel === 'selector') && activeView === 'items'"
 				:xl="useCompactPosSwitcher ? 12 : 5"
 				:lg="useCompactPosSwitcher ? 12 : 5"
@@ -119,6 +125,7 @@
 				<ItemsSelector context="pos" :presentation="retailActive ? 'retail' : 'classic'" />
 			</v-col>
 			<v-col
+				v-if="!counterGridActive"
 				v-show="(!useCompactPosSwitcher || compactPanel === 'selector') && activeView === 'offers'"
 				:xl="useCompactPosSwitcher ? 12 : 5"
 				:lg="useCompactPosSwitcher ? 12 : 5"
@@ -130,6 +137,7 @@
 				<PosOffers></PosOffers>
 			</v-col>
 			<v-col
+				v-if="!counterGridActive"
 				v-show="(!useCompactPosSwitcher || compactPanel === 'selector') && activeView === 'coupons'"
 				:xl="useCompactPosSwitcher ? 12 : 5"
 				:lg="useCompactPosSwitcher ? 12 : 5"
@@ -142,6 +150,7 @@
 			</v-col>
 			<v-col
 				v-if="
+					!counterGridActive &&
 					(!useCompactPosSwitcher || compactPanel === 'selector') &&
 					activeView === 'payment' &&
 					!usePaymentDialog
@@ -157,24 +166,22 @@
 			</v-col>
 
 			<v-col
-				v-show="!useCompactPosSwitcher || compactPanel === 'invoice'"
+				v-show="counterGridActive || !useCompactPosSwitcher || compactPanel === 'invoice'"
 				:xl="useCompactPosSwitcher ? 12 : 7"
 				:lg="useCompactPosSwitcher ? 12 : 7"
 				:md="useCompactPosSwitcher ? 12 : 7"
 				:sm="useCompactPosSwitcher ? 12 : 7"
 				cols="12"
-				class="pos dynamic-col dynamic-col--invoice"
+				:class="counterGridActive ? 'counter-grid-invoice-container' : 'pos dynamic-col dynamic-col--invoice'"
 			>
-				<Invoice ref="invoicePanel" :presentation="retailActive ? 'retail' : 'classic'"></Invoice>
+				<Invoice ref="invoicePanel" :presentation="counterGridActive ? 'counter-grid' : retailActive ? 'retail' : 'classic'" />
 			</v-col>
-		</v-row>
-		<section v-else v-show="!dialog" class="counter-grid-pos" data-testid="counter-grid-pos">
-			<Invoice ref="invoicePanel" presentation="counter-grid" />
 			<CounterGridHealthStrip
+				v-if="counterGridActive"
 				:warehouse="posProfile?.warehouse"
 				:price-list="posProfile?.selling_price_list"
 			/>
-		</section>
+		</v-row>
 		<div v-if="showBottomDock" ref="mobileDock" class="mobile-pos-stack">
 			<div class="mobile-sale-dock">
 				<div class="mobile-sale-dock__copy">
@@ -1030,6 +1037,10 @@ export default {
 	height: 100%;
 	min-height: 0;
 	background: var(--pos-surface-muted);
+}
+
+.counter-grid-invoice-container {
+	display: contents;
 }
 
 .counter-item-search-surface,
