@@ -109,9 +109,42 @@
 					>
 						<span class="balance-amount">{{ formattedBalance }}</span>
 					</v-chip>
+					<v-btn v-if="customer" size="small" variant="text" @click="openCreditSummary">
+						{{ __("Credit summary") }}
+					</v-btn>
 				</div>
 			</v-col>
 		</v-row>
+		<v-dialog v-model="creditSummaryOpen" max-width="440">
+			<v-card>
+				<v-card-title>{{ __("Customer credit summary") }}</v-card-title>
+				<v-card-text aria-live="polite">
+					<p v-if="creditSummaryLoading">{{ __("Loading credit summary…") }}</p>
+					<p v-else-if="!online">{{ __("Credit summary requires a connection.") }}</p>
+					<template v-else-if="creditSummary">
+						<p class="mb-3">{{ creditSummary.company }} · {{ creditSummary.currency }} · {{ creditSummary.as_of }}</p>
+						<dl>
+							<dt>{{ __("Outstanding invoices") }}</dt>
+							<dd>{{ formatCreditTotals(creditSummary.outstanding) }}</dd>
+							<dt>{{ __("Overdue invoices") }}</dt>
+							<dd>{{ formatCreditTotals(creditSummary.overdue) }}</dd>
+							<dt>{{ __("Available credit") }}</dt>
+							<dd>{{ formatCreditAmount(creditSummary.available_credit, creditSummary.currency) }}</dd>
+							<dt>{{ __("Last payment") }}</dt>
+							<dd v-if="creditSummary.last_payment">
+								{{ formatCreditAmount(creditSummary.last_payment.amount, creditSummary.last_payment.currency) }} · {{ creditSummary.last_payment.date }}
+							</dd>
+							<dd v-else>{{ __("Unavailable") }}</dd>
+						</dl>
+					</template>
+					<p v-else>{{ __("Credit summary is unavailable.") }}</p>
+				</v-card-text>
+				<v-card-actions>
+					<v-spacer />
+					<v-btn @click="creditSummaryOpen = false">{{ __("Close") }}</v-btn>
+				</v-card-actions>
+			</v-card>
+		</v-dialog>
 	</v-sheet>
 </template>
 
@@ -121,6 +154,8 @@ import type { POSProfile } from "../../../types/models";
 
 interface Props {
 	compact?: boolean;
+	customer?: string;
+	online?: boolean;
 	showStandaloneBalance?: boolean;
 	pos_profile: POSProfile | Record<string, any>;
 	posting_date_display?: string;
@@ -147,6 +182,72 @@ const internal_posting_date_display = ref(props.posting_date_display);
 const postingDatePicker = ref<any>(null);
 
 const showBalance = computed(() => !!props.pos_profile?.posa_show_customer_balance);
+
+type CreditSummary = {
+	company: string;
+	currency: string;
+	as_of: string;
+	outstanding: Record<string, number> | null;
+	overdue: Record<string, number> | null;
+	available_credit: number | null;
+	last_payment: { date: string; amount: number; currency: string } | null;
+};
+
+const creditSummaryOpen = ref(false);
+const creditSummaryLoading = ref(false);
+const creditSummary = ref<CreditSummary | null>(null);
+let creditSummaryRequest = 0;
+watch(
+	() => [props.customer, props.pos_profile?.name, props.pos_profile?.company, props.online],
+	() => {
+		creditSummaryRequest += 1;
+		creditSummary.value = null;
+		creditSummaryLoading.value = false;
+		creditSummaryOpen.value = false;
+	},
+	{ flush: "sync" },
+);
+
+async function openCreditSummary() {
+	const request = ++creditSummaryRequest;
+	creditSummary.value = null;
+	creditSummaryOpen.value = true;
+	if (!props.online) return;
+	creditSummaryLoading.value = true;
+	try {
+		const result = await window.frappe.call({
+			method: "posawesome.posawesome.api.customers.get_customer_credit_summary",
+			args: {
+				customer: props.customer,
+				pos_profile: props.pos_profile.name,
+				company: props.pos_profile.company,
+			},
+			silent: true,
+		});
+		if (request === creditSummaryRequest) creditSummary.value = result.message || null;
+	} catch {
+		if (request === creditSummaryRequest) creditSummary.value = null;
+	} finally {
+		if (request === creditSummaryRequest) creditSummaryLoading.value = false;
+	}
+}
+
+function formatCreditAmount(amount: number | null, currency: string) {
+	if (amount === null || !currency) return __("Unavailable");
+	return new Intl.NumberFormat(undefined, {
+		style: "currency",
+		currency,
+		currencyDisplay: "code",
+	}).format(amount);
+}
+
+function formatCreditTotals(totals: Record<string, number> | null) {
+	if (!totals) return __("Unavailable");
+	const rows = Object.entries(totals);
+	return rows.length
+		? rows.map(([currency, amount]) => formatCreditAmount(amount, currency)).join(" · ")
+		: formatCreditAmount(0, creditSummary.value?.currency || "");
+}
 
 const placeholderText = computed(() => __("Posting Date"));
 const priceListLabel = computed(() => __("Price List"));

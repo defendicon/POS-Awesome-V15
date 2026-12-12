@@ -1520,6 +1520,7 @@ test("cashier collects a credit sale in two payments", async ({ page }) => {
 	});
 	const fields = [
 		"posa_allow_credit_sale",
+		"posa_show_customer_balance",
 		"posa_use_pos_awesome_payments",
 		"posa_allow_make_new_payments",
 		"posa_allow_reconcile_payments",
@@ -1539,6 +1540,18 @@ test("cashier collects a credit sale in two payments", async ({ page }) => {
 			Object.fromEntries(fields.map((key) => [key, 1])),
 		);
 		await waitForPos(page);
+		await page
+			.getByRole("button", { name: "Credit summary", exact: true })
+			.click();
+		const creditDialog = page.getByRole("dialog").filter({
+			hasText: "Customer credit summary",
+		});
+		await expect(creditDialog).toContainText(profile.company);
+		await expect(creditDialog).toContainText("Outstanding invoices");
+		await creditDialog
+			.getByRole("button", { name: "Close", exact: true })
+			.click();
+		await expect(creditDialog).toBeHidden();
 		await addSingleItem(page, BARCODE);
 		await establishWarmOnlineState(page);
 		await clickWithTerminalUnlockRetry(
@@ -1653,6 +1666,23 @@ test("cashier collects a credit sale in two payments", async ({ page }) => {
 			await summary.locator(".btn-modal-close").click();
 			await expect(summary).toBeHidden();
 			if (amount === 1 && remaining > 0) {
+				const creditSummary = await callFrappe(
+					page,
+					"posawesome.posawesome.api.customers.get_customer_credit_summary",
+					{
+						customer: invoice.customer,
+						pos_profile: PROFILE,
+						company: invoice.company,
+					},
+				);
+				expect(
+					creditSummary.outstanding[invoice.party_account_currency],
+				).toBeCloseTo(remaining, 2);
+				expect(creditSummary.overdue).toEqual({});
+				expect(creditSummary.last_payment).toMatchObject({
+					amount,
+					currency: invoice.party_account_currency,
+				});
 				const request = response.request();
 				const form = new URLSearchParams(request.postData() || "");
 				const payload = JSON.parse(form.get("payload") || "{}");

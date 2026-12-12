@@ -1,0 +1,9 @@
+# POS-08 customer credit summary
+
+Open **Credit summary** next to the selected customer's balance on a POS Profile with **Show Customer Balance** enabled. The dialog fetches the current snapshot on demand. It closes and discards the snapshot when the customer, company, profile or connection changes.
+
+The server resolves the authorized POS Profile and company, checks customer read access and applies profile customer-group rules. Outstanding and overdue are permission-filtered submitted Sales Invoice balances in their party account currencies. The latest readable, submitted Receive Payment Entry shows its own currency. Available credit uses ERPNext's credit-limit and exposure functions in company currency for administrators and eligible Accounts Managers with access to the underlying documents. Other users see unavailable credit exposure.
+
+The live v16 test uses the disposable POS-07 fixture. It opens the summary, creates a USD 11 credit sale and collects USD 1. It then checks USD 10 outstanding, no overdue invoice, and the USD 1 last payment. A separate live HTTP check confirmed company mismatch rejection. In a rolled-back ERPNext transaction, a USD 100 credit limit with zero exposure yielded USD 100 available credit. The backend unit suite verifies separate USD and EUR totals and withheld values when document permissions are missing. The frontend unit suite verifies offline behavior and stale-response rejection.
+
+Run the live checkout check using the [POS-07 fixture settings](../pos-07/README.md).

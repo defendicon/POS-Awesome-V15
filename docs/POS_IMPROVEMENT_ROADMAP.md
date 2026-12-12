@@ -30,7 +30,7 @@ Development PRs target `stage-develop`. Use a separate branch for each task and 
 
 | ID | Done | Status | Owner | Scope and acceptance checks |
 | --- | --- | --- | --- | --- |
-| POS-08 | [ ] | Open | — | **Customer credit summary.** Show authorized outstanding, overdue, available credit and last payment with company/currency context. Reuse ERPNext for balances and credit-limit enforcement. Distinguish unknown, zero and stale values. Verify multiple companies, currency mismatch, access restrictions and offline behavior. |
+| POS-08 | [ ] | In progress | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Customer credit summary.** Show authorized outstanding, overdue, available credit and last payment with company/currency context. Reuse ERPNext for balances and credit-limit enforcement. Distinguish unknown, zero and stale values. Verify multiple companies, currency mismatch, access restrictions and offline behavior. |
 | POS-09 | [ ] | In progress | [Active implementation](https://github.com/defendicon/POS-Awesome-V15/commit/00340a8bab6f691c1636ad7ba11889d0021c4dc0) | **Last sold rate for the selected customer.** Extend authorized item sales history with a customer-specific reference, including invoice date, sold UOM and currency. Keep the current rate governed by price lists and existing override permissions. Verify returns, canceled invoices, alternate UOM, currency and company isolation. |
 | POS-10 | [ ] | Open | — | **Collections worklist.** Add promise-to-pay amount/date, follow-up ownership and outcomes alongside the existing Receive and allocation workflow. Support partial payment and reopening an unmet promise. Keep promise records separate from ledger postings. Verify receipt, allocation and outstanding against ERPNext after each action. Depends on POS-07 and POS-08. |
 | POS-11 | [ ] | Open | — | **Customer ledger.** Add a permission-scoped route from the customer summary to invoices, credits, receipts and aging. Reconcile totals to ERPNext by company and currency. Link to official records and test that unrelated customer data is excluded. Depends on POS-08. |
@@ -66,6 +66,7 @@ Use the same POS Profile when comparing before and after. For any affected workf
 | POS-06 | Scoped lookup and stale-response rejection covered by regression tests. | Review and merge. |
 | POS-06B, POS-09 | Active development already includes standalone Counter Grid balance and customer last-sale rate. | Review the open acceptance checks on the active change before starting another implementation. |
 | POS-07 | The live v16 cashier flow submitted a USD 11 credit sale with a seven-day due date. Two cash Payment Entries cleared the outstanding balance from USD 11 to USD 10 to USD 0. A mismatched company and a locked terminal returned HTTP 403 with no Payment Entry and no change to outstanding. The POS-05 replay check covers an over-limit credit sale, and 50 payment-processing and customer backend unit tests passed. See [credit and collections evidence](evidence/pos-07/README.md). | Review the live credit and collections evidence. |
+| POS-08 | Added the company-scoped on-demand credit summary. See [customer credit summary evidence](evidence/pos-08/README.md). | Repeat the mixed-currency and restricted-role checks against separate live company fixtures. |
 
 Completed checks in this delivery:
 

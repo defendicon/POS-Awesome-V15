@@ -127,11 +127,13 @@
 							</div>
 							<PostingDateRow
 								:compact="isRetailPresentation"
-								:show-standalone-balance="isCounterGridPresentation"
+								show-standalone-balance
 								ref="postingDateComponent"
 								:pos_profile="pos_profile"
 								:posting_date_display="posting_date_display"
 								:customer_balance="customer_balance"
+								:customer="customer"
+								:online="isOnline"
 								:customer_balance_currency="customer_balance_currency"
 								:balance_loading="customer_balance_loading"
 								:price-list="selected_price_list"
@@ -555,7 +557,7 @@ export default {
 				...(this.pos_profile?.posa_use_delivery_charges ? ["delivery"] : []),
 				...(this.pos_profile?.posa_allow_change_posting_date ||
 				this.showPriceListDropdown ||
-				(this.isCounterGridPresentation && this.pos_profile?.posa_show_customer_balance)
+				this.pos_profile?.posa_show_customer_balance
 					? ["posting"]
 					: []),
 				...(this.pos_profile?.posa_allow_multi_currency ? ["currency"] : []),
