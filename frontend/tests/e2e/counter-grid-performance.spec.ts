@@ -1885,3 +1885,47 @@ test("retail checkout and wholesale details share the same cart on tablet", asyn
 		});
 	}
 });
+
+test("purchase management shows partial receipt quantities", async ({
+	page,
+}) => {
+	const order = process.env.POSA_E2E_PARTIAL_PURCHASE_ORDER;
+	test.skip(
+		!order,
+		"Provide the disposable purchase order with five ordered and two received.",
+	);
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await waitForPos(page);
+	await page
+		.getByRole("button", { name: "Toggle navigation drawer" })
+		.click();
+	await page
+		.locator(".drawer-custom")
+		.getByText("Purchase Order", { exact: true })
+		.click();
+	await page
+		.getByRole("button", { name: "Purchase Mgmt", exact: true })
+		.click();
+	const row = page
+		.locator(".purchase-management-table")
+		.getByRole("row")
+		.filter({ hasText: order! });
+	await row.getByRole("button", { name: "View details" }).click();
+	const preview = page.getByRole("dialog").filter({
+		has: page.locator(".purchase-management-preview"),
+	});
+	await expect(
+		preview.getByRole("columnheader", { name: "Received", exact: true }),
+	).toBeVisible();
+	const cells = preview
+		.getByRole("row")
+		.filter({ hasText: ITEM_CODE })
+		.getByRole("cell");
+	await expect(cells.nth(1)).toHaveText("5");
+	await expect(cells.nth(2)).toHaveText("2");
+	await expect(cells.nth(3)).toHaveText("3");
+	await page.keyboard.press("Escape");
+	await expect(preview).toBeHidden();
+	await row.getByRole("button", { name: "Receive", exact: true }).click();
+	await expect(page.locator(".purchase-action-table").getByRole("spinbutton")).toHaveValue("3");
+});

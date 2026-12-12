@@ -39,7 +39,7 @@ Development PRs target `stage-develop`. Use a separate branch for each task and 
 
 | ID | Done | Status | Owner | Scope and acceptance checks |
 | --- | --- | --- | --- | --- |
-| POS-12 | [ ] | Open | — | **Partial purchasing and receiving.** Surface ordered, received and remaining quantities, supplier price history and linked documents. Verify split receipts, unit conversions, cancellations, receiving permission and that invoice/payment records are created only when requested. |
+| POS-12 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Partial purchasing and receiving.** Surface ordered, received and remaining quantities, supplier price history and linked documents. Verify split receipts, unit conversions, cancellations, receiving permission and that invoice/payment records are created only when requested. |
 | POS-13 | [ ] | Open | — | **Reorder visibility.** Combine warehouse stock and open purchase quantities to suggest what to reorder. Show why each item appears and let a buyer review proposed purchase lines. Test multi-warehouse/company isolation and avoid duplicate replenishment suggestions for already-open POs. Depends on POS-12. |
 | POS-14 | [ ] | Open | — | **Owner dashboard actions.** Surface stuck sales, overdue receivables, cash differences and low stock, and link each result to the appropriate record or worklist. Add salesman-wise performance where the underlying invoice data supports it. Verify branch/company and supervisor margin visibility against report source totals. Depends on POS-05, POS-10 and POS-13. |
 | POS-15 | [ ] | Open | — | **WhatsApp invoice sharing.** Share the official receipt after a cashier confirms the recipient and content. Keep the number editable with consent, use test recipients in validation, and check pending offline invoice, retry and mobile/desktop behavior. Depends on POS-03. |
@@ -67,6 +67,7 @@ Use the same POS Profile when comparing before and after. For any affected workf
 | POS-06B, POS-09 | Active development already includes standalone Counter Grid balance and customer last-sale rate. | Review the open acceptance checks on the active change before starting another implementation. |
 | POS-07 | The live v16 cashier flow submitted a USD 11 credit sale with a seven-day due date. Two cash Payment Entries cleared the outstanding balance from USD 11 to USD 10 to USD 0. A mismatched company and a locked terminal returned HTTP 403 with no Payment Entry and no change to outstanding. The POS-05 replay check covers an over-limit credit sale, and 50 payment-processing and customer backend unit tests passed. See [credit and collections evidence](evidence/pos-07/README.md). | Review the live credit and collections evidence. |
 | POS-08 | Added the company-scoped on-demand credit summary. See [customer credit summary evidence](evidence/pos-08/README.md). | Repeat the mixed-currency and restricted-role checks against separate live company fixtures. |
+| POS-12 | Live v16 backend check verified a split receipt with alternate UOM, disabled receiving permission, reversal and no invoice or payment on receipt-only actions. See [partial receiving evidence](evidence/pos-12/README.md). | Review the live split receipt and browser evidence. |
 
 Completed checks in this delivery:
 
