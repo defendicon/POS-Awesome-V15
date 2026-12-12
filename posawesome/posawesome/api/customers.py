@@ -264,11 +264,20 @@ def get_customer_credit_summary(customer, pos_profile, company=None):
         )
     )
     if user == "Administrator" or can_read_exposure:
-        from erpnext.selling.doctype.customer.customer import get_credit_limit_settings, get_customer_outstanding
+        from erpnext.selling.doctype.customer import customer as customer_api
 
-        limit, bypass = get_credit_limit_settings(customer_doc.name, company)
+        settings = getattr(customer_api, "get_credit_limit_settings", None)
+        if callable(settings):
+            limit, bypass = settings(customer_doc.name, company)
+        else:
+            # Earlier v16 releases expose the limit alone and include open orders
+            # when checking the customer's exposure.
+            limit = customer_api.get_credit_limit(customer_doc.name, company)
+            bypass = False
         if limit > 0:
-            exposure = get_customer_outstanding(customer_doc.name, company, ignore_outstanding_sales_order=bypass)
+            exposure = customer_api.get_customer_outstanding(
+                customer_doc.name, company, ignore_outstanding_sales_order=bypass
+            )
             available_credit = max(0, flt(limit - exposure))
 
     return {

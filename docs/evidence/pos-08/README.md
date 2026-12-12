@@ -7,3 +7,9 @@ The server resolves the authorized POS Profile and company, checks customer read
 The live v16 test uses the disposable POS-07 fixture. It opens the summary, creates a USD 11 credit sale and collects USD 1. It then checks USD 10 outstanding, no overdue invoice, and the USD 1 last payment. A separate live HTTP check confirmed company mismatch rejection. In a rolled-back ERPNext transaction, a USD 100 credit limit with zero exposure yielded USD 100 available credit. The backend unit suite verifies separate USD and EUR totals and withheld values when document permissions are missing. The frontend unit suite verifies offline behavior and stale-response rejection.
 
 Run the live checkout check using the [POS-07 fixture settings](../pos-07/README.md).
+
+## Earlier v16 compatibility
+
+ERPNext 16.29 exposes `get_credit_limit` and lacks `get_credit_limit_settings`. The summary uses the settings helper when available and falls back to the earlier limit helper with open-order exposure included. A regression test covers both helper interfaces and an unconfigured limit. The 53 customer and payment-processing tests passed.
+
+The local ERPNext 16.63 integration also ran the actual credit-limit function extracted from the ERPNext 16.29 release source with the newer settings helper removed from the module. A rolled-back USD 100 limit produced USD 100 available credit through the fallback. A full ERPNext 16.29 runtime was not installed for this check.

@@ -353,6 +353,37 @@ class TestCustomerCreditSummary(unittest.TestCase):
             self.assertIsNone(result[key])
         self.frappe.get_list.assert_not_called()
 
+    def test_available_credit_supports_earlier_and_current_v16_helpers(self):
+        self.frappe.session.user = "Administrator"
+        self.frappe.get_list = Mock(return_value=[])
+        customer_api = types.ModuleType("erpnext.selling.doctype.customer.customer")
+        customer_api.get_credit_limit = Mock(return_value=100)
+        customer_api.get_customer_outstanding = Mock(return_value=30)
+        package = types.ModuleType("erpnext.selling.doctype.customer")
+        package.customer = customer_api
+        sys.modules[package.__name__] = package
+        sys.modules[customer_api.__name__] = customer_api
+
+        legacy = self.module.get_customer_credit_summary("CUST-001", "Profile A")
+        self.assertEqual(legacy["available_credit"], 70)
+        customer_api.get_customer_outstanding.assert_called_with(
+            "CUST-001", "Company A", ignore_outstanding_sales_order=False
+        )
+
+        customer_api.get_credit_limit_settings = Mock(return_value=(120, True))
+        current = self.module.get_customer_credit_summary("CUST-001", "Profile A")
+        self.assertEqual(current["available_credit"], 90)
+        customer_api.get_customer_outstanding.assert_called_with(
+            "CUST-001", "Company A", ignore_outstanding_sales_order=True
+        )
+        customer_api.get_credit_limit.assert_called_once()
+
+        customer_api.get_credit_limit_settings.return_value = (0, False)
+        customer_api.get_customer_outstanding.reset_mock()
+        unlimited = self.module.get_customer_credit_summary("CUST-001", "Profile A")
+        self.assertIsNone(unlimited["available_credit"])
+        customer_api.get_customer_outstanding.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
