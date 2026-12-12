@@ -1025,13 +1025,19 @@ export default {
 	--counter-rugged-surface: var(--pos-card-bg);
 	--counter-rugged-muted: var(--pos-surface-muted);
 	padding: 0;
-	height: calc(100vh - 64px);
-	height: calc(100dvh - 64px);
+	height: 100%;
+	max-height: 100%;
 	min-height: 0;
 	overflow: hidden;
 }
 
+/* Closed dialog wrappers are empty v-rows whose negative gutters must not shift the screen. */
+.pos-main-container--counter-grid > :deep(.v-row) {
+	margin: 0 !important;
+}
+
 .counter-grid-pos {
+	width: 100%;
 	display: grid;
 	grid-template-rows: minmax(0, 1fr) 34px;
 	height: 100%;

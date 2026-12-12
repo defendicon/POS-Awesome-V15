@@ -1,7 +1,7 @@
 <template>
 	<v-sheet
 		class="pos-header-bar px-4 py-3 mb-2"
-		:class="{ 'pos-header-bar--compact': compact }"
+		:class="{ 'pos-header-bar--compact': compact, 'pos-header-bar--inline': inlineControls }"
 		rounded="lg"
 		elevation="1"
 	>
@@ -154,6 +154,7 @@ import type { POSProfile } from "../../../types/models";
 
 interface Props {
 	compact?: boolean;
+	inlineControls?: boolean;
 	customer?: string;
 	online?: boolean;
 	showStandaloneBalance?: boolean;
@@ -459,5 +460,27 @@ defineExpose({ focusPostingDate });
 	.balance-container {
 		justify-content: space-between;
 	}
+}
+
+.pos-header-bar--inline {
+	padding: 6px 8px !important;
+	box-shadow: none !important;
+}
+.pos-header-bar--inline > .v-row {
+	display: flex !important;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.pos-header-bar--inline > .v-row > :is(.v-col, [class*="v-col-"]) {
+	flex: 1 1 140px !important;
+	width: auto;
+	padding: 0 !important;
+}
+.pos-header-bar--inline > .v-row > .posting-balance-column {
+	flex: 1.5 1 250px !important;
+	grid-column: auto;
+}
+.pos-header-bar--inline .balance-container {
+	min-height: 44px;
 }
 </style>

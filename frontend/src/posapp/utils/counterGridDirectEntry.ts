@@ -117,3 +117,17 @@ export function resolveCounterGridDirectEntry(
 		: "item-code";
 	return { kind: "direct", item, matchType };
 }
+
+
+/** Search may return fuzzy matches: only an unambiguous exact code/barcode can add directly. */
+export function resolveCounterGridSearchResults(query: unknown, items: CounterGridDirectEntryItem[] = []): CounterGridDirectEntryResolution {
+	const term = String(query || "").trim().toLowerCase();
+	const lookups = items.map((item) => ({
+		getItemByCode: () => itemIdentity(item).toLowerCase() === term ? item : null,
+		getItemByBarcode: () => {
+			const barcodes = [item.barcode, ...(Array.isArray(item.item_barcode) ? item.item_barcode : []), ...(Array.isArray(item.barcodes) ? item.barcodes : [])];
+			return barcodes.some((row) => String(typeof row === "object" ? row?.barcode || "" : row || "").trim().toLowerCase() === term) ? item : null;
+		},
+	}));
+	return resolveCounterGridDirectEntry(query, ...lookups);
+}

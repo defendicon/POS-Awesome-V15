@@ -302,6 +302,7 @@
 </template>
 
 <script setup lang="ts">
+import { resolveCounterGridSearchResults } from "../../../utils/counterGridDirectEntry";
 import { useRowReorder } from "../../../composables/core/useRowReorder";
 import { useSelectorRowOrder } from "../../../composables/pos/items/useSelectorRowOrder";
 import {
@@ -1171,7 +1172,11 @@ const tryDirectCounterGridEntry = async (rawQuery: unknown) => {
 		return { handled: false, reason: "not-ready" };
 	}
 
-	const resolution = itemsIntegration.resolveCounterGridEntry(rawQuery);
+	let resolution = itemsIntegration.resolveCounterGridEntry(rawQuery);
+	if (resolution.kind === "dialog" && resolution.reason === "not-found") {
+		const results = await itemsIntegration.search_onchange(String(rawQuery || "").trim());
+		resolution = resolveCounterGridSearchResults(rawQuery, results);
+	}
 	if (resolution.kind !== "direct") {
 		return { handled: false, reason: resolution.reason };
 	}

@@ -72,3 +72,37 @@ presentation change; POS Profile visibility, saved widths, customer selection,
 price-list resolution and invoice/payment/offline/print data remain on their
 existing paths. Very narrow/custom card layouts still use the existing scroll
 fallback when a usable items pane cannot fit.
+
+
+## Counter Grid compact headers and single-Enter scans
+
+Counter Grid opts into inline header controls independently of Classic. With two
+automatic header cards, Customer uses five shares and Posting uses seven to fit
+its extra controls; saved explicit widths remain unchanged. Customer/Type and
+posting/date/balance controls use flex wrapping only when their available width
+cannot fit a line. Classic keeps its stacked-field layout. The Counter Grid
+outer Vuetify rows, including closed dialog wrappers, have zero margin so
+negative gutters cannot move fields underneath the navbar; its height follows the available parent space.
+
+Direct entry first uses existing exact catalog/hot indexes. On a cache miss, it
+uses the existing scoped search (profile, warehouse, customer price list and item
+filters), then resolves only exact code/barcode matches. Fuzzy names, ambiguous
+matches, variants, batch/serial items and non-stock barcode UOMs retain selection;
+stock review and the canonical item-add/pricing flow remain in place.
+
+Enable `POSA_COUNTER_HEADER_SCAN_E2E=1` with the disposable fixture to check
+1740/1280/1024px geometry and single-Enter barcode additions. The test temporarily
+adds a barcode to its fixture item after startup, checks cached and newly mapped
+barcodes without opening search, and restores the item/profile. No sale is
+submitted.
+
+```sh
+yarn playwright test tests/e2e/counter-grid-performance.spec.ts --grep 'counter headers stay' --workers=1
+```
+
+Verification passed: 28 focused direct-entry/layout/visual unit tests, affected
+ESLint, TypeScript/production build and Chrome 109 CSS audit. Classic card
+alignment and independent item scrolling passed live. The final Counter Grid
+check passed in 51.1 seconds with geometry assertions enabled at all three widths
+and after both barcode additions. It confirms compact inline controls at 1740px,
+no header overlap with the navbar, and no second search/Enter for either barcode.

@@ -2214,3 +2214,62 @@ test("safe refresh completes a delayed navigation without reporting failure", as
 		await page.evaluate(() => localStorage.removeItem("posa_safe_refresh_probe"));
 	}
 });
+
+
+test("counter headers stay inline and barcode Enter adds without search", async ({ page }) => {
+	test.skip(process.env.POSA_COUNTER_HEADER_SCAN_E2E !== "1" || !BARCODE, "Enable Counter Grid header/scan verification.");
+	await page.setViewportSize({ width: 1740, height: 950 });
+	await waitForPos(page);
+	const profile = await callFrappe(page, "frappe.client.get", { doctype: "POS Profile", name: PROFILE });
+	const fields = ["posa_allow_change_posting_date", "posa_show_customer_balance", "posa_enable_price_list_dropdown", "posa_allow_sales_order"];
+	const configure = (values: Record<string, unknown>) => callFrappe(page, "frappe.client.set_value", { doctype: "POS Profile", name: PROFILE, fieldname: values });
+	const originalItem = await callFrappe(page, "frappe.client.get", { doctype: "Item", name: ITEM_CODE });
+	const barcode = String(Date.now()) + "7";
+	const setBarcodes = (barcodes: unknown[]) => callFrappe(page, "frappe.client.set_value", { doctype: "Item", name: ITEM_CODE, fieldname: { barcodes } });
+	try {
+		await configure(Object.fromEntries(fields.map((field) => [field, 1])));
+		await waitForPos(page);
+		for (const width of [1740, 1280, 1024]) {
+			await page.setViewportSize({ width, height: 950 });
+			const layout = page.locator('.invoice-card-layout');
+			await expect(layout).toHaveClass(/invoice-card-layout--inline-headers/);
+			await expect.poll(async () => layout.evaluate((element) => {
+				const navbar = document.querySelector('[data-test="pos-navbar"]')!.getBoundingClientRect();
+				return element.querySelector("[data-invoice-card]")!.getBoundingClientRect().top - navbar.bottom;
+			})).toBeGreaterThanOrEqual(0);
+			const height = await layout.locator('[data-invoice-card="posting"]').evaluate((element) => element.getBoundingClientRect().height);
+			expect(height).toBeLessThan(width === 1740 ? 90 : 160);
+			if (width === 1740) {
+				for (const selector of ['.invoice-customer-section', '.pos-header-bar']) {
+					const spread = await layout.locator(selector).evaluate((element) => {
+						const columns = element.matches('.pos-header-bar') ? element.querySelectorAll(':scope > .v-row > div') : element.children;
+						const top = Array.from(columns).map((column) => column.getBoundingClientRect().top);
+						return Math.max(...top) - Math.min(...top);
+					});
+					expect(spread).toBeLessThan(10);
+				}
+			}
+		}
+		await page.setViewportSize({ width: 1740, height: 950 });
+		await expect(page.getByTestId("counter-grid-health-stock")).toHaveText("Stock ready", { timeout: 90_000 });
+		await expect(page.getByTestId("counter-grid-health-pricing")).toHaveText("Pricing ready", { timeout: 90_000 });
+		await setBarcodes([...(originalItem.barcodes || []), { barcode, uom: originalItem.stock_uom }]);
+		for (const query of [BARCODE!, barcode]) {
+			const entry = page.getByTestId("counter-grid-item-entry");
+			await entry.fill(query);
+			await entry.press("Enter");
+			const row = page.getByTestId(`cart-row-${ITEM_CODE}`);
+			await expect(row).toBeVisible({ timeout: 30_000 });
+			await expect(page.locator('.counter-item-search-dialog.v-overlay--active')).toHaveCount(0);
+			await expect.poll(async () => page.locator('[data-invoice-card="customer"]').evaluate((element) => {
+				return element.getBoundingClientRect().top - document.querySelector('[data-test="pos-navbar"]')!.getBoundingClientRect().bottom;
+			})).toBeGreaterThanOrEqual(0);
+			await expect(row.getByRole("textbox", { name: "Quantity" })).toHaveValue(/^1(?:\.0+)?$/);
+			await row.getByRole("button", { name: "Remove item" }).click();
+		}
+		await page.screenshot({ path: test.info().outputPath("counter-inline-header.png"), fullPage: true });
+	} finally {
+		await setBarcodes(originalItem.barcodes || []);
+		await configure(Object.fromEntries(fields.map((field) => [field, Number(profile[field] || 0)])));
+	}
+});

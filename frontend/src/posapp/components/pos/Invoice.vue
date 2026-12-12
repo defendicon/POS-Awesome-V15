@@ -66,6 +66,7 @@
 				</div>
 				<InvoiceCardLayout
 					class="invoice-sections"
+						:inline-headers="isCounterGridPresentation"
 					:user="invoiceLayoutUser"
 					:profile="pos_profile?.name || ''"
 					:enabled="enabledInvoiceCards"
@@ -128,6 +129,7 @@
 							<PostingDateRow
 								:compact="isRetailPresentation"
 								show-standalone-balance
+								:inline-controls="isCounterGridPresentation"
 								ref="postingDateComponent"
 								:pos_profile="pos_profile"
 								:posting_date_display="posting_date_display"
@@ -2306,5 +2308,21 @@ export default {
 	.invoice-sections {
 		overflow: auto;
 	}
+}
+
+.invoice-shell--counter-grid :deep(.invoice-customer-section) {
+	display: flex !important;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0 !important;
+	padding: 6px 8px !important;
+}
+.invoice-shell--counter-grid :deep(.invoice-customer-section > [class*="v-col"]) {
+	flex: 3 1 200px;
+	width: auto;
+	padding: 0 !important;
+}
+.invoice-shell--counter-grid :deep(.invoice-customer-section > [class*="v-col"]:nth-child(2)) {
+	flex: 1 1 120px;
 }
 </style>

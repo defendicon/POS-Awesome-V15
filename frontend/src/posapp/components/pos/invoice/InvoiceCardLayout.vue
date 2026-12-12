@@ -5,6 +5,7 @@
 			'invoice-card-layout--editing': editing,
 			'invoice-card-layout--interacting': interaction,
 			'invoice-card-layout--compact': compact,
+			'invoice-card-layout--inline-headers': inlineHeaders,
 		}"
 	>
 		<v-alert v-if="storageError" type="warning" density="compact" role="status">{{
@@ -128,7 +129,7 @@ import {
 	resizedCardSpan,
 } from "../../../utils/invoiceCardLayout";
 
-const props = defineProps<{ user: string; profile: string; enabled: InvoiceCardId[]; compact?: boolean }>();
+const props = defineProps<{ user: string; profile: string; enabled: InvoiceCardId[]; compact?: boolean; inlineHeaders?: boolean }>();
 const __ = (text: string) => (window.__ ? window.__(text) : text);
 const editing = computed(() => workspaceCustomization.isEditing("cards"));
 const grid = ref<HTMLElement | null>(null);
@@ -265,6 +266,9 @@ function spanFor(card: InvoiceCardPreference): number {
 	if (typeof card.width === "number") return card.width;
 	if (surface.width.value > 0 && surface.width.value <= 720) return 12;
 	const headerCards = visibleCards.value.filter((entry) => entry.id !== "items");
+	if (props.inlineHeaders && headerCards.length === 2 && headerCards.some((entry) => entry.id === "posting")) {
+		return card.id === "posting" ? 7 : 5;
+	}
 	return headerCards.length % 2 === 1 && headerCards.at(-1)?.id === card.id ? 12 : 6;
 }
 
@@ -698,7 +702,7 @@ function reset() {
 
 /* Stack customer/type at ordinary half-card widths so equal row heights stay useful. */
 @container invoice-card (max-width: 600px) {
-	.invoice-card-layout__card[data-invoice-card="customer"] :deep(.invoice-customer-section) {
+	.invoice-card-layout:not(.invoice-card-layout--inline-headers) .invoice-card-layout__card[data-invoice-card="customer"] :deep(.invoice-customer-section) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
@@ -706,7 +710,7 @@ function reset() {
 		padding: 8px 12px !important;
 		align-content: start;
 	}
-	.invoice-card-layout__card[data-invoice-card="customer"]
+	.invoice-card-layout:not(.invoice-card-layout--inline-headers) .invoice-card-layout__card[data-invoice-card="customer"]
 		:deep(.invoice-customer-section > [class*="v-col"]) {
 		width: 100%;
 		max-width: 100%;
