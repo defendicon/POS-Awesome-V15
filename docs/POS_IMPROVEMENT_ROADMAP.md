@@ -1,0 +1,77 @@
+# POS Awesome improvement roadmap
+
+This roadmap tracks improvements to the ERPNext v16 retail and wholesale workflows. Each ID can be picked up independently once its dependencies are ready. Keep acceptance checks with the task so another contributor can reproduce the result.
+
+Development PRs target `stage-develop`. Use a separate branch for each task and check for overlapping work before starting.
+
+## How to pick up work
+
+- **Open** means available to claim. Add your name and issue or PR link in the owner column and change the status to **In progress**.
+- **In progress** means someone is working on it. Add a short handoff note if you stop.
+- **In review** means the patch is ready for review. Link the PR and attach measured results or test output.
+- **Done** means the acceptance checks passed and the change landed on `stage-develop`. Check the box and link the verifying PR or run.
+- **Blocked** means a named dependency or decision prevents completion. Record that dependency and leave the box unchecked.
+- Test against a disposable ERPNext v16 site. Use a separate POS Profile for each scenario when settings differ. Record the revision, runtime, terminal/browser, catalog and cart size, network conditions, sample count and result for performance work.
+
+## Release 1 · Checkout, recovery and customer credit
+
+| ID | Done | Status | Owner | Scope and acceptance checks |
+| --- | --- | --- | --- | --- |
+| POS-01 | [ ] | In review | @defendicon · [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Checkout benchmark.** Exercise cold start, cached keyboard/barcode lookup, scan-to-cart, quantity edits, tender selection and online submission. Record p50/p95 separately for local lookup, server lookup, input-to-visible-cart and submit-to-confirmation. Initial targets are cached scan/add p95 under 100 ms and ordinary online submit p95 at or below 2 s. Compare using the same catalog, profile, network and terminal. |
+| POS-02 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Retail and wholesale presets.** Use the existing Counter Grid and Card View. Retail defaults should put scan, quantity, tender and print within keyboard reach. Wholesale should surface customer, UOM, rate, PO reference and due date. Exercise both layouts on desktop and tablet with the same profile business rules. |
+| POS-03 | [ ] | Blocked | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Receipt completion.** Verify scan → cash tender → authoritative invoice → receipt. Cover split tender, tax/discount totals, and both browser and QZ paths. For a printer timeout or ambiguous delivery, keep the invoice reference and provide a safe reprint action. Confirm a print retry does not submit another invoice. |
+| POS-04 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Invoice Sync view.** Clarify queue state, show the original request ID and error, and distinguish loading/unreadable storage from an empty queue. Keep the existing scoped retry, reconcile, reprint and delete safeguards. Test an empty queue, a delayed/failed load, a draft and a conflicting sale, and profile switching. |
+| POS-05 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Live offline replay.** Exercise the actual POS and ERPNext. Submit offline, refresh or restart the browser, reconnect, and verify exactly one submitted invoice for the original request ID with the original posting time and amounts. Repeat with response loss after server commit and a competing terminal. Verify unresolved stock/credit conflicts remain visible and that retry never double-posts stock or payments. Depends on POS-04 for cashier-facing verification. |
+| POS-06 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Profile-scoped customer search.** Allow authorized online search while the current profile's local cache initializes. Avoid reading/writing another profile's cache and discard stale responses after switching profile. |
+| POS-06B | [ ] | In progress | [Active implementation](https://github.com/defendicon/POS-Awesome-V15/commit/00340a8bab6f691c1636ad7ba11889d0021c4dc0) | **Customer balance in Counter Grid.** Respect the balance visibility setting independently of posting-date permissions. Validate permissions and the distinction between unavailable and zero. Review an explicit refresh action after the balance presentation lands. |
+| POS-07 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Credit sale and collection release check.** Submit a credit sale with due date on a credit-enabled profile, verify its ERPNext receivable and outstanding amount, receive a partial payment and verify Payment Entry allocation and reduced outstanding. Repeat for full payment, over-limit credit, permissions, and a company mismatch. Finish with a live cashier run on v16. Depends on POS-06. |
+
+## Release 2 · Wholesale and collections
+
+| ID | Done | Status | Owner | Scope and acceptance checks |
+| --- | --- | --- | --- | --- |
+| POS-08 | [ ] | In progress | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Customer credit summary.** Show authorized outstanding, overdue, available credit and last payment with company/currency context. Reuse ERPNext for balances and credit-limit enforcement. Distinguish unknown, zero and stale values. Verify multiple companies, currency mismatch, access restrictions and offline behavior. |
+| POS-09 | [ ] | In progress | [Active implementation](https://github.com/defendicon/POS-Awesome-V15/commit/00340a8bab6f691c1636ad7ba11889d0021c4dc0) | **Last sold rate for the selected customer.** Extend authorized item sales history with a customer-specific reference, including invoice date, sold UOM and currency. Keep the current rate governed by price lists and existing override permissions. Verify returns, canceled invoices, alternate UOM, currency and company isolation. |
+| POS-10 | [ ] | Open | — | **Collections worklist.** Add promise-to-pay amount/date, follow-up ownership and outcomes alongside the existing Receive and allocation workflow. Support partial payment and reopening an unmet promise. Keep promise records separate from ledger postings. Verify receipt, allocation and outstanding against ERPNext after each action. Depends on POS-07 and POS-08. |
+| POS-11 | [ ] | Open | — | **Customer ledger.** Add a permission-scoped route from the customer summary to invoices, credits, receipts and aging. Reconcile totals to ERPNext by company and currency. Link to official records and test that unrelated customer data is excluded. Depends on POS-08. |
+
+## Release 3 · Purchasing, reporting and store operations
+
+| ID | Done | Status | Owner | Scope and acceptance checks |
+| --- | --- | --- | --- | --- |
+| POS-12 | [ ] | In review | [#3168](https://github.com/defendicon/POS-Awesome-V15/pull/3168) | **Partial purchasing and receiving.** Surface ordered, received and remaining quantities, supplier price history and linked documents. Verify split receipts, unit conversions, cancellations, receiving permission and that invoice/payment records are created only when requested. |
+| POS-13 | [ ] | Open | — | **Reorder visibility.** Combine warehouse stock and open purchase quantities to suggest what to reorder. Show why each item appears and let a buyer review proposed purchase lines. Test multi-warehouse/company isolation and avoid duplicate replenishment suggestions for already-open POs. Depends on POS-12. |
+| POS-14 | [ ] | Open | — | **Owner dashboard actions.** Surface stuck sales, overdue receivables, cash differences and low stock, and link each result to the appropriate record or worklist. Add salesman-wise performance where the underlying invoice data supports it. Verify branch/company and supervisor margin visibility against report source totals. Depends on POS-05, POS-10 and POS-13. |
+| POS-15 | [ ] | Open | — | **WhatsApp invoice sharing.** Share the official receipt after a cashier confirms the recipient and content. Keep the number editable with consent, use test recipients in validation, and check pending offline invoice, retry and mobile/desktop behavior. Depends on POS-03. |
+| POS-16 | [ ] | Open | — | **Terminal setup and shortcuts.** Provide guided profile verification for barcode scanner, printer, cash drawer, catalog, opening shift and offline readiness. Make shortcut customization discoverable and prevent key conflicts. Reuse existing profile brand, configuration and permissions. Depends on POS-02 and POS-03. |
+
+## Regression checklist
+
+Use the same POS Profile when comparing before and after. For any affected workflow, check company, warehouse, stock, customer price list, UOM, taxes, discounts, payment method, submitted invoice, receipt, offline cache and reports together. Use the existing [feature contracts](FEATURE_CONTRACTS.md) and [verification guide](TESTING_AND_VERIFICATION.md).
+
+- Confirm existing browser, cashier and supervisor permissions for any new display or action.
+- For offline tests, retain original invoice request identity and verify server submission before reporting success.
+- Record a command or artifact that demonstrates each completed check. Keep unit results, local smoke results and real transaction results distinct.
+- Keep actual merchant/customer data and device credentials out of PRs, logs and screenshots.
+
+## Progress evidence
+
+| ID | Evidence | Remaining before Done |
+| --- | --- | --- |
+| POS-01 | The local ERPNext v16 benchmark with 1,000 eligible items measured unlocked-grid p95 at 11.57 s and stock and pricing readiness p95 at 16.64 s. The catalog progress timeout did not fire. Cached barcode p95 was 19.9 ms and fresh server search p95 was 667.6 ms. Cashier confirmation p95 was 2,014.2 ms on the first run and 1,605.5 ms on the repeat, against the 2,000 ms gate. All 16 test invoices were confirmed and canceled. See [v16 checkout evidence](evidence/pos-01/README.md). | Repeat the cashier timing matrix on a physical terminal and representative merchant catalog. Record local lookup separately from visible-cart timing and investigate the cash confirmation variance. |
+| POS-02 | Live v16 test exercised the Counter Grid keyboard flow at desktop width, tablet-width cart preservation, and Classic Card View with customer, UOM, rate, PO reference and due date. See [layout evidence](evidence/pos-02/README.md). | Review the layout changes and fixture evidence. |
+| POS-03 | Live browser preview and reprint used the same submitted USD 10 invoice. ERPNext still held exactly one submitted invoice after two previews. An automated QZ timeout check verified explicit retry uses that same invoice. The live split-tender receipt matched ERPNext allocations and tax and discount totals. See [receipt evidence](evidence/pos-03/README.md). | Physical QZ Tray delivery and timeout recovery require a QZ-enabled terminal with a connected receipt printer. |
+| POS-04 | Invoice Sync uses cashier-facing status labels and shows request identity. The dialog distinguishes storage loading and read failures from an empty queue. | Review and run the live fault/reconnect matrix in POS-05. |
+| POS-05 | Live v16 verification covered response loss with concurrent retries from separate authenticated sessions and offline enqueue across a full Chromium restart. Each case produced one submitted invoice with the original request ID, posting time and amounts. Concurrent retry preserved one stock movement and one cash GL posting. Stock and credit-limit conflicts stayed visible in Invoice Sync under the original request ID without a submitted invoice. See [offline replay evidence](evidence/pos-05/README.md). | Review the live replay evidence. |
+| POS-06 | Scoped lookup and stale-response rejection covered by regression tests. | Review and merge. |
+| POS-06B, POS-09 | Active development already includes standalone Counter Grid balance and customer last-sale rate. | Review the open acceptance checks on the active change before starting another implementation. |
+| POS-07 | The live v16 cashier flow submitted a USD 11 credit sale with a seven-day due date. Two cash Payment Entries cleared the outstanding balance from USD 11 to USD 10 to USD 0. A mismatched company and a locked terminal returned HTTP 403 with no Payment Entry and no change to outstanding. The POS-05 replay check covers an over-limit credit sale, and 50 payment-processing and customer backend unit tests passed. See [credit and collections evidence](evidence/pos-07/README.md). | Review the live credit and collections evidence. |
+| POS-08 | Added the company-scoped on-demand credit summary. See [customer credit summary evidence](evidence/pos-08/README.md). | Repeat the mixed-currency and restricted-role checks against separate live company fixtures. |
+| POS-12 | Live v16 backend check verified a split receipt with alternate UOM, disabled receiving permission, reversal and no invoice or payment on receipt-only actions. See [partial receiving evidence](evidence/pos-12/README.md). | Review the live split receipt and browser evidence. |
+
+Completed checks in this delivery:
+
+- [x] Implement and test customer lookup across profile cache initialization and switching.
+- [x] Implement and test clear invoice queue loading and error states.
+- [x] Pass the frontend unit suite (1,303 tests), lint, production build, and Chrome 109 CSS audit.
+- [x] Verify partial credit payment allocation and the resulting customer balance in the local ERPNext v16 database.

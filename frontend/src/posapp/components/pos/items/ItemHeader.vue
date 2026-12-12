@@ -83,6 +83,7 @@
 								color="primary"
 								variant="text"
 								@click.stop="toolsOpen = !toolsOpen"
+								:aria-expanded="toolsOpen"
 								:aria-label="toolsOpen ? __('Hide search tools') : __('Show search tools')"
 							>
 							</v-btn>
@@ -173,7 +174,8 @@
 						variant="text"
 						color="primary"
 						prepend-icon="mdi-plus"
-						@click="$emit('open-new-item')"
+						data-test="open-new-item"
+						@click="emit('open-new-item')"
 						class="settings-btn"
 					>
 						{{ __("New Item") }}
