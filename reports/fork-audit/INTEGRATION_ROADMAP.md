@@ -1,0 +1,3 @@
+# Integration roadmap — DEFERRED
+
+Discovery is incomplete; no feature-specific integration proposals. Resume official paginated fork enumeration using an authenticated GitHub API client with endpoint access; reconcile renamed forks and upstream network; enumerate all branch pages and closed/unmerged PRs; fetch Git objects without executing fork code; compute merge bases, patch IDs and source equivalence against pinned baselines; classify, score and assess license, permissions, ledger integrity and v16 compatibility. Only after complete discovery prepare phased recommendations and request approval. Do not integrate or deploy.
