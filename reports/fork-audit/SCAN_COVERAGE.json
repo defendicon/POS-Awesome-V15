@@ -1,0 +1,751 @@
+{
+  "status": "incomplete",
+  "reported_direct_forks": 195,
+  "reported_network": 759,
+  "search_rows": 202,
+  "external_candidates": 201,
+  "official_fork_endpoint": "HTTP 400 endpoint not allowed",
+  "attempted_candidates": [
+    {
+      "name": "wahni-green/POS-Awesome-V15",
+      "parent": "defendicon/POS-Awesome-V15",
+      "source": "ucraft-com/POS-Awesome",
+      "branches": [
+        {
+          "name": "Version-15",
+          "sha": "3655c38ad4b56c7272e05fb2394390b24cbb9edf"
+        },
+        {
+          "name": "block-sale-beyond-available-qty",
+          "sha": "5d6a7a301b185a05b79d5dc497caa8e760ea90c2"
+        },
+        {
+          "name": "develop",
+          "sha": "7cbd4a61e8cce32897c44d791b5325154445ff01"
+        },
+        {
+          "name": "enhance-sale-block-functions",
+          "sha": "a3dddf6d185ba3c2c5001f33fbf3d6fc35aaaa95"
+        },
+        {
+          "name": "enhance-scalability",
+          "sha": "d2e90679f3b9f1d05b70cbc9f3d04751dd70141b"
+        },
+        {
+          "name": "feat-edit-item-name",
+          "sha": "cf72dd0dbf357147947014bc9affee20fc48d7b8"
+        },
+        {
+          "name": "feat-pos-invoice",
+          "sha": "6a3d246244da0cd188af0a14536e8b3156285dd1"
+        },
+        {
+          "name": "fix-batch-serial-search",
+          "sha": "18bf5e68cd09e5dc380de81ce0baab999b46cd90"
+        },
+        {
+          "name": "fix-bundle-items",
+          "sha": "c00ecedcabbd17f51d3cc0bd0542d69b9a52e9ac"
+        },
+        {
+          "name": "fix-customer-and-item-loading",
+          "sha": "128fa146e5df34d6169975a1752d82a901d508f4"
+        },
+        {
+          "name": "fix-discounted-invoice-returned",
+          "sha": "59081c8adea07348c8c4ae53367c4c9e56339032"
+        },
+        {
+          "name": "fix-duplicate-tax-bug",
+          "sha": "ad861c9593efdd18fc13b35c4cddaae64345f6a3"
+        },
+        {
+          "name": "fix-minor-bugs",
+          "sha": "25b5e21f9909338d1892a9566ec8f19b40a24435"
+        },
+        {
+          "name": "fix-numeric-values",
+          "sha": "6891a4ebe17f4a3aa98925991f5019acbb7b2a89"
+        },
+        {
+          "name": "fix-offer-same-min-max-bug",
+          "sha": "8dcce4e9201d1f4d0d8556011ae6751b5502ec9d"
+        },
+        {
+          "name": "fix-offers-bug",
+          "sha": "3410201dc9b847c729f41e398977e35e4a0a6cd1"
+        },
+        {
+          "name": "fix-scale-barcode",
+          "sha": "7efc670474ffcc54ac278075c32750a1347d90d8"
+        },
+        {
+          "name": "offline-print",
+          "sha": "17dae21b1d9ac7581635154a3b9f6d41b829adbe"
+        },
+        {
+          "name": "refactor-build-structure",
+          "sha": "e4aa1010daae060010b41dca160eead4bf547c75"
+        },
+        {
+          "name": "revert-1906-fix-duplicate-tax-bug",
+          "sha": "7dd07cfe1287b8fbf5c94fc62fad0c692f9c9d41"
+        }
+      ],
+      "complete": true
+    },
+    {
+      "name": "itsyosefali/POS-Awesome-V15",
+      "parent": "defendicon/POS-Awesome-V15",
+      "source": "ucraft-com/POS-Awesome",
+      "branches": [
+        {
+          "name": "Version-15",
+          "sha": "09c207046bf25fe652b614568835d621cfbf9612"
+        },
+        {
+          "name": "ahmad-api-composable(inactive)",
+          "sha": "b3ad12faacf87a53038a75e2af9c4a4d88c1ca24"
+        },
+        {
+          "name": "ahmad-composables",
+          "sha": "1f690f518522be43416c1b6480b159866be4122c"
+        },
+        {
+          "name": "cnit",
+          "sha": "d004da5b7ab5d1545e83b50e6458a0f1e697e06b"
+        },
+        {
+          "name": "dedicated-pos-profile-module",
+          "sha": "b0bf371da54c15b582c81e7aa270f4ef078f6ac3"
+        },
+        {
+          "name": "develop",
+          "sha": "607e88cb1393304e71e1394606568adbd32825ef"
+        },
+        {
+          "name": "enhancing-preloads",
+          "sha": "bce1851c3cf751f130d25ab16c99841656e45f45"
+        },
+        {
+          "name": "mamoutte",
+          "sha": "a6017e2c7d9af524ff52ee45802339ea9c21f587"
+        },
+        {
+          "name": "mergify/implement-paginated-retrieval-for-items-and-customers",
+          "sha": "10f3ea785b6de970e3a0c741e58d647a286ddec7"
+        },
+        {
+          "name": "mergify/update-app_include_js-path",
+          "sha": "fc3f0c261275b1ec656ffab08c534a0c04b6be31"
+        },
+        {
+          "name": "mergify/update-build-configuration-for-posawesome-bundle",
+          "sha": "e27cb75d9326a4d71cc85c2ee56a6c1146c6c9eb"
+        },
+        {
+          "name": "offline-enhancement",
+          "sha": "53207df257c445aadf477950ca5efc9993139d4c"
+        },
+        {
+          "name": "print-format-fix",
+          "sha": "ee74b7219ba8bc9b9e9e36add682e951dbeb64bc"
+        },
+        {
+          "name": "refactor-like-hrms",
+          "sha": "fa2caa6ffe5a32026870b623ed1374547d171e60"
+        },
+        {
+          "name": "vite-build",
+          "sha": "006d09ad8e28451f407d34adb7417290ae514896"
+        }
+      ],
+      "complete": true
+    },
+    {
+      "name": "teambackoffice/POS-Awesome-V15",
+      "parent": "defendicon/POS-Awesome-V15",
+      "source": "ucraft-com/POS-Awesome",
+      "branches": [
+        {
+          "name": "Version-15",
+          "sha": "0628cd40f7ebed74750b2967b1e88fa88566c810"
+        },
+        {
+          "name": "ashkar",
+          "sha": "86356c9aef7f5c95195710f2310d27f6217e77b6"
+        },
+        {
+          "name": "clt-15",
+          "sha": "7422bf645449dd65894b8746bab92c8e1d2ee3cf"
+        },
+        {
+          "name": "dev",
+          "sha": "fa7ad4467db9b38d26cb33d776c88b43e9885819"
+        },
+        {
+          "name": "dev-jishnu",
+          "sha": "e73bfc047f36261f4334856c45f7f229f9a86779"
+        },
+        {
+          "name": "develop",
+          "sha": "677225ee233b59880ec3b16c57c9bb16e6c509e5"
+        },
+        {
+          "name": "extra-15",
+          "sha": "de3e1b5f4df0fb62c260b217cde676f4faa26136"
+        },
+        {
+          "name": "newly-15",
+          "sha": "15d3439d595dd62605998a0be7c170e51b8038fd"
+        },
+        {
+          "name": "oman",
+          "sha": "ea64909582880bf0d59951068082c18e2449c12c"
+        },
+        {
+          "name": "trustbit",
+          "sha": "11025b020c80eb6d31fd9e05f269b318a6efb56e"
+        }
+      ],
+      "complete": true
+    },
+    {
+      "name": "StandardTouch/POS-Awesome-V15",
+      "parent": "defendicon/POS-Awesome-V15",
+      "source": "ucraft-com/POS-Awesome",
+      "branches": [
+        {
+          "name": "ateeq-branch",
+          "sha": "cf7dee8fcbeea026f95db156b6f9062cb0b4f06b"
+        },
+        {
+          "name": "deleted",
+          "sha": "cf7dee8fcbeea026f95db156b6f9062cb0b4f06b"
+        },
+        {
+          "name": "develop",
+          "sha": "5f003b8ae10b880e4406c9cef6248420377d820e"
+        },
+        {
+          "name": "pos-awesome-v15",
+          "sha": "89c2b5cd91d23cf96dc2006543a1046fe8cdd896"
+        }
+      ],
+      "complete": true
+    },
+    {
+      "name": "sowaan/POS-Awesome-V15",
+      "parent": "defendicon/POS-Awesome-V15",
+      "source": "ucraft-com/POS-Awesome",
+      "branches": [
+        {
+          "name": "Version-15",
+          "sha": "f9ae9dfa3e092a519bc8796ffb15fc14ed4d2202"
+        },
+        {
+          "name": "Version-FBR",
+          "sha": "8366b3a3eefece2053d66c857c3a67d40cbca477"
+        },
+        {
+          "name": "block-sale-beyond-available-qty",
+          "sha": "5d6a7a301b185a05b79d5dc497caa8e760ea90c2"
+        },
+        {
+          "name": "develop",
+          "sha": "f1114e897c73f7fc6099ab055c1ef458adf6fc1f"
+        },
+        {
+          "name": "enhance-sale-block-functions",
+          "sha": "a3dddf6d185ba3c2c5001f33fbf3d6fc35aaaa95"
+        },
+        {
+          "name": "enhance-scalability",
+          "sha": "d2e90679f3b9f1d05b70cbc9f3d04751dd70141b"
+        },
+        {
+          "name": "feat-edit-item-name",
+          "sha": "cf72dd0dbf357147947014bc9affee20fc48d7b8"
+        },
+        {
+          "name": "feat-pos-invoice",
+          "sha": "6a3d246244da0cd188af0a14536e8b3156285dd1"
+        },
+        {
+          "name": "fix-batch-serial-search",
+          "sha": "18bf5e68cd09e5dc380de81ce0baab999b46cd90"
+        },
+        {
+          "name": "fix-bundle-items",
+          "sha": "c00ecedcabbd17f51d3cc0bd0542d69b9a52e9ac"
+        },
+        {
+          "name": "fix-customer-and-item-loading",
+          "sha": "7014a8a1b856f02c6b976278ae3fe7bd4b265f44"
+        },
+        {
+          "name": "fix-discounted-invoice-returned",
+          "sha": "59081c8adea07348c8c4ae53367c4c9e56339032"
+        },
+        {
+          "name": "fix-duplicate-tax-bug",
+          "sha": "ad861c9593efdd18fc13b35c4cddaae64345f6a3"
+        },
+        {
+          "name": "fix-minor-bugs",
+          "sha": "25b5e21f9909338d1892a9566ec8f19b40a24435"
+        },
+        {
+          "name": "fix-numeric-values",
+          "sha": "6891a4ebe17f4a3aa98925991f5019acbb7b2a89"
+        },
+        {
+          "name": "fix-offer-same-min-max-bug",
+          "sha": "8dcce4e9201d1f4d0d8556011ae6751b5502ec9d"
+        },
+        {
+          "name": "fix-offers-bug",
+          "sha": "3410201dc9b847c729f41e398977e35e4a0a6cd1"
+        },
+        {
+          "name": "offline-print",
+          "sha": "17dae21b1d9ac7581635154a3b9f6d41b829adbe"
+        },
+        {
+          "name": "refactor-build-structure",
+          "sha": "e4aa1010daae060010b41dca160eead4bf547c75"
+        },
+        {
+          "name": "revert-1906-fix-duplicate-tax-bug",
+          "sha": "7dd07cfe1287b8fbf5c94fc62fad0c692f9c9d41"
+        }
+      ],
+      "complete": true
+    },
+    {
+      "name": "AamirKhaan/POS-Awesome-V15",
+      "parent": "defendicon/POS-Awesome-V15",
+      "source": "ucraft-com/POS-Awesome",
+      "branches": [
+        {
+          "name": "develop",
+          "sha": "88881699d36b9d7ba3e594c80f26176ad1a27e4e"
+        }
+      ],
+      "complete": true
+    },
+    {
+      "name": "EasyAiDevQatar/POS-Awesome-V15",
+      "parent": "defendicon/POS-Awesome-V15",
+      "source": "ucraft-com/POS-Awesome",
+      "branches": [
+        {
+          "name": "Version-15",
+          "sha": "32844d99cce0f2f3458089eac81c77aa25c82635"
+        },
+        {
+          "name": "block-sale-beyond-available-qty",
+          "sha": "5d6a7a301b185a05b79d5dc497caa8e760ea90c2"
+        },
+        {
+          "name": "core-custom-fields-arrangement",
+          "sha": "ba95823811daba92bc14623199abb0de3788fad6"
+        },
+        {
+          "name": "defendicon-update-redadme-docs",
+          "sha": "30a9bb2150492e7fa19c789481bae025a2b85430"
+        },
+        {
+          "name": "develop",
+          "sha": "99a59047bd3f37fd2ca06b11d1ddf3c3f77cda31"
+        },
+        {
+          "name": "enhance-sale-block-functions",
+          "sha": "a3dddf6d185ba3c2c5001f33fbf3d6fc35aaaa95"
+        },
+        {
+          "name": "enhance-scalability",
+          "sha": "d2e90679f3b9f1d05b70cbc9f3d04751dd70141b"
+        },
+        {
+          "name": "feat-edit-item-name",
+          "sha": "cf72dd0dbf357147947014bc9affee20fc48d7b8"
+        },
+        {
+          "name": "feat-pos-awesome-settings-doctype",
+          "sha": "c94cdb97af60abb5d4e840414ec11a1abc1f0ff3"
+        },
+        {
+          "name": "feat-pos-invoice",
+          "sha": "6a3d246244da0cd188af0a14536e8b3156285dd1"
+        },
+        {
+          "name": "feat-price-list-column-in-item-table",
+          "sha": "146eeec74573049fd5be175aee79b7d7e31c5adc"
+        },
+        {
+          "name": "feat-slaes-person-child-table",
+          "sha": "7a8ea0884ae49718a2062f34da705f7ed526348a"
+        },
+        {
+          "name": "feature-create-quotation-in-pos",
+          "sha": "8e8e50b7aa1891a6f9a5e259873436293dd81184"
+        },
+        {
+          "name": "feature-enforce-customer-price-list",
+          "sha": "c89f14f5159d1d3f1080e48a47d1ef1c02137fb8"
+        },
+        {
+          "name": "fix-auto-add-item-code-starting-from-0",
+          "sha": "28d3df55d01ea7a792c3f9207bed0330cf97095d"
+        },
+        {
+          "name": "fix-batch-serial-search",
+          "sha": "18bf5e68cd09e5dc380de81ce0baab999b46cd90"
+        },
+        {
+          "name": "fix-branch-partial-offers",
+          "sha": "487ec9d34b9a126b05ca5f4cb4b3dcb614ad4f70"
+        },
+        {
+          "name": "fix-bundle-items",
+          "sha": "c00ecedcabbd17f51d3cc0bd0542d69b9a52e9ac"
+        },
+        {
+          "name": "fix-customer-and-item-loading",
+          "sha": "128fa146e5df34d6169975a1752d82a901d508f4"
+        },
+        {
+          "name": "fix-dark-mode-globalization",
+          "sha": "f52f394b94499c0a7a9ec43b310cdb6ce7e70a41"
+        },
+        {
+          "name": "fix-discounted-invoice-returned",
+          "sha": "59081c8adea07348c8c4ae53367c4c9e56339032"
+        },
+        {
+          "name": "fix-duplicate-tax-bug",
+          "sha": "ad861c9593efdd18fc13b35c4cddaae64345f6a3"
+        },
+        {
+          "name": "fix-item-group-ahmed",
+          "sha": "b6607b5dff1cfe70393b95690892333f11db9e21"
+        },
+        {
+          "name": "fix-minor-bugs",
+          "sha": "25b5e21f9909338d1892a9566ec8f19b40a24435"
+        },
+        {
+          "name": "fix-minor-bugs-001",
+          "sha": "82c9121e7d40fa55663055d45877f7042106f169"
+        },
+        {
+          "name": "fix-numeric-values",
+          "sha": "6891a4ebe17f4a3aa98925991f5019acbb7b2a89"
+        },
+        {
+          "name": "fix-offer-same-min-max-bug",
+          "sha": "8dcce4e9201d1f4d0d8556011ae6751b5502ec9d"
+        },
+        {
+          "name": "fix-offers-bug",
+          "sha": "3410201dc9b847c729f41e398977e35e4a0a6cd1"
+        },
+        {
+          "name": "fix-pos-customer-groups",
+          "sha": "3b2d795db91b413f6019b94487c25411b52eb9e9"
+        },
+        {
+          "name": "fix-sales-order-stock-issue",
+          "sha": "7fef638d6c17ba94cb7cfce446b7542ec4023aaf"
+        },
+        {
+          "name": "fix-scale-barcode",
+          "sha": "7efc670474ffcc54ac278075c32750a1347d90d8"
+        },
+        {
+          "name": "interactive-counter-ahmed",
+          "sha": "7ebb602042f89cf33dedb2316a93208ce5d9e140"
+        },
+        {
+          "name": "interactive-counter-ahmed-UI-fixes",
+          "sha": "5942d48bd740be1452fddb4d6456f405e04f7401"
+        },
+        {
+          "name": "interactive-counter-ahmed-backup",
+          "sha": "61043883965228300e1473a1062815b3667a4061"
+        },
+        {
+          "name": "interactive-counter-ahmed-new-pr",
+          "sha": "5cbbd91298ccd29c3af75fe5f55cfb2dee4e3238"
+        },
+        {
+          "name": "item-table-ui",
+          "sha": "bcc455f73fd575d520265f770824d1b1e09c157f"
+        },
+        {
+          "name": "mergify/add-distinguishable-error-feedback",
+          "sha": "f0737c80cf4ee82a0355227913e2ffc25ebde154"
+        },
+        {
+          "name": "mergify/add-distinguishable-error-feedback-l3z93i",
+          "sha": "a01c6e4e76f69c4a9f88ed11b310b09b21a00d80"
+        },
+        {
+          "name": "mergify/add-error-handling-for-item-scans",
+          "sha": "a21afc888e5e7172b55ad7fe513863aaffbd1f3b"
+        },
+        {
+          "name": "mergify/add-item-not-found-error-for-barcode-search",
+          "sha": "754ba4e0e6f447ec0adc7047bca9d86f7dc73b00"
+        },
+        {
+          "name": "mergify/debug-pos-invoice-merge-error",
+          "sha": "957589e4dcf7acd47305e8c6d68f0e215d922f74"
+        },
+        {
+          "name": "offer-UI-enhance",
+          "sha": "56ef60fa230e7086896329180835b7100321f50d"
+        },
+        {
+          "name": "offline-print",
+          "sha": "17dae21b1d9ac7581635154a3b9f6d41b829adbe"
+        },
+        {
+          "name": "refactor-build-structure",
+          "sha": "e4aa1010daae060010b41dca160eead4bf547c75"
+        },
+        {
+          "name": "revert-1906-fix-duplicate-tax-bug",
+          "sha": "7dd07cfe1287b8fbf5c94fc62fad0c692f9c9d41"
+        },
+        {
+          "name": "revert-2079-mergify/fix-validation-error-on-closing-shift",
+          "sha": "de418f42cc4b976d355eabf7d4910b147c30a72f"
+        },
+        {
+          "name": "shift-offer-applied-checkbox-to-button",
+          "sha": "78f4f1410df30956a253c1134a3d1748d1be870c"
+        }
+      ],
+      "complete": true
+    },
+    {
+      "name": "aletqan4tech/POS-Awesome-V15",
+      "parent": "Chabari/POS-Awesome-V15",
+      "source": "Chabari/POS-Awesome-V15",
+      "branches": [
+        {
+          "name": "dev",
+          "sha": "555c6466d68bad2d872ab6295df35b6fd9c92496"
+        },
+        {
+          "name": "exa-version-15",
+          "sha": "e28bc836c140a0b1c7d2d19875dd4999abcf06ca"
+        }
+      ],
+      "complete": true
+    }
+  ],
+  "pending_candidates": [
+    "f-9t9it/POS-Awesome-V15",
+    "KiruiElisha/POS-Awesome-V15",
+    "Infoney/POS-Awesome-V15",
+    "amrbasha900/POS-Awesome-V15",
+    "Manaa0-0/POS-Awesome-V15",
+    "umar5678/POS-Awesome-V15",
+    "erictopiaz/POS-Awesome-V15",
+    "basemasbahi/POS-Awesome-v15",
+    "elonagroup/POS-Awesome-V15",
+    "RogerDevAndroid/POS-Awesome-V15",
+    "matiyas-solutions/POS-Awesome-V15",
+    "alexandermaximuz/POS-Awesome-V15",
+    "Orbit-Software-Limited/POS-Awesome-V15",
+    "mikibudhiraja/POS-Awesome-V15",
+    "monuiralshwea1/POS-Awesome-V15",
+    "mohamedabdelsabour26/POS-Awesome-V15",
+    "skibanga/POS-Awesome-V15",
+    "bakar-mondaysys/POS-Awesome-V15",
+    "prettyboiiii/POS-Awesome-V15",
+    "SamarthRedtra/POS-Awesome-V15",
+    "msabour11/POS-Awesome-V15",
+    "hamzabawumia/POS-Awesome-V15",
+    "angahico/POS-Awesome-V15",
+    "maheshndev/POS-Awesome-V15",
+    "rohKane/POS-Awesome-V15",
+    "Amirmansi/POS-Awesome-v15",
+    "StromsTeam/POS-Awesome-V15",
+    "smartsolegpro/POS-Awesome-V15",
+    "Revasiya/POS-Awesome-V15",
+    "soumyakavali/POS-Awesome-V15",
+    "Accruon-Technologies/POS-Awesome-V15",
+    "NPXLAdmin/POS-Awesome-V15",
+    "ztechnium/POS-Awesome-V15",
+    "Demoeissa/POS-Awesome-V15",
+    "SAH-Enterprise/POS-Awesome-V15",
+    "Champion1994/POS-Awesome-V15",
+    "FaisalMonsys/POS-Awesome-V15",
+    "jagadeesandev/POS-Awesome-V15",
+    "eslam459/POS-Awesome-V15",
+    "anonymousminati/POS-Awesome-V15",
+    "shuhain85/POS-Awesome-V15",
+    "aymanalhattami/POS-Awesome-v15",
+    "WeirdlyChosen/POS-Awesome-V15",
+    "OneSpaceerp/POS-Awesome-V15",
+    "InnomateLtd/POS-Awesome-V15",
+    "mohabdi252/POS-Awesome-V15",
+    "ibo-ERP/POS-Awesome-V15",
+    "somratsam/POS-Awesome-V15",
+    "CNIT-Organization/POS-Awesome-V15",
+    "kimoamer/POS-Awesome-V15",
+    "Quirao-Group-of-Companies/POS-Awesome-V15",
+    "Mohtashim-1/POS-Awesome-V15",
+    "yelsoft16/POS-Awesome-V15",
+    "Mohseenhabib/POS-Awesome-V15",
+    "microcol/POS-Awesome-V15",
+    "arunajish/POS-Awesome-V15",
+    "Rl0007/POS-Awesome-V15",
+    "Crybik/POS-Awesome-V15",
+    "amitascra/POS-Awesome-V15",
+    "exar888/POS-Awesome-V15",
+    "aburonin/POS-Awesome-V15",
+    "Connect4systems/POS-Awesome-v15",
+    "cloudnativeits/POS-Awesome-V15",
+    "gsbaig/POS-Awesome-V15",
+    "jeza4771/POS-Awesome-V15",
+    "adhanani90/POS-Awesome-V15",
+    "chat1991p-png/POS-Awesome-V15",
+    "Pleskinovox/POS-Awesome-V15",
+    "Bulaal-Technologies/POS-Awesome-V15",
+    "jesusoterove/POS-Awesome-V15",
+    "taosilakawago-lab/POS-Awesome-V15",
+    "Marshall0Man/POS-Awesome-V15",
+    "Ahmedkola/POS-Awesome-V15",
+    "Moustafa-youssef-linux/POS-Awesome-V15",
+    "Nile-Online/POS-Awesome-V15",
+    "hamzahabdo/POS-Awesome-V15",
+    "nhat175/POS-Awesome-v15",
+    "sungasng/POS-Awesome-V15",
+    "its-alikhokher/POS-Awesome-V15",
+    "mrsegaexplains/POS-Awesome-V15",
+    "mrsea-dev/POS-Awesome-V15",
+    "amirbalochsowaan/POS-Awesome-V15",
+    "dtminh241/POS-Awesome-V15",
+    "venku31/POS-Awesome-V15",
+    "albatati3/POS-Awesome-V15",
+    "anup-dh/POS-Awesome-V15",
+    "kanu2005/POS-Awesome-V15",
+    "kariukinyutu/POS-Awesome-V15",
+    "jofrancose/POS-Awesome-V15",
+    "kivish12/POS-Awesome-V15",
+    "ahmadsadaqat/POS-Awesome-V15",
+    "alrony/POS-Awesome-V15",
+    "anandeshwar/POS-Awesome-V15",
+    "QuarkCyberSystems/POS-Awesome-V15",
+    "XAIR-HC/POS-Awesome-V15",
+    "jamalkhalifa/POS-Awesome-v15",
+    "tesla-ES/POS-Awesome-V15",
+    "Mubarrim-Iqbal/POS-Awesome-V15",
+    "lavendimx/POS-Awesome-V15",
+    "syed-jamal/POS-Awesome-V15",
+    "4csolutions/POS-Awesome-V15",
+    "a-gaybullayev/POS-Awesome-V15",
+    "NEW-MTC-ERP/POS-Awesome-V15",
+    "osangs60/POS-Awesome-V15",
+    "kamikazce/POS-Awesome-V15",
+    "codeverta/POS-Awesome-V15",
+    "codfatherlogic/POS-Awesome-V15",
+    "bcncl/POS-Awesome-V15",
+    "AliDevel/POS-Awesome-V15",
+    "Defendicon786/POS-Awesome-V15",
+    "aahmedsamy/POS-Awesome-V15",
+    "asifc246/POS-Awesome-V15",
+    "Godweed/POS-Awesome-V15",
+    "abukadoos/POS-Awesome-V15",
+    "raratchet/POS-Awesome-V15",
+    "simplexsolutes/POS-Awesome-V15",
+    "Apexlogic-Technology/POS-Awesome-V15",
+    "bhickta/POS-Awesome-V15",
+    "davidgebewg-sys/POS-Awesome-V15",
+    "Soliman-Holdings/POS-Awesome-V15",
+    "EDSTeam/POS-Awesome-v15",
+    "Montego-arch/POS-Awesome-V15",
+    "queafrika/POS-Awesome-V15",
+    "DOI1234/POS-Awesome-V15",
+    "mskhanIND/POS-Awesome-V15",
+    "ontrackconsults/POS-Awesome-V15",
+    "Ehel-Tech/POS-Awesome-V15",
+    "sheikh-chili/POS-Awesome-V15",
+    "Human-Tech-for-Human-people/POS-Awesome-V15",
+    "Balaalabc/POS-Awesome-V15",
+    "Irfan778899/POS-Awesome-V15",
+    "sambhusbabu/POS-Awesome-V15",
+    "gitstephanferriggi/POS-Awesome-V15",
+    "KasuniB/POS-Awesome-V15",
+    "pungyawz/POS-Awesome-V15",
+    "anwarsleem/POS-Awesome-V15",
+    "pico-tech24/POS-Awesome-v15",
+    "nidhinWilson/POS-Awesome-V15",
+    "alaalsalam/POS-Awesome-V15",
+    "josinbenny1/POS-Awesome-V15",
+    "Dunpaul/POS-Awesome-V15",
+    "Manakhly2030/POS-Awesome-V15",
+    "ASATechnologies/POS-Awesome-V15",
+    "NEOTECHISS/POS-Awesome-V15",
+    "MBWDigital/POS-Awesome-V15",
+    "farizkhanzada/POS-Awesome-V15",
+    "Swathiwebtree/POS-Awesome-V15",
+    "jjaycaneza/POS-Awesome-V15",
+    "Aspire-Solutions-IT/POS-Awesome-V15",
+    "mknoufi/POS-Awesome-v15",
+    "mohammedlutf/POS-Awesome-V15",
+    "mohamed-afreen/POS-Awesome-V15",
+    "assimilate-technologies/POS-Awesome-V15",
+    "abkkeb/POS-Awesome-V15",
+    "andreasangelides99/POS-Awesome-V15",
+    "anthertech/POS-Awesome-V15",
+    "amutaher/POS-Awesome-V15",
+    "askaik/POS-Awesome-V15",
+    "GenixTeam/POS-Awesome-V15",
+    "gijoe707/POS-Awesome-V15",
+    "dawnseeker8/POS-Awesome-V15",
+    "kumar100966/POS-Awesome-V15",
+    "bazaks-ltd/POS-Awesome-V15",
+    "budeglobalenterprise/POS-Awesome-V15",
+    "pmwanje2/POS-Awesome-V15",
+    "tbocloud/POS-Awesome-V15",
+    "SanaullahG/POS-Awesome-V15",
+    "Kenz-ERPNext/POS-Awesome-V15",
+    "gfaiella/POS-Awesome-V15",
+    "taruntron/POS-Awesome-V15",
+    "G-eethu/POS-Awesome-V15",
+    "ASL-AL-Uroba/POS-Awesome-V15",
+    "mrqmotin1/POS-Awesome-V15",
+    "ZeiadMadboly/POS-Awesome-V15",
+    "techlogic-me/POS-Awesome-V15",
+    "manishthakur37/POS-Awesome-V15",
+    "EnfonoTech/POS-Awesome-V15",
+    "excel-azmin/POS-Awesome-V15",
+    "pos-proj/POS-Awesome-V15",
+    "firmans22/POS-Awesome-V15",
+    "ahmedemamhatem/POS-Awesome-V15",
+    "exvas/POS-Awesome-V15",
+    "AscendFintech/POS-Awesome-V15",
+    "yreyahi-web/POS-Awesome-V15",
+    "niiniyare/POS-Awesome-V15",
+    "GenixTeam/POS-Awesome-V15.1",
+    "FadiAlAriqi/POS-Awesome-V15-Offline",
+    "HolodexLLC/POS-Awesome-V15-16",
+    "cvr-kn/POS-Awesome-V15.1",
+    "git-avc/POS-Awesome-v15_old",
+    "Infoney/POS-Awesome-V15-SD",
+    "matiyas-solutions/Pro-POS-Awesome-V15",
+    "hipersignerp-dev/POS-Awesome-V15HS"
+  ],
+  "baselines": {
+    "develop": "caba6f842d0fda911625bdcc04976e642212fe00",
+    "production": "03c6fd3d298acb2dd33b2a048e34e29e068cd521",
+    "workspace": "bf98e59c1ed4aa296e4e0e7e2300ed3fcfb6f6ca"
+  },
+  "deep_analysis_complete": false
+}
