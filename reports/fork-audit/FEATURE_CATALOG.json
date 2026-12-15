@@ -1,0 +1,15 @@
+{
+  "status": "incomplete",
+  "features": [],
+  "meaningful_improvement_count": null,
+  "unique_commit_count": null,
+  "duplicate_feature_count": null,
+  "scoring": {
+    "business_value": 25,
+    "code_quality": 20,
+    "compatibility": 20,
+    "reliability": 15,
+    "user_experience": 10,
+    "ease_of_integration": 10
+  }
+}
