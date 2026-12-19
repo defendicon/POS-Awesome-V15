@@ -1870,6 +1870,99 @@ describe("usePaymentSubmission", () => {
 		consoleError.mockRestore();
 	});
 
+	describe.each([
+		{ kind: "linked", original: "SINV-001", print: false },
+		{ kind: "linked", original: "SINV-001", print: true },
+		{ kind: "without invoice", original: "", print: false },
+		{ kind: "without invoice", original: "", print: true },
+	])("$kind return, print=$print", ({ original, print }) => {
+		const checkout = (background = false) => {
+			const invoiceDoc = ref<any>({
+				doctype: "Sales Invoice",
+				is_return: 1,
+				return_against: original,
+				posa_refundable_amount: original ? 90 : 0,
+				items: [{ item_code: "ITEM-1", qty: -1 }],
+				payments: [{ mode_of_payment: "Cash", amount: 90, base_amount: 90 }],
+				grand_total: -90,
+			});
+			const submission = usePaymentSubmission({
+				invoiceDoc,
+				posProfile: ref({ posa_allow_submissions_in_background_job: Number(background) }),
+				stockSettings: ref({}),
+				invoiceType: ref("Return"),
+				formatFloat: (value) => Number(value || 0),
+				stores: { toastStore: { show: vi.fn() } },
+				isCashback: ref(true),
+				paidChange: ref(0),
+				creditChange: ref(0),
+				redeemedCustomerCredit: ref(0),
+				customerCreditDict: ref([]),
+				diff_payment: ref(0),
+			});
+			const callbacks = {
+				onPrint: vi.fn(),
+				onFinishNavigation: vi.fn(),
+				onScheduleBackgroundCheck: vi.fn(),
+				onSuccess: vi.fn(),
+			};
+			const run = async () => {
+				await submission.validateSubmission();
+				return submission.submitInvoice(print, callbacks);
+			};
+			return { run, callbacks, invoiceDoc };
+		};
+
+		it("submits once and only prints a confirmed return when requested", async () => {
+			const service = (await import("../src/posapp/services/invoiceService")).default;
+			const confirmed = { name: "RET-01", docstatus: 1, doctype: "Sales Invoice" };
+			(service.submitInvoice as any).mockResolvedValueOnce(confirmed);
+			const { run, callbacks } = checkout();
+			await expect(run()).resolves.toMatchObject({ success: true });
+			expect(service.submitInvoice).toHaveBeenCalledOnce();
+			const [, sent] = vi.mocked(service.submitInvoice).mock.calls[0];
+			expect(sent).toMatchObject({
+				return_against: original,
+				payments: [expect.objectContaining({ amount: -90, base_amount: -90 })],
+			});
+			expect(callbacks.onFinishNavigation).toHaveBeenCalledWith(true);
+			expect(callbacks.onPrint).toHaveBeenCalledTimes(Number(print));
+			if (print) expect(callbacks.onPrint.mock.calls[0][0]).toMatchObject(confirmed);
+		});
+
+		it.each([false, true])("keeps a rejected refund for manual retry (background=%s)", async (background) => {
+			const service = (await import("../src/posapp/services/invoiceService")).default;
+			const error = new ApiEnvelopeError({
+				ok: false, data: null, requestId: "sign-error", serverTime: null,
+				error: { code: "RETURN_PAYMENT_AMOUNT_SIGN", message: "Amount must be negative", retryable: false },
+			});
+			const send = vi.mocked(service.submitInvoice);
+			send.mockRejectedValueOnce(error).mockResolvedValueOnce({
+				ok: true, data: { name: "RET-02", docstatus: 1 }, error: null,
+				requestId: "manual-retry", serverTime: null,
+			});
+			const { run, callbacks, invoiceDoc } = checkout(background);
+			try {
+				await expect(run()).rejects.toBe(error);
+				expect(send).toHaveBeenCalledOnce();
+				expect(invoiceDoc.value.payments[0].amount).toBe(-90);
+				expect(callbacks.onFinishNavigation).not.toHaveBeenCalled();
+				expect(callbacks.onScheduleBackgroundCheck).not.toHaveBeenCalled();
+				expect(callbacks.onPrint).not.toHaveBeenCalled();
+				expect(callbacks.onSuccess).not.toHaveBeenCalled();
+				const requestId = invoiceDoc.value.posa_client_request_id;
+				expect(requestId).toBeTruthy();
+				await expect(run()).resolves.toMatchObject({ success: true });
+				expect(send).toHaveBeenCalledTimes(2);
+				expect(send.mock.calls[1][1]).toMatchObject({ posa_client_request_id: requestId });
+				expect(callbacks.onFinishNavigation).toHaveBeenCalledOnce();
+				expect(callbacks.onPrint).toHaveBeenCalledTimes(Number(print));
+			} finally {
+				send.mockReset();
+			}
+		});
+	});
+
 	it("normalizes return payment rows before submit even when cashback is disabled", async () => {
 		const invoiceService = (
 			await import("../src/posapp/services/invoiceService")

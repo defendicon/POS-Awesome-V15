@@ -60,6 +60,28 @@ describe("api envelope handling", () => {
 		});
 	});
 
+	it("preserves the raised refund sign error from a Frappe HTTP 417", async () => {
+		(frappe.call as any).mockImplementation(({ error }: any) => {
+			error({
+				status: 417,
+				responseJSON: {
+					_server_messages: JSON.stringify([
+						JSON.stringify({ message: "Draft saved" }),
+						JSON.stringify({ message: "Amount must be negative", raise_exception: 1 }),
+					]),
+				},
+			});
+		});
+		await expect(api.callEnvelope("pos.test.return")).resolves.toMatchObject({
+			ok: false,
+			error: {
+				code: "RETURN_PAYMENT_AMOUNT_SIGN",
+				message: "Amount must be negative",
+				retryable: false,
+			},
+		});
+	});
+
 	it("preserves a terminal lock server error as an actionable business code", async () => {
 		(frappe.call as any).mockImplementation(({ error }: any) => {
 			error({

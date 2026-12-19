@@ -1649,37 +1649,14 @@ export function usePaymentSubmission(options: PaymentSubmissionOptions) {
 				}
 			}
 
-			if (errorCode === "RETURN_PAYMENT_AMOUNT_SIGN") {
-				stores?.toastStore?.show({
-					title: __("Fixing payment amounts for return invoice..."),
-					color: "warning",
-				});
-
-				if (doc.payments) {
-					doc.payments.forEach((payment: any) => {
-						if (payment.amount > 0)
-							payment.amount = -Math.abs(payment.amount);
-						if (payment.base_amount > 0)
-							payment.base_amount = -Math.abs(
-								payment.base_amount,
-							);
-					});
-				}
-				// Retry
-				console.log("Retrying submission with fixed payment amounts");
-				return new Promise((resolve) =>
-					setTimeout(
-						() => resolve(submitInvoice(print, callbacks)),
-						500,
-					),
-				);
-			}
-
 			stores?.toastStore?.show(
 				buildSubmissionFailureToast(exc, errorMsg),
 			);
 
+			// Refund signs were normalized before dispatch. A sign rejection
+			// is final for this attempt, even when background jobs are enabled.
 			if (
+				errorCode !== "RETURN_PAYMENT_AMOUNT_SIGN" &&
 				!isExchangeSubmission &&
 				profile?.posa_allow_submissions_in_background_job
 			) {

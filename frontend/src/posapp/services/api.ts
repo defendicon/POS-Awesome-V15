@@ -294,14 +294,12 @@ function normalizeTransportFailure<T>(
 ): ApiEnvelope<T> {
 	const responsePayload = error?.responseJSON || error?.xhr?.responseJSON;
 	const serverMessage =
-		extractServerMessage(responsePayload) ||
+		extractServerMessage(responsePayload, true) ||
 		normalizeMessage(responsePayload?.message, "");
-	if (
-		serverMessage &&
-		classifyBusinessCode(serverMessage) === "TERMINAL_LOCKED"
-	) {
+	const code = classifyBusinessCode(serverMessage);
+	if (code === "TERMINAL_LOCKED" || code === "RETURN_PAYMENT_AMOUNT_SIGN") {
 		return errorEnvelope<T>(requestId, getServerTime(responsePayload), {
-			code: "TERMINAL_LOCKED",
+			code,
 			message: serverMessage,
 			retryable: false,
 		});
