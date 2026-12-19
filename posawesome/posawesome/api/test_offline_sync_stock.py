@@ -3,6 +3,7 @@ import pathlib
 import sys
 import types
 import unittest
+from unittest.mock import MagicMock, call, patch
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(
@@ -38,16 +39,13 @@ def _install_stubs():
         }
     )
 
-    def fake_get_all(doctype, **kwargs):
-        if doctype == "Bin":
-            return [
-                {"item_code": "ITEM-001", "modified": "2026-04-09T10:02:00"},
-                {"item_code": "ITEM-002", "modified": "2026-04-09T10:03:00"},
-                {"item_code": "ITEM-003", "modified": "2026-04-09T10:04:00"},
-            ]
-        return []
-
-    frappe_module.get_all = fake_get_all
+    builder = types.ModuleType("frappe.query_builder")
+    functions = types.ModuleType("frappe.query_builder.functions")
+    builder.DocType = MagicMock()
+    functions.Max = MagicMock()
+    sys.modules["frappe.query_builder"] = builder
+    sys.modules["frappe.query_builder.functions"] = functions
+    frappe_module.qb = MagicMock()
     frappe_module.db = types.SimpleNamespace(
         get_value=lambda doctype, name, field: 0,
         get_descendants=lambda doctype, warehouse: [],
@@ -83,8 +81,55 @@ def _load_module():
 class TestOfflineSyncStock(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        _install_stubs()
-        cls.module = _load_module()
+        with patch.dict(sys.modules):
+            _install_stubs()
+            cls.module = _load_module()
+
+    def setUp(self):
+        self.bins = self.module.DocType.return_value
+        self.bins.modified.__gt__.return_value = "modified_filter"
+        self.bins.item_code.__gt__.return_value = "cursor_filter"
+        self.query = MagicMock()
+        self.module.frappe.qb.from_.return_value = self.query
+        for method in ("select", "where", "groupby", "orderby", "limit"):
+            getattr(self.query, method).return_value = self.query
+        self.query.run.return_value = [
+            {"item_code": "ITEM-001", "modified": "2026-04-09T10:02:00"},
+            {"item_code": "ITEM-002", "modified": "2026-04-09T10:03:00"},
+            {"item_code": "ITEM-003", "modified": "2026-04-09T10:04:00"},
+        ]
+
+    def test_group_warehouse_delta_uses_builder_aggregate_and_cursor(self):
+        db = self.module.frappe.db
+        watermark = "2026-04-09T10:01:00"
+        self.query.run.return_value = self.query.run.return_value[2:]
+        with patch.object(db, "get_value", return_value=1), patch.object(
+            db, "get_descendants", return_value=["East", "West"]
+        ):
+            result = self.module.sync_stock(
+                pos_profile="POS-TEST", watermark=watermark, start_after="ITEM-002", limit=2
+            )
+
+        self.module.DocType.assert_called_with("Bin")
+        self.module.Max.assert_called_with(self.bins.modified)
+        self.module.Max.return_value.as_.assert_called_with("modified")
+        self.query.select.assert_called_once_with(
+            self.bins.item_code, self.module.Max.return_value.as_.return_value
+        )
+        self.bins.warehouse.isin.assert_called_with(["East", "West"])
+        self.bins.modified.__gt__.assert_called_with(watermark)
+        self.bins.item_code.__gt__.assert_called_with("ITEM-002")
+        self.query.assert_has_calls([
+            call.where(self.bins.warehouse.isin.return_value),
+            call.where("modified_filter"),
+            call.where("cursor_filter"),
+            call.groupby(self.bins.item_code),
+            call.orderby(self.bins.item_code),
+            call.limit(3),
+            call.run(as_dict=True),
+        ])
+        self.assertFalse(result["has_more"])
+        self.assertEqual(result["next_watermark"], "2026-04-09T10:04:00")
 
     def test_sync_stock_returns_scoped_actual_qty_changes(self):
         response = self.module.sync_stock(

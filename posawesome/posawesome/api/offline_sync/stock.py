@@ -1,4 +1,6 @@
 import frappe
+from frappe.query_builder import DocType
+from frappe.query_builder.functions import Max
 
 from posawesome.posawesome.api.item_processing.stock import get_bulk_stock_availability
 from posawesome.posawesome.api.offline_sync.common import (
@@ -36,35 +38,19 @@ def _collect_stock_rows(profile, watermark, start_after, limit):
     if not warehouses:
         return []
 
-    filters = {
-        "warehouse": ["in", warehouses],
-    }
-    if watermark:
-        filters["modified"] = [">", watermark]
-    if start_after:
-        filters["item_code"] = [">", start_after]
-
-    rows = (
-        frappe.get_all(
-            "Bin",
-            filters=filters,
-            fields=["item_code", "max(modified) as modified"],
-            group_by="item_code",
-            order_by="item_code asc",
-            limit_page_length=limit,
-        )
-        or []
+    # Group before limiting so multiple child warehouses consume one slot per item.
+    bins = DocType("Bin")
+    query = (
+        frappe.qb.from_(bins)
+        .select(bins.item_code, Max(bins.modified).as_("modified"))
+        .where(bins.warehouse.isin(warehouses))
     )
+    if watermark:
+        query = query.where(bins.modified > watermark)
+    if start_after:
+        query = query.where(bins.item_code > start_after)
 
-    deduped = []
-    seen = set()
-    for row in rows:
-        item_code = row.get("item_code")
-        if not item_code or item_code in seen:
-            continue
-        seen.add(item_code)
-        deduped.append(row)
-    return deduped
+    return query.groupby(bins.item_code).orderby(bins.item_code).limit(limit).run(as_dict=True)
 
 
 @frappe.whitelist()
