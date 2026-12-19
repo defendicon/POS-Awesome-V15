@@ -103,6 +103,8 @@ export interface SyncResourceDefinition {
  */
 export interface SyncResourceState {
 	resourceId: SyncResourceId;
+	verifiedPriceCount?: number | null;
+	recordCount?: number;
 	status: SyncLifecycleState;
 	lastSyncedAt: string | null;
 	watermark: string | null;

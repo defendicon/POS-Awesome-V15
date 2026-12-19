@@ -1,5 +1,4 @@
 <template>
-	<!-- ? Disable dropdown if either readonly or loadingCustomers is true -->
 	<div class="customer-input-wrapper">
 		<div class="customer-field-shell">
 			<v-autocomplete
@@ -10,9 +9,9 @@
 				:menu-icon="compact ? '' : '$dropdown'"
 				variant="solo"
 				color="primary"
-				:label="customerFieldLabel"
-				:placeholder="customerFieldPlaceholder"
-				:loading="isCustomerSearchLocked || isCustomerLookupPending"
+				:label="__('Customer')"
+				:placeholder="__('Search customer')"
+				:loading="isCustomerLookupPending"
 				v-model="internalCustomer"
 				:items="filteredCustomers"
 				item-title="customer_name"
@@ -20,7 +19,7 @@
 				:no-data-text="customerNoDataText"
 				hide-details
 				:customFilter="() => true"
-				:disabled="effectiveReadonly || isCustomerSearchLocked"
+				:disabled="effectiveReadonly"
 				:menu-props="{ closeOnContentClick: false }"
 				@update:menu="onCustomerMenuToggle"
 				@update:modelValue="onCustomerChange"
@@ -139,20 +138,7 @@
 					</v-list-item>
 				</template>
 			</v-autocomplete>
-			<v-progress-linear
-				v-if="showCustomerLoadProgress"
-				:model-value="customerLoadPercent"
-				height="4"
-				color="primary"
-				class="customer-load-bar"
-				rounded
-			/>
-			<div v-if="showCustomerLoadProgress" class="customer-load-status" aria-live="polite">
-				<span class="customer-load-status__count">
-					{{ customerLoadedCountLabel }}
-				</span>
-				<span class="customer-load-status__percent"> {{ customerLoadPercent }}% </span>
-			</div>
+
 		</div>
 		<!-- Update customer modal -->
 		<div :class="{ 'mt-4': !compact }">
@@ -185,42 +171,6 @@
 .customer-field-shell {
 	position: relative;
 	width: 100%;
-}
-
-.customer-load-bar {
-	position: absolute;
-	left: 10px;
-	right: 10px;
-	bottom: 6px;
-	z-index: 2;
-	opacity: 0.95;
-}
-
-.customer-load-status {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	width: 100%;
-	margin-top: 6px;
-	padding: 0 10px;
-	font-size: 0.72rem;
-	font-weight: 700;
-	line-height: 1.25;
-	color: rgb(var(--v-theme-primary));
-	box-sizing: border-box;
-	white-space: nowrap;
-}
-
-.customer-load-status__count {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.customer-load-status__percent {
-	flex: 0 0 auto;
-	font-variant-numeric: tabular-nums;
 }
 
 .customer-autocomplete:hover {
@@ -261,10 +211,6 @@
 		padding-right: 0;
 	}
 
-	.customer-load-status {
-		padding: 0 4px;
-		font-size: 0.68rem;
-	}
 }
 </style>
 
@@ -322,27 +268,14 @@ export default {
 		const showCustomerLoadProgress = computed(
 			() => loadingCustomers.value || isCustomerBackgroundLoading.value,
 		);
-		const isCustomerSearchLocked = computed(() => loadingCustomers.value && customers.value.length === 0);
 		const isCustomerLookupPending = computed(
 			() => pendingCustomerSearchInput.value || searchingCustomers.value,
-		);
-		const customerLoadPercent = computed(() =>
-			Math.max(0, Math.min(100, Math.round(loadProgress.value || 0))),
-		);
-		const customerLoadedCountLabel = computed(
-			() => `${Number(loadedCustomerCount.value || 0).toLocaleString()} ${__("customers")}`,
-		);
-		const customerFieldLabel = computed(() =>
-			showCustomerLoadProgress.value ? frappe._("Loading customers") : frappe._("Customer"),
-		);
-		const customerFieldPlaceholder = computed(() =>
-			showCustomerLoadProgress.value ? __("Loading customers...") : __("Search customer"),
 		);
 		const customerNoDataText = computed(() =>
 			isCustomerLookupPending.value
 				? __("Searching customers...")
 				: showCustomerLoadProgress.value
-					? `${__("Loading customers...")} ${customerLoadPercent.value}%`
+					? __("Loading customers...")
 					: __("Customers not found"),
 		);
 		const hasReadyCustomerCache = () =>
@@ -505,9 +438,6 @@ export default {
 		};
 
 		const onCustomerSearch = (value) => {
-			if (isCustomerSearchLocked.value) {
-				return;
-			}
 			const term = value || "";
 			customerSearchInputRequestId += 1;
 			pendingCustomerSearchInput.value = true;
@@ -666,12 +596,7 @@ export default {
 			loadingCustomers,
 			isCustomerBackgroundLoading,
 			showCustomerLoadProgress,
-			isCustomerSearchLocked,
 			isCustomerLookupPending,
-			customerLoadPercent,
-			customerLoadedCountLabel,
-			customerFieldLabel,
-			customerFieldPlaceholder,
 			customerNoDataText,
 			internalCustomer,
 			effectiveReadonly,

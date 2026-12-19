@@ -61,10 +61,10 @@
 							color="primary"
 							variant="text"
 							prepend-icon="mdi-refresh"
-							:loading="loading"
+							:disabled="loading"
 							@click="refreshActiveTab"
 						>
-							{{ __("Refresh") }}
+							{{ loading ? __("Loading invoices…") : __("Refresh") }}
 						</v-btn>
 						<v-btn
 							icon="mdi-close"
@@ -230,12 +230,7 @@
 								</div>
 							</div>
 
-							<div v-if="loading && activeTab === 'history'" class="tab-loader">
-								<v-progress-circular indeterminate color="primary" size="28" width="3" />
-								<span>{{ __("Loading invoice history...") }}</span>
-							</div>
-
-							<div v-else-if="!historyCount" class="empty-state">
+							<div v-if="!historyCount && !loading" class="empty-state">
 								<v-icon size="42" color="medium-emphasis"
 									>mdi-receipt-text-clock-outline</v-icon
 								>
@@ -513,7 +508,7 @@
 							</div>
 
 							<div
-								v-if="!loading && historyCount && historyPageCount > 1"
+								v-if="historyCount && historyPageCount > 1"
 								class="tab-pagination"
 							>
 								<div class="tab-pagination__meta">
@@ -658,12 +653,7 @@
 								}}
 							</v-alert>
 
-							<div v-if="loading && activeTab === 'partial'" class="tab-loader">
-								<v-progress-circular indeterminate color="warning" size="28" width="3" />
-								<span>{{ __("Loading unpaid invoices...") }}</span>
-							</div>
-
-							<div v-else-if="!partialCount" class="empty-state">
+							<div v-if="!partialCount && !loading" class="empty-state">
 								<v-icon size="42" color="success">mdi-cash-check</v-icon>
 								<div class="empty-state__title">{{ __("No unpaid invoices") }}</div>
 								<div class="empty-state__subtitle">
@@ -923,7 +913,7 @@
 							</div>
 
 							<div
-								v-if="!loading && partialCount && partialPageCount > 1"
+								v-if="partialCount && partialPageCount > 1"
 								class="tab-pagination"
 							>
 								<div class="tab-pagination__meta">
@@ -986,12 +976,7 @@
 								</v-btn>
 							</div>
 
-							<div v-if="loading && activeTab === 'drafts'" class="tab-loader">
-								<v-progress-circular indeterminate color="secondary" size="28" width="3" />
-								<span>{{ __(currentDraftSourceOption.loadingLabel) }}</span>
-							</div>
-
-							<div v-else-if="!filteredDraftInvoices.length" class="empty-state">
+							<div v-if="!filteredDraftInvoices.length && !loading" class="empty-state">
 								<v-icon size="42" :color="currentDraftSourceOption.color">{{
 									currentDraftSourceOption.icon
 								}}</v-icon>
@@ -1138,7 +1123,7 @@
 							</div>
 
 							<div
-								v-if="!loading && filteredDraftInvoices.length && draftsPageCount > 1"
+								v-if="filteredDraftInvoices.length && draftsPageCount > 1"
 								class="tab-pagination"
 							>
 								<div class="tab-pagination__meta">
@@ -1190,12 +1175,7 @@
 								</v-btn>
 							</div>
 
-							<div v-if="loading && activeTab === 'returns'" class="tab-loader">
-								<v-progress-circular indeterminate color="error" size="28" width="3" />
-								<span>{{ __("Loading return invoices...") }}</span>
-							</div>
-
-							<div v-else-if="!returnsCount" class="empty-state">
+							<div v-if="!returnsCount && !loading" class="empty-state">
 								<v-icon size="42" color="error">mdi-backup-restore</v-icon>
 								<div class="empty-state__title">{{ __("No return invoices found") }}</div>
 								<div class="empty-state__subtitle">
@@ -1338,7 +1318,7 @@
 							</div>
 
 							<div
-								v-if="!loading && returnsCount && returnsPageCount > 1"
+								v-if="returnsCount && returnsPageCount > 1"
 								class="tab-pagination"
 							>
 								<div class="tab-pagination__meta">
@@ -1893,6 +1873,7 @@ import format from "../../../format";
 import { useTheme } from "../../../composables/core/useTheme";
 import { useResponsive } from "../../../composables/core/useResponsive";
 import { useToastStore } from "../../../stores/toastStore";
+import { useSyncCenter } from "../../../stores/syncCenter";
 import { useUIStore } from "../../../stores/uiStore";
 import { useInvoiceStore } from "../../../stores/invoiceStore";
 import { useCustomersStore } from "../../../stores/customersStore";
@@ -1942,6 +1923,7 @@ export default {
 	},
 	setup() {
 		const uiStore = useUIStore();
+		const syncCenter = useSyncCenter();
 		const invoiceStore = useInvoiceStore();
 		const customersStore = useCustomersStore();
 		const employeeStore = useEmployeeStore();
@@ -1967,6 +1949,7 @@ export default {
 		const { currentCashier } = storeToRefs(employeeStore);
 		return {
 			uiStore,
+			syncCenter,
 			invoiceStore,
 			customersStore,
 			employeeStore,
@@ -2413,6 +2396,9 @@ export default {
 		},
 	},
 	watch: {
+		loading(value) {
+			this.syncCenter.invoiceLoading = value;
+		},
 		editDialog(value) {
 			if (!value) {
 				this.clearScheduledEditPreview();
@@ -2521,6 +2507,7 @@ export default {
 		},
 	},
 	beforeUnmount() {
+		this.syncCenter.invoiceLoading = false;
 		this.invalidateInvoicePages();
 		this.clearScheduledEditPreview();
 	},

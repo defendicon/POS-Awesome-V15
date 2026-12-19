@@ -1,6 +1,5 @@
 <template>
 	<div fluid :class="rtlClasses">
-		<AppLoadingOverlay :visible="isPaymentRouteLocked" :message="paymentsLoadingMessage" />
 		<v-row v-show="!dialog">
 			<v-col md="8" cols="12" class="pb-2 pr-0">
 				<v-card
@@ -238,6 +237,7 @@ import {
 
 import { useRtl } from "../../../composables/core/useRtl";
 import { useCustomersStore } from "../../../stores/customersStore.js";
+import { useSyncCenter } from "../../../stores/syncCenter";
 import { useUIStore } from "../../../stores/uiStore.js";
 import { useToastStore } from "../../../stores/toastStore.js";
 import { getValidCachedOpeningForCurrentUser } from "../../../utils/openingCache";
@@ -261,9 +261,7 @@ import PayMpesaSection from "../../pos_pay/PayMpesaSection.vue";
 import PayTotalsSidebar from "../../pos_pay/PayTotalsSidebar.vue";
 import PayActionButtons from "../../pos_pay/PayActionButtons.vue";
 import PayPartySelector from "../../pos_pay/PayPartySelector.vue";
-import AppLoadingOverlay from "../../ui/LoadingOverlay.vue";
 import {
-	buildPaymentRouteLoadingMessage,
 	isPaymentRouteLocked as resolvePaymentRouteLocked,
 } from "../../../utils/paymentRouteReadiness";
 import { DEFAULT_PAYMENT_ENTRY_PRINT_FORMAT } from "../../../utils/paymentPrintFormat";
@@ -289,12 +287,12 @@ export default {
 		PayTotalsSidebar,
 		PayActionButtons,
 		PayPartySelector,
-		AppLoadingOverlay,
 	},
 	setup() {
 		const { proxy } = getCurrentInstance();
 		const customersStore = useCustomersStore();
 		const uiStore = useUIStore();
+		const syncCenter = useSyncCenter();
 		const toastStore = useToastStore();
 		const { rtlStyles, rtlClasses } = useRtl();
 		const {
@@ -303,7 +301,6 @@ export default {
 			loadingCustomers,
 			isCustomerBackgroundLoading,
 			customersLoaded,
-			loadProgress,
 		} = storeToRefs(customersStore);
 		const { paymentRouteTarget } = storeToRefs(uiStore);
 
@@ -660,14 +657,15 @@ export default {
 					? employeeOptions.value
 					: [],
 		);
+		watch(invoices_loading, (active) => { syncCenter.paymentInvoicesLoading = active; });
+		onBeforeUnmount(() => { syncCenter.paymentInvoicesLoading = false; });
 		const isPaymentRouteLocked = computed(() =>
-			resolvePaymentRouteLocked({
+			isCustomerPartyType.value && !selectedCustomer.value && !customer_name.value && resolvePaymentRouteLocked({
 				customersLoaded: !!customersLoaded.value,
 				loadingCustomers: !!loadingCustomers.value,
 				isCustomerBackgroundLoading: !!isCustomerBackgroundLoading.value,
 			}),
 		);
-		const paymentsLoadingMessage = computed(() => buildPaymentRouteLoadingMessage(loadProgress.value));
 
 		const { isSubmitting, processPayment } = usePosPaySubmission({
 			customerName: customer_name,
@@ -1377,7 +1375,6 @@ export default {
 			filtered_outstanding_invoices,
 			filtered_payment_methods,
 			isPaymentRouteLocked,
-			paymentsLoadingMessage,
 			getPaymentMethodCurrency,
 			allowPaymentCurrencySelection,
 			allowedPaymentCurrencies,

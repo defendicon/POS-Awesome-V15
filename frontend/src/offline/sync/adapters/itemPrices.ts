@@ -3,6 +3,7 @@ import {
 	type OfflineItemPriceRecord,
 } from "../../repositories";
 import { setProfileBuyingPriceList } from "../../cache";
+import type { SyncResourceState } from "../types";
 import { traceStartupEvent } from "../../../utils/startupTrace";
 import {
 	buildResourceSyncResult,
@@ -34,13 +35,18 @@ function itemPriceNames(response: SyncResponse) {
 		.filter(Boolean);
 }
 
+export async function verifyStoredItemPrices(state: SyncResourceState) {
+	if (state.resourceId !== "item_prices" || state.status !== "fresh") return;
+	const stored = await itemPriceRepository.count();
+	if (state.verifiedPriceCount !== stored) {
+		state.status = "stale";
+		state.watermark = null;
+	}
+}
+
 export async function syncItemPricesResource(
 	args: ItemPricesSyncArgs,
-): Promise<ResourceSyncResult> {
-	if (!args.watermark) {
-		await itemPriceRepository.clear();
-	}
-
+): Promise<ResourceSyncResult & { verifiedPriceCount?: number | null }> {
 	let offset = 0;
 	let finalResponse: SyncResponse = {};
 	let scopeApplied = false;
@@ -73,6 +79,15 @@ export async function syncItemPricesResource(
 			"ok",
 			pageDiagnostics,
 		);
+		if (response?.full_resync_required) {
+			return buildResourceSyncResult("item_prices", "limited", response);
+		}
+		if (!Array.isArray(response?.changes)) {
+			throw new Error("Item Price sync returned no changes array");
+		}
+		if (page === 1 && !args.watermark) {
+			await itemPriceRepository.clear();
+		}
 		if (!scopeApplied && Array.isArray(response?.scope?.price_lists)) {
 			await itemPriceRepository.deleteOutsidePriceLists(
 				response.scope.price_lists,
@@ -83,23 +98,6 @@ export async function syncItemPricesResource(
 			await setProfileBuyingPriceList(
 				args.posProfile,
 				String(response.scope.buying_price_list),
-			);
-		}
-
-		if (response?.full_resync_required) {
-			await itemPriceRepository.clear();
-			await persistResourceSyncState({
-				resourceId: "item_prices",
-				status: "limited",
-				posProfile: args.posProfile,
-				response,
-				watermark: args.watermark,
-			});
-			return buildResourceSyncResult(
-				"item_prices",
-				"limited",
-				response,
-				args.watermark,
 			);
 		}
 
@@ -146,17 +144,32 @@ export async function syncItemPricesResource(
 		offset = nextOffset;
 	}
 
+	const expected = finalResponse.scope?.record_count;
+	if (typeof expected === "number") {
+		const stored = await itemPriceRepository.count();
+		if (stored !== expected) {
+			if (args.watermark) {
+				// The resource runner retries once without the stale watermark.
+				return buildResourceSyncResult("item_prices", "limited", {
+					...finalResponse,
+					full_resync_required: true,
+				});
+			}
+			throw new Error(`Incomplete Item Price sync: stored ${stored} of ${expected}`);
+		}
+	}
+
+	const verifiedPriceCount = typeof expected === "number" ? expected : null;
 	await persistResourceSyncState({
 		resourceId: "item_prices",
+		verifiedPriceCount,
 		status: "fresh",
 		posProfile: args.posProfile,
 		response: finalResponse,
 		watermark: args.watermark,
 	});
-	return buildResourceSyncResult(
-		"item_prices",
-		"fresh",
-		finalResponse,
-		args.watermark,
-	);
+	return {
+		...buildResourceSyncResult("item_prices", "fresh", finalResponse, args.watermark),
+		verifiedPriceCount,
+	};
 }

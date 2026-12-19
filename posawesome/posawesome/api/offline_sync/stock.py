@@ -48,7 +48,8 @@ def _collect_stock_rows(profile, watermark, start_after, limit):
         frappe.get_all(
             "Bin",
             filters=filters,
-            fields=["item_code", "modified"],
+            fields=["item_code", "max(modified) as modified"],
+            group_by="item_code",
             order_by="item_code asc",
             limit_page_length=limit,
         )

@@ -674,6 +674,18 @@ describe("operational offline sync adapters", () => {
 		expect(result.status).toBe("fresh");
 	});
 
+	it("finishes every stock page before publishing readiness", async () => {
+		const fetcher = vi.fn()
+			.mockResolvedValueOnce({ changes: [{ data: { item_code: "A" } }], has_more: true, next_watermark: "2" })
+			.mockResolvedValueOnce({ changes: [{ data: { item_code: "B" } }], next_watermark: "1" });
+		const result = await syncStockResource({ posProfile: { name: "P" }, fetcher });
+		expect(fetcher.mock.calls[1]?.[0].startAfter).toBe("A");
+		expect(result).toMatchObject({ status: "fresh", recordCount: 2, watermark: "2" });
+		expect(stockMocks.updateLocalStockCache).toHaveBeenCalledWith(
+			[{ item_code: "A" }, { item_code: "B" }], { name: "P" },
+		);
+	});
+
 	it("clears stale stock scope before applying stock delta writes and deletes", async () => {
 		syncStateMocks.getSyncResourceState.mockResolvedValue({
 			resourceId: "stock",

@@ -119,10 +119,8 @@ describe("ItemHeader", () => {
 		const input = wrapper.get('input[data-test="text-field-input"]');
 		expect((input.element as HTMLInputElement).disabled).toBe(false);
 
-		const progressBar = wrapper.get('[data-test="item-search-sync-bar"]');
-		expect(progressBar.attributes("data-model-value")).toBe("42");
-		expect(wrapper.text()).toContain("Syncing offline catalog...");
-		expect(wrapper.text()).toContain("128 items synced");
+		expect(wrapper.find('[data-test="item-search-sync-bar"]').exists()).toBe(false);
+		expect(wrapper.text()).not.toContain("Syncing offline catalog...");
 	});
 
 	it("exposes Counter Grid search as a linked active-descendant combobox", async () => {

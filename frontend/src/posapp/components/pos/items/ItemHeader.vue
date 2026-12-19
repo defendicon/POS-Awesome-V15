@@ -116,31 +116,7 @@
 							<v-icon icon="mdi-tune-variant" size="22" />
 						</button>
 					</template>
-					<div
-						v-if="showSyncProgress"
-						class="search-sync-progress"
-						data-test="item-search-sync-shell"
-						aria-live="polite"
-					>
-						<v-progress-linear
-							:model-value="clampedSyncProgress"
-							height="3"
-							rounded
-							color="info"
-							bg-color="rgba(15, 23, 42, 0.08)"
-							data-test="item-search-sync-bar"
-							:aria-label="__('Item sync progress')"
-						/>
-						<div class="search-sync-progress__meta">
-							<span class="search-sync-progress__label">
-								{{ syncStatus || __("Syncing items in background") }}
-								<span v-if="normalizedSyncItemsCount > 0" class="search-sync-progress__count">
-									{{ syncItemsCountLabel }}
-								</span>
-							</span>
-							<span class="search-sync-progress__value"> {{ clampedSyncProgress }}% </span>
-						</div>
-					</div>
+
 				</div>
 			</v-col>
 			<v-col cols="4" sm="3" class="pb-0" v-if="posProfile.posa_input_qty">
@@ -202,11 +178,8 @@
 					</v-btn>
 				</div>
 				<div class="tools-panel__meta">
-					<span v-if="syncStatus" class="text-caption text-info font-weight-bold sync-status-label">
-						{{ syncStatus }}
-					</span>
 					<span
-						v-else-if="enableBackgroundSync"
+						v-if="enableBackgroundSync"
 						class="text-caption text-medium-emphasis last-sync-label"
 					>
 						{{ __("Last sync:") }} {{ lastSyncTime }}
@@ -262,10 +235,6 @@ const props = defineProps({
 	scannerLocked: { type: Boolean, default: false },
 	enableBackgroundSync: { type: Boolean, default: false },
 	lastSyncTime: { type: String, default: "" },
-	syncStatus: { type: String, default: "" },
-	showSyncProgress: { type: Boolean, default: false },
-	syncProgress: { type: Number, default: 0 },
-	syncItemsCount: { type: Number, default: 0 },
 	context: { type: String, default: "pos" },
 	searchCombobox: { type: Boolean, default: false },
 	searchExpanded: { type: Boolean, default: false },
@@ -297,27 +266,6 @@ const emit = defineEmits([
 
 const debounce_search = ref(null);
 const toolsOpen = ref(false);
-const clampedSyncProgress = computed(() => {
-	const normalized = Number(props.syncProgress);
-	if (!Number.isFinite(normalized) || normalized <= 0) {
-		return 0;
-	}
-	return Math.min(100, Math.round(normalized));
-});
-const normalizedSyncItemsCount = computed(() => {
-	const normalized = Number(props.syncItemsCount);
-	if (!Number.isFinite(normalized) || normalized <= 0) {
-		return 0;
-	}
-	return Math.round(normalized);
-});
-const translate = (value) => (typeof globalThis.__ === "function" ? globalThis.__(value) : value);
-const syncItemsCountLabel = computed(() => {
-	const count = normalizedSyncItemsCount.value;
-	const itemLabel = count === 1 ? translate("item synced") : translate("items synced");
-	return `${count.toLocaleString()} ${itemLabel}`;
-});
-
 const blurTarget = (event) => {
 	event?.target?.blur?.();
 };
@@ -377,54 +325,6 @@ defineExpose({
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-}
-
-.search-sync-progress {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	padding: 0 6px 2px;
-	animation: sync-progress-fade-in 160ms ease-out;
-}
-
-:deep(.search-sync-progress .v-progress-linear) {
-	border-radius: 999px;
-	overflow: hidden;
-	box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.08);
-}
-
-.search-sync-progress__meta {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-}
-
-.search-sync-progress__label,
-.search-sync-progress__value {
-	font-size: 0.7rem;
-	line-height: 1.2;
-	color: var(--pos-primary-variant);
-}
-
-.search-sync-progress__label {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-	font-weight: 600;
-	letter-spacing: 0.01em;
-}
-
-.search-sync-progress__count {
-	font-variant-numeric: tabular-nums;
-	font-weight: 700;
-	opacity: 0.82;
-}
-
-.search-sync-progress__value {
-	font-variant-numeric: tabular-nums;
-	font-weight: 700;
 }
 
 .tools-panel {
@@ -491,26 +391,5 @@ defineExpose({
 		justify-content: flex-start;
 	}
 
-	.search-sync-progress {
-		gap: 3px;
-		padding: 0 2px 2px;
-	}
-
-	.search-sync-progress__label,
-	.search-sync-progress__value {
-		font-size: 0.68rem;
-	}
-}
-
-@keyframes sync-progress-fade-in {
-	from {
-		opacity: 0;
-		transform: translateY(-2px);
-	}
-
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
 }
 </style>

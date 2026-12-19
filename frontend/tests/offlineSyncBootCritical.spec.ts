@@ -77,6 +77,21 @@ describe("boot-critical offline sync adapters", () => {
 		});
 	});
 
+	it("recovers a missing tax flag even with an up-to-date watermark", async () => {
+		const fetcher = vi.fn(async ({ watermark }) => ({
+			changes: watermark ? [] : [
+				{ key: "bootstrap_config", data: { tax_inclusive: "0" } },
+			],
+		}));
+		const result = await syncBootstrapConfigResource({
+			posProfile: { name: "POS-1", modified: "2026-04-08T09:00:00" },
+			watermark: "2026-04-09T10:05:00",
+			fetcher,
+		});
+		expect(result.status).toBe("fresh");
+		expect(cacheMocks.setTaxInclusiveSetting).toHaveBeenCalledWith(false);
+	});
+
 	it("writes bootstrap config and price list metadata through existing cache helpers", async () => {
 		const fetcher = vi.fn(async () => ({
 			schema_version: "2026-04-09",

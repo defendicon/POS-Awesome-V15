@@ -10,7 +10,9 @@ vi.mock("../src/posapp/services/offlineReadiness", () => ({
 	readOfflineReadiness: vi.fn(),
 }));
 
+import CounterGridHealthStrip from "../src/posapp/components/pos/shell/CounterGridHealthStrip.vue";
 import OfflineStatusPanel from "../src/posapp/components/navbar/OfflineStatusPanel.vue";
+import { useSyncCenter } from "../src/posapp/stores/syncCenter";
 import { useOfflineSyncStore } from "../src/posapp/stores/offlineSyncStore";
 
 const VMenuStub = defineComponent({
@@ -69,6 +71,19 @@ describe("OfflineStatusPanel", () => {
 		vi.stubGlobal("__", (value: string) => value);
 	});
 
+	it("keeps the shared status button usable while customer and invoice work overlaps", async () => {
+		const center = useSyncCenter();
+		center.loading = { customers: { status: "Loading", done: 4, total: 10 } };
+		center.invoiceLoading = true;
+		const wrapper = mount(CounterGridHealthStrip, { global: { stubs: { VIcon: true } } });
+		const button = wrapper.get("button");
+		expect(button.text()).toContain("Loading customers");
+		expect(button.text()).toContain("Loading invoices");
+		await button.trigger("click");
+		expect(useOfflineSyncStore().panelOpen).toBe(true);
+		wrapper.unmount();
+	});
+
 	it("does not claim ready when scope evidence is missing and updates after sync", async () => {
 		vi.stubGlobal("frappe", { session: { user: "terminal@example.com" } });
 		useUIStore().posProfile = { name: "Main POS" } as any;
@@ -92,10 +107,10 @@ describe("OfflineStatusPanel", () => {
 			global: { components: { VCard: SimpleStub, VChip: SimpleStub } },
 		});
 		await flushPromises();
-		expect(wrapper.text()).toContain("Offline cache needs attention");
+		expect(wrapper.text()).toContain("Preparing offline data");
 		expect(wrapper.text()).toContain("Missing scope");
 		expect(wrapper.text()).not.toContain(
-			"Offline data is ready for this terminal.",
+			"Ready for offline sales",
 		);
 		vi.mocked(readOfflineReadiness).mockResolvedValue({
 			rows: [],
@@ -104,16 +119,21 @@ describe("OfflineStatusPanel", () => {
 			policy: "Warn",
 			maxHours: 24,
 		});
+		const center = useSyncCenter();
+		const synced = new Date().toISOString();
+		center.checking = false;
+		center.queueReady = true;
+		center.checks = [{ id: "items", label: "Items", ready: true, lastSyncedAt: synced, error: "" }];
 		useOfflineSyncStore().setResourceStates([
 			{
 				resourceId: "items",
 				status: "fresh",
-				lastSyncedAt: new Date().toISOString(),
+				lastSyncedAt: synced,
 			},
 		] as any);
 		await flushPromises();
 		expect(wrapper.text()).toContain(
-			"Offline data is ready for this terminal.",
+			"Ready for offline sales",
 		);
 		wrapper.unmount();
 	});

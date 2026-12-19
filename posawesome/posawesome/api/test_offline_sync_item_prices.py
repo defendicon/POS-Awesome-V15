@@ -120,6 +120,12 @@ def _install_stubs():
         return []
 
     frappe_module.get_all = fake_get_all
+    def count_item_prices(doctype, filters):
+        assert doctype == "Item Price"
+        assert set(filters) == {"price_list"}
+        return sum(row["price_list"] in filters["price_list"][1] for row in ITEM_PRICE_ROWS)
+
+    frappe_module.db = types.SimpleNamespace(count=count_item_prices)
     sys.modules["frappe"] = frappe_module
 
     api_utils_module = types.ModuleType("posawesome.posawesome.api.utils")
@@ -171,8 +177,15 @@ class TestOfflineSyncItemPrices(unittest.TestCase):
         self.assertEqual(response["deleted"], [{"key": "item_price::IP-DELETED"}])
         self.assertEqual(response["scope"]["price_lists"], ["Buying", "Export", "Retail"])
         self.assertEqual(response["scope"]["buying_price_list"], "Buying")
-        self.assertEqual(response["schema_version"], "2026-07-17")
+        self.assertEqual(response["schema_version"], self.module.SYNC_SCHEMA_VERSION)
         self.assertEqual(response["next_watermark"], "2026-06-01T10:03:00")
+
+    def test_empty_delta_reports_full_price_count(self):
+        response = self.module.sync_item_prices(
+            pos_profile="POS-TEST", watermark="2026-12-19T00:00:00"
+        )
+        self.assertEqual(response["changes"], [])
+        self.assertEqual(response["scope"]["record_count"], 3)
 
     def test_paginates_without_advancing_the_watermark_until_the_final_page(self):
         first = self.module.sync_item_prices(

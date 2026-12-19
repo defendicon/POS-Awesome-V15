@@ -22,6 +22,7 @@ const SUPPORTED_OFFLINE_SYNC_RESOURCE_IDS = new Set<SyncResourceId>([
 	"price_list_meta",
 	"currency_matrix",
 	"payment_method_currencies",
+	"offers",
 	"items",
 	"item_prices",
 	"pricing_rules",
@@ -177,6 +178,15 @@ async function runSupportedOfflineSyncResourceOnce({
 						},
 					),
 			});
+		case "offers": {
+			const rows = await callOfflineSyncMethod("posawesome.posawesome.api.offers.get_offers", {
+				profile: posProfile.name,
+			});
+			if (!Array.isArray(rows)) throw new Error("Invalid POS offers response");
+			const { saveOffers } = await import("../cache");
+			saveOffers(rows, posProfile.name);
+			return { status: "fresh" as const, recordCount: rows.length };
+		}
 		case "items":
 			return syncItemsResource({
 				...sharedArgs,
@@ -234,11 +244,12 @@ async function runSupportedOfflineSyncResourceOnce({
 		case "stock":
 			return syncStockResource({
 				...sharedArgs,
-				fetcher: ({ posProfile, watermark, schemaVersion }) =>
+				fetcher: ({ posProfile, watermark, startAfter, schemaVersion }) =>
 					callOfflineSyncMethod(
 						"posawesome.posawesome.api.offline_sync.stock.sync_stock",
 						{
 							pos_profile: posProfile,
+							start_after: startAfter || null,
 							watermark,
 							schema_version: schemaVersion,
 						},

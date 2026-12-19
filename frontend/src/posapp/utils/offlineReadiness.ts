@@ -10,6 +10,7 @@ export function evaluateOfflineReadiness(
 	states: SyncResourceState[],
 	sessionUser: string,
 	now = Date.now(),
+	extraResources: string[][] = [],
 ) {
 	const maxHours =
 		Number(profile?.posa_offline_cache_max_age_hours) > 0
@@ -36,6 +37,7 @@ export function evaluateOfflineReadiness(
 		["customers", "Customers / price lists"],
 		["bootstrap_config", "Taxes / payment configuration"],
 		["stock", "Stock on this device"],
+		...extraResources,
 	];
 	const rows = definitions.map(([id, label]) => {
 		const state = states.find((row) => row.resourceId === id);

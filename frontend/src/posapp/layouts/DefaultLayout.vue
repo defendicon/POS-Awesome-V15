@@ -18,10 +18,6 @@
 				:cache-usage="cacheUsage"
 				:cache-usage-loading="cacheUsageLoading"
 				:cache-usage-details="cacheUsageDetails"
-				:loading-progress="loadingProgress"
-				:loading-active="loadingActive"
-				:loading-indeterminate="loadingIndeterminate"
-				:loading-message="loadingMessage"
 				:bootstrap-warning-active="visibleBootstrapWarningActive"
 				:bootstrap-warning-tooltip="visibleBootstrapWarningTooltip"
 				:bootstrap-capabilities="visibleBootstrapCapabilitySummaries"
@@ -32,6 +28,7 @@
 				@sync-invoices="handleSyncInvoices"
 				@toggle-offline="handleToggleOffline"
 				@retry-status="handleRetryStatus"
+				@retry-resource="retryResource"
 				@refresh-offline-data="handleRefreshOfflineData"
 				@rebuild-offline-data="handleRebuildOfflineData"
 				@open-offline-diagnostics="handleOpenOfflineDiagnostics"
@@ -108,6 +105,9 @@ import { useUpdateStore } from "../stores/updateStore.js";
 import { finishStartupPhase, startStartupPhase, traceStartupEvent } from "../../utils/startupTrace";
 import { useItemsStore } from "../stores/itemsStore.js";
 import { usePricingRulesStore } from "../stores/pricingRulesStore";
+import { useSyncCenter } from "../stores/syncCenter";
+import { verifyOfflineData } from "../services/verifyOfflineData";
+import { useOffers } from "../composables/pos/shared/useOffers";
 import { useOfflineSyncStore } from "../stores/offlineSyncStore";
 import { storeToRefs } from "pinia";
 import {
@@ -136,6 +136,7 @@ import {
 	getSyncResourceDefinitions,
 	getSyncResourceState,
 	listSyncResourceStates,
+	verifyStoredItemPrices,
 	setTaxInclusiveSetting,
 } from "../../offline/index";
 import { SyncCoordinator } from "../../offline/sync/SyncCoordinator";
@@ -212,6 +213,8 @@ const syncStore = useSyncStore();
 const customersStore = useCustomersStore();
 const itemsStore = useItemsStore();
 const offlineSyncStore = useOfflineSyncStore();
+const center = useSyncCenter();
+const { get_offers } = useOffers();
 const toastStore = useToastStore();
 const uiStore = useUIStore();
 const updateStore = useUpdateStore();
@@ -262,7 +265,7 @@ const queueMetrics = useQueueMetrics({
 	getCacheUsageEstimate,
 	getPendingOfflineInvoiceCount,
 	getPendingOfflineCashMovementCount,
-	syncOfflineInvoices,
+	syncOfflineInvoices: () => center.trackInvoiceSync(syncOfflineInvoices),
 	syncOfflineCashMovements,
 	isOffline,
 	syncStore,
@@ -300,11 +303,6 @@ scheduleSourceRelease("customers", CUSTOMER_BOOTSTRAP_GRACE_MS, () => {
 	traceStartupEvent("ui.customer_database_progress", "timeout", {
 		progress: loadProgress.value,
 	});
-	toastStore.show({
-		title: __("Customer database is still loading"),
-		detail: __("Customer loading continues in the background."),
-		color: "warning",
-	});
 });
 scheduleSourceRelease("items", PRODUCT_CATALOG_BOOTSTRAP_GRACE_MS, () => {
 	if (itemsLoaded.value) return;
@@ -314,13 +312,6 @@ scheduleSourceRelease("items", PRODUCT_CATALOG_BOOTSTRAP_GRACE_MS, () => {
 		backgroundLoading: itemsBackgroundLoading.value,
 	});
 	console.warn("Product catalog is still loading; releasing the startup progress surface.");
-	toastStore.show({
-		title: __("Product catalog is still loading"),
-		detail: __(
-			"The catalog is not ready yet. Loading continues in the background; retry the catalog if products remain unavailable.",
-		),
-		color: "warning",
-	});
 });
 
 const bootSync = useBootSync({
@@ -592,18 +583,55 @@ async function runOfflineSyncResource(resource) {
 		};
 	}
 
-	return runSupportedOfflineSyncResource({
+	let done = 0;
+	let total;
+	delete center.pages[resource.id];
+	const result = await runSupportedOfflineSyncResource({
 		resource,
 		posProfile: profile,
-		getPersistedState: getSyncResourceState,
+		getPersistedState: async (id) => {
+			const saved = await getSyncResourceState(id);
+			if (center.retrying === id && saved) return { ...saved, watermark: null };
+			return saved;
+		},
 		getRuntimeState: (resourceId) => syncCoordinator.getResourceState(resourceId),
-		callOfflineSyncMethod,
+		callOfflineSyncMethod: async (method, args, options) => {
+			const response = await callOfflineSyncMethod(method, args, options);
+			if (Array.isArray(response?.changes)) {
+				if (!args?.offset && !args?.start_after) {
+					done = 0;
+					total = args?.watermark ? undefined : response.scope?.record_count;
+				}
+				done += response.changes.length;
+				center.pages[resource.id] = { status: "Syncing", done, total };
+			}
+			return response;
+		},
 	});
+	if (resource.id === "offers") await get_offers(profile.name);
+	return result;
+}
+
+async function retryResource(id) {
+	if (!canRunOfflineSync() || center.retrying) return;
+	center.retrying = id;
+	try {
+		await syncCoordinator.retryResource(id);
+		if (id === "pricing_rules") await refreshOfflinePricingRules({ force: true });
+		evaluateBootstrapSnapshot({ allowPrompt: false });
+	} catch (error) {
+		center.error = error.message || String(error);
+	} finally {
+		center.retrying = "";
+		scheduleVerification();
+	}
 }
 
 async function hydrateOfflineSyncResourceStates() {
 	try {
 		const states = filterSupportedOfflineSyncStates(await listSyncResourceStates());
+		const prices = states.find((state) => state.resourceId === "item_prices");
+		if (prices) await verifyStoredItemPrices(prices);
 		syncCoordinator.hydrateResourceStates(states);
 	} catch (error) {
 		console.error("Failed to hydrate offline sync state", error);
@@ -668,19 +696,6 @@ async function runStartupOfflineDataWarmup(reason = "startup") {
 // Computed
 const routeLoadingState = getScopeState("route");
 const loadingActive = computed(() => loadingState.active || routeLoadingState.value.count > 0);
-const loadingIndeterminate = computed(() => !loadingState.active && routeLoadingState.value.count > 0);
-const loadingMessage = computed(() => {
-	if (loadingState.active) {
-		return loadingState.message;
-	}
-	return routeLoadingState.value.message || __("Loading view...");
-});
-const loadingProgress = computed(() => {
-	if (loadingState.active) {
-		return loadingState.progress;
-	}
-	return 0;
-});
 const bootstrapAlertType = computed(() =>
 	offlineQueueInitializationError.value ||
 	bootstrapStatus.value?.primary_warning?.severity === "error" ||
@@ -771,7 +786,12 @@ const bootstrapWarningUiState = computed(() =>
 );
 const visibleBootstrapWarningActive = computed(() => bootstrapWarningUiState.value.active);
 const visibleBootstrapWarningTooltip = computed(() => bootstrapWarningUiState.value.tooltip);
-const visibleBootstrapCapabilitySummaries = computed(() => bootstrapWarningUiState.value.capabilitySummaries);
+// The cashier uses pricing readiness to decide when to disconnect.
+const visibleBootstrapCapabilitySummaries = computed(() =>
+	offlineSaleModeConfirmed.value
+		? bootstrapWarningUiState.value.capabilitySummaries
+		: bootstrapCapabilitySummaries.value.filter((summary) => summary.id === "pricing_offline"),
+);
 const visibleBootstrapWarningTitle = computed(() =>
 	visibleBootstrapWarningActive.value ? bootstrapWarningTitle.value : "",
 );
@@ -924,8 +944,66 @@ watch(
 	{ immediate: true },
 );
 
+let verificationVersion = 0;
+let verificationTimer;
+let verificationInterval;
+function scheduleVerification(background = false) {
+	const version = ++verificationVersion;
+	clearTimeout(verificationTimer);
+	if (!background) center.checking = true;
+	const profile = posProfile.value;
+	if (!profile?.name) {
+		center.checks = [];
+		return;
+	}
+	verificationTimer = setTimeout(async () => {
+		try {
+			const checks = await verifyOfflineData(profile, frappe.session.user, BUILD_VERSION, getCurrentBootstrapOpeningShift()?.name);
+			if (version !== verificationVersion) return;
+			center.checks = checks;
+			center.error = "";
+		} catch (error) {
+			if (version !== verificationVersion) return;
+			center.checks = [];
+			center.error = error.message || String(error);
+		} finally {
+			if (version === verificationVersion) center.checking = false;
+		}
+	}, 150);
+}
+
+watch(() => [posProfile.value?.name, posProfile.value?.modified, posProfile.value?.warehouse,
+	posOpeningShift.value?.name], () => {
+	center.checks = [];
+	scheduleVerification();
+}, { immediate: true });
+watch(() => offlineSyncStore.resourceStates, () => scheduleVerification());
+watch(() => offlineSyncStore.panelOpen, (open) => { if (open) scheduleVerification(true); });
+watch(() => [itemsStore.isLoading, itemsBackgroundLoading.value, itemsStore.syncedItemsCount,
+	itemsStore.totalItemCount, itemsLoadProgress.value, customersStore.loadingCustomers,
+	customersStore.isCustomerBackgroundLoading, customersStore.loadedCustomerCount,
+	customersStore.totalCustomerCount, loadProgress.value, initialBootstrapSyncSettled.value, startupOfflineWarmupInFlight.value], () => {
+	const loading = {};
+	if (itemsStore.isLoading || itemsBackgroundLoading.value) {
+		loading.items = { status: itemsStore.isLoading ? "Loading" : "Syncing",
+			done: itemsStore.syncedItemsCount, total: itemsStore.totalItemCount, percent: itemsLoadProgress.value };
+	}
+	if (customersStore.loadingCustomers || customersStore.isCustomerBackgroundLoading) {
+		loading.customers = { status: customersStore.loadingCustomers ? "Loading" : "Syncing",
+			done: customersStore.loadedCustomerCount, total: customersStore.totalCustomerCount, percent: loadProgress.value };
+	}
+	const starting = !initialBootstrapSyncSettled.value || startupOfflineWarmupInFlight.value;
+	if (center.startup && !starting) scheduleVerification();
+	center.startup = starting;
+	if (Object.keys(center.loading).some((key) => !loading[key])) scheduleVerification();
+	center.loading = loading;
+}, { immediate: true });
+
 // Lifecycle Hooks
 onMounted(() => {
+	verificationInterval = setInterval(() => {
+		if (!center.checking && !offlineSyncStore.syncingResourcesCount) scheduleVerification(true);
+	}, 60_000);
 	document.body.classList.add("posa-checkout-active");
 	removeBootstrapSnapshotListener = listenForBootstrapSnapshotUpdates(() => {
 		evaluateBootstrapSnapshot({ allowPrompt: false });
@@ -942,6 +1020,9 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+	verificationVersion++;
+	clearTimeout(verificationTimer);
+	clearInterval(verificationInterval);
 	clearSourceRelease("items");
 	clearSourceRelease("customers");
 	updateChecks.stop();
@@ -991,7 +1072,9 @@ const notifyCacheCapacityIfActionable = (usage = {}) => {
 };
 
 const initializeOfflineQueueReadiness = async () => {
+	center.queueReady = null;
 	const result = await resolveOfflineQueueReadiness(() => ensureOfflineQueueReady());
+	center.queueReady = result.ready;
 	offlineQueueInitializationError.value = result.error;
 	if (!result.ready) {
 		console.error(
@@ -1110,9 +1193,7 @@ const handleShareLastInvoice = () => {
 	eventBus?.emit("share_last_invoice");
 };
 
-const handleSyncInvoices = async () => {
-	await syncQueues();
-};
+const handleSyncInvoices = () => syncQueues();
 
 const handleToggleOffline = () => {
 	toggleManualOffline();
@@ -1228,18 +1309,19 @@ const handleRefreshCacheUsage = () => {
 };
 
 const refreshTaxInclusiveSetting = async () => {
-	if (!posProfile.value || !posProfile.value.name || !navigator.onLine) {
+	const profileName = posProfile.value?.name;
+	if (!profileName || !navigator.onLine) {
 		return false;
 	}
 	try {
 		const r = await frappe.call({
 			method: "posawesome.posawesome.api.utilities.get_pos_profile_tax_inclusive",
 			args: {
-				pos_profile: posProfile.value.name,
+				pos_profile: profileName,
 			},
 		});
-		if (r.message !== undefined) {
-			setTaxInclusiveSetting(r.message);
+		if (r.message != null && posProfile.value?.name === profileName) {
+			setTaxInclusiveSetting(Number(r.message) === 1);
 			return true;
 		}
 	} catch (e) {

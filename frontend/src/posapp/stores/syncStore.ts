@@ -2,12 +2,12 @@
  * Lightweight Pinia store for the legacy offline invoice sync queue.
  *
  * This store wraps the offline invoice queue helpers (`syncOfflineInvoices`,
- * `getPendingOfflineInvoiceCount`) and exposes a reactive `pendingInvoicesCount`
+ * `getPendingInvoiceRecoveryCount`) and exposes a reactive `pendingInvoicesCount`
  * for status-bar badges. It does **not** drive the full `SyncCoordinator` —
  * the coordinator manages background resource sync independently.
  *
  * **`syncPendingInvoices()`**
- * Reads the pending count, shows a warning toast if any are queued, and then
+ * Reports pending invoices in the shared sync panel and then
  * calls `syncOfflineInvoices()`. The sync is skipped entirely when `isOffline()`
  * returns true. On completion it shows success/draft toasts and refreshes the
  * count. Errors are caught and logged; the count is always updated in `finally`.
@@ -20,12 +20,12 @@ import { defineStore } from "pinia";
 import {
 	getInvoiceOutboxMode,
 	getPendingInvoiceOutboxCount,
-	getPendingOfflineInvoiceCount,
 	getPendingInvoiceRecoveryCount,
 	syncOfflineInvoices,
 	isOffline,
 } from "../../offline/index";
 import { useSyncCoordinator } from "../../offline/sync/useSyncCoordinator";
+import { useSyncCenter } from "./syncCenter";
 import { useToastStore } from "./toastStore.js";
 
 export const useSyncStore = defineStore("sync", {
@@ -46,22 +46,14 @@ export const useSyncStore = defineStore("sync", {
 		},
 		async syncPendingInvoices() {
 			const toastStore = useToastStore();
-			const pending = await getPendingOfflineInvoiceCount();
-
-			if (pending) {
-				toastStore.show({
-					title: `${pending} invoice${pending > 1 ? "s" : ""} pending for sync`,
-					color: "warning",
-				});
-				this.updatePendingCount();
-			}
+			await this.updatePendingCount();
 
 			if (isOffline()) {
 				return;
 			}
 
 			try {
-				const result =
+				const result = await useSyncCenter().trackInvoiceSync(async () =>
 					getInvoiceOutboxMode() === "coordinator"
 						? await useSyncCoordinator()
 								.runTrigger("user_action")
@@ -71,7 +63,8 @@ export const useSyncStore = defineStore("sync", {
 									synced: 0,
 									drafted: 0,
 								}))
-						: await syncOfflineInvoices();
+						: await syncOfflineInvoices(),
+				);
 				if (result && (result.synced || result.drafted)) {
 					if (result.synced) {
 						toastStore.show({

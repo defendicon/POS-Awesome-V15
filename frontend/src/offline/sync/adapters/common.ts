@@ -34,6 +34,7 @@ export type SyncResponse<T = any> = {
 
 type PersistSyncStateArgs = {
 	resourceId: SyncResourceId;
+	verifiedPriceCount?: number | null;
 	status: SyncLifecycleState;
 	posProfile: SyncScopedProfile;
 	response: SyncResponse;
@@ -47,6 +48,7 @@ type RefreshSnapshotArgs = {
 };
 
 export type ResourceSyncResult = {
+	recordCount?: number;
 	resourceId: SyncResourceId;
 	status: SyncLifecycleState;
 	watermark: string | null;
@@ -74,6 +76,7 @@ export function resolveWatermark(
 
 export async function persistResourceSyncState({
 	resourceId,
+	verifiedPriceCount,
 	status,
 	posProfile,
 	response,
@@ -82,6 +85,7 @@ export async function persistResourceSyncState({
 }: PersistSyncStateArgs) {
 	await setSyncResourceState({
 		resourceId,
+		verifiedPriceCount,
 		status,
 		lastSyncedAt: new Date().toISOString(),
 		watermark: resolveWatermark(response, watermark),

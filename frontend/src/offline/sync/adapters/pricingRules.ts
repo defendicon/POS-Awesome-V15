@@ -75,6 +75,7 @@ async function refreshPricingSnapshotFromRepository(
 			_context: string,
 		) => void
 	)(snapshot, buildSnapshotContext(posProfile));
+	return snapshot.length;
 }
 
 export async function syncPricingRulesResource(
@@ -147,11 +148,9 @@ export async function syncPricingRulesResource(
 		response: finalResponse,
 		watermark: args.watermark,
 	});
-	await refreshPricingSnapshotFromRepository(args.posProfile);
-	return buildResourceSyncResult(
-		"pricing_rules",
-		"fresh",
-		finalResponse,
-		args.watermark,
-	);
+	const recordCount = await refreshPricingSnapshotFromRepository(args.posProfile);
+	return {
+		recordCount,
+		...buildResourceSyncResult("pricing_rules", "fresh", finalResponse, args.watermark),
+	};
 }

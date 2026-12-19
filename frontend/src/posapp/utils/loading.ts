@@ -72,7 +72,7 @@ export function initLoadingSources(list: string[]): void {
 	startBootstrapLoading();
 	setScopeMeta("bootstrap", {
 		kind: "bootstrap",
-		blocking: true,
+		blocking: false,
 		message: loadingState.message,
 		progress: 0,
 	});

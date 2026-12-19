@@ -154,7 +154,7 @@ async function fetchAndStoreCustomerPages({
 
 		const nextStartAfter = getLastCustomerCursor(response);
 		if (!nextStartAfter || nextStartAfter === startAfter) {
-			break;
+			throw new Error("Customer sync pagination cursor did not advance");
 		}
 		startAfter = nextStartAfter;
 	}
@@ -235,10 +235,8 @@ export async function syncCustomersResource(
 		response,
 		watermark: effectiveWatermark,
 	});
-	return buildResourceSyncResult(
-		"customers",
-		"fresh",
-		response,
-		effectiveWatermark,
-	);
+	return {
+		recordCount: customersCount,
+		...buildResourceSyncResult("customers", "fresh", response, effectiveWatermark),
+	};
 }

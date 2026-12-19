@@ -340,10 +340,8 @@ export async function syncItemsResource(
 
 	const status = response?.has_more ? "limited" : "fresh";
 	await persistItemSyncState(status, args, response, effectiveWatermark);
-	return buildResourceSyncResult(
-		"items",
-		status,
-		response,
-		effectiveWatermark,
-	);
+	return {
+		recordCount: itemsCount,
+		...buildResourceSyncResult("items", status, response, effectiveWatermark),
+	};
 }

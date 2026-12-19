@@ -224,24 +224,6 @@
 			</template>
 		</div>
 
-		<!-- Glass Morphism Loading Bar -->
-		<transition name="loading-fade">
-			<div v-if="loadingActive" class="loading-container">
-				<div class="glass-card">
-					<span class="loading-message">{{ loadingMessage }}</span>
-					<div v-if="!loadingIndeterminate" class="progress-badge">{{ loadingProgress }}%</div>
-				</div>
-				<v-progress-linear
-					:model-value="loadingProgress"
-					:indeterminate="loadingIndeterminate"
-					color="primary"
-					height="4"
-					absolute
-					location="bottom"
-					class="glass-progress"
-				/>
-			</div>
-		</transition>
 	</v-app-bar>
 </template>
 
@@ -319,22 +301,6 @@ export default {
 		pendingInvoices: {
 			type: Number,
 			default: 0,
-		},
-		loadingProgress: {
-			type: Number,
-			default: 0,
-		},
-		loadingActive: {
-			type: Boolean,
-			default: false,
-		},
-		loadingIndeterminate: {
-			type: Boolean,
-			default: false,
-		},
-		loadingMessage: {
-			type: String,
-			default: "Loading app data...",
 		},
 		cashierName: {
 			type: String,
@@ -1011,105 +977,6 @@ export default {
 	}
 }
 
-/* ===== GLASS MORPHISM LOADING BAR ===== */
-.loading-container {
-	position: absolute;
-	bottom: 0;
-	left: 0;
-	right: 0;
-	z-index: 1000;
-}
-
-.glass-card {
-	position: absolute;
-	top: -40px;
-	left: 12px;
-	right: 12px;
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	padding: 8px 16px;
-
-	/* Glass morphism effect */
-	background: color(from Canvas r g b / 0.8);
-	backdrop-filter: blur(20px);
-	border-radius: 12px;
-	border: 1px solid color(from Canvas r g b / 0.1);
-
-	/* System shadows */
-	box-shadow:
-		0 8px 32px color(from CanvasText r g b / 0.1),
-		0 1px 0 color(from Canvas r g b / 0.5) inset;
-}
-
-.loading-message {
-	font-size: 12px;
-	font-weight: 500;
-	color: AccentColor;
-	flex: 1;
-}
-
-.progress-badge {
-	font-size: 11px;
-	font-weight: 600;
-	color: Canvas;
-	background: AccentColor;
-	padding: 2px 8px;
-	border-radius: 8px;
-	min-width: 32px;
-	text-align: center;
-}
-
-.glass-progress {
-	border-radius: 0 !important;
-	backdrop-filter: blur(10px);
-}
-
-.glass-progress :deep(.v-progress-linear__background) {
-	background: color(from CanvasText r g b / 0.1) !important;
-}
-
-.glass-progress :deep(.v-progress-linear__determinate) {
-	background: AccentColor !important;
-	box-shadow: 0 0 12px color(from AccentColor r g b / 0.3);
-}
-
-/* Smooth transitions */
-.loading-fade-enter-active,
-.loading-fade-leave-active {
-	transition: all 0.3s ease;
-}
-
-.loading-fade-enter-from {
-	opacity: 0;
-	transform: translateY(8px);
-}
-
-.loading-fade-leave-to {
-	opacity: 0;
-	transform: translateY(-4px);
-}
-
-/* Dark theme fallback for older browsers */
-@media (prefers-color-scheme: dark) {
-	.glass-card {
-		background: rgba(30, 30, 30, 0.8);
-		border-color: rgba(255, 255, 255, 0.1);
-		box-shadow:
-			0 8px 32px rgba(0, 0, 0, 0.2),
-			0 1px 0 rgba(255, 255, 255, 0.1) inset;
-	}
-
-	.loading-message {
-		color: var(--pos-primary);
-	}
-
-	.progress-badge {
-		background: var(--pos-primary);
-		color: var(--pos-text-primary);
-	}
-}
-
 /* Mobile Navbar Styles */
 .mobile-navbar {
 	padding: 0 8px !important;
@@ -1233,25 +1100,6 @@ export default {
 	.profile-chip {
 		padding: 6px 12px !important;
 		font-size: 0.9rem !important;
-	}
-}
-
-/* Original responsive adjustments for loading bar */
-@media (max-width: 768px) {
-	.glass-card {
-		padding: 6px 12px;
-		left: 8px;
-		right: 8px;
-	}
-
-	.loading-message {
-		font-size: 11px;
-	}
-
-	.progress-badge {
-		font-size: 10px;
-		padding: 1px 6px;
-		min-width: 28px;
 	}
 }
 

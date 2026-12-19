@@ -988,12 +988,12 @@ export function getItemUOMs(itemCode) {
 	}
 }
 
-export function saveOffers(offers) {
+export function saveOffers(offers, profileName = "") {
 	try {
-		memory.offers_cache = offers;
+		memory.offers_cache = profileName ? { profileName, offers } : offers;
 		persist("offers_cache");
 		refreshBootstrapSnapshotFromCacheState({
-			offers: memory.offers_cache,
+			offers,
 		});
 	} catch (e) {
 		console.error("Failed to cache offers", e);
@@ -1060,12 +1060,10 @@ export async function deleteStoredItemsByCodes(
 	}
 }
 
-export function getCachedOffers() {
-	try {
-		return memory.offers_cache || [];
-	} catch {
-		return [];
-	}
+export function getCachedOffers(profileName = "") {
+	const cached = memory.offers_cache;
+	if (Array.isArray(cached)) return cached;
+	return cached?.profileName === profileName ? cached.offers : [];
 }
 
 export function savePriceListItems(priceList, items) {

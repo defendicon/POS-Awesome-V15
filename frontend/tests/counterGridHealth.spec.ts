@@ -15,6 +15,7 @@ const baseInput = {
 describe("Counter Grid health model", () => {
 	it("waits for synced UOM prices even when the snapshot is ready", () => {
 		const resourceStates = [
+			{ resourceId: "bootstrap_config", status: "fresh" },
 			{ resourceId: "price_list_meta", status: "fresh" },
 			{ resourceId: "pricing_rules", status: "fresh" },
 		];

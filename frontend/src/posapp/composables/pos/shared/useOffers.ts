@@ -1,13 +1,6 @@
 import { ref } from "vue";
 import { useUIStore } from "../../../stores/uiStore.js";
-import {
-	getCachedOffers,
-	isOffline,
-	memoryInitPromise,
-	saveOffers,
-} from "../../../../offline/index";
-
-declare const frappe: any;
+import { getCachedOffers, memoryInitPromise } from "../../../../offline/index";
 
 export function useOffers() {
 	const uiStore = useUIStore();
@@ -23,41 +16,12 @@ export function useOffers() {
 			return offer;
 		});
 
-	async function get_offers(profileName: string, posProfile: any) {
-		// IndexedDB hydrates the synchronous cache facade asynchronously. Waiting
-		// here is essential on a hard refresh made while the terminal is offline.
+	async function get_offers(profileName: string) {
 		await memoryInitPromise;
-		if ((posProfile && posProfile.posa_local_storage) || isOffline()) {
-			const cached = normalizeOffers(getCachedOffers());
-			if (cached.length) {
-				offers.value = cached;
-				uiStore.setOffers(cached);
-			}
-		}
-		if (isOffline()) {
-			return offers.value;
-		}
-		return frappe
-			.call("posawesome.posawesome.api.offers.get_offers", {
-				profile: profileName,
-			})
-			.then((r: any) => {
-				if (r.message) {
-					console.info("LoadOffers");
-					const normalized = normalizeOffers(r.message);
-					saveOffers(normalized);
-					offers.value = normalized;
-					uiStore.setOffers(normalized);
-				}
-			})
-			.catch((err: unknown) => {
-				console.error("Failed to fetch offers:", err);
-				const cached = normalizeOffers(getCachedOffers());
-				if (cached.length) {
-					offers.value = cached;
-					uiStore.setOffers(cached);
-				}
-			});
+		if (uiStore.posProfile?.name && uiStore.posProfile.name !== profileName) return;
+		offers.value = normalizeOffers(getCachedOffers(profileName));
+		uiStore.setOffers(offers.value);
+		return offers.value;
 	}
 
 	return { offers, get_offers };

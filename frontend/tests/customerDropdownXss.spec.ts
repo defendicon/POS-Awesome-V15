@@ -67,10 +67,9 @@ describe("Customer dropdown XSS regression", () => {
 		);
 	});
 
-	it("keeps customer loading progress outside the clipped append icon area", () => {
-		expect(customerSource).toContain("customer-load-status");
-		expect(customerSource).not.toContain("customer-load-percent");
-		expect(customerSource).toContain("? frappe._(\"Loading customers\")");
-		expect(customerSource).toContain("? __(\"Loading customers...\")");
+	it("keeps customer search available during background preparation", () => {
+		expect(customerSource).not.toContain("customer-load-status");
+		expect(customerSource).toContain(':disabled="effectiveReadonly"');
+		expect(customerSource).not.toContain("isCustomerSearchLocked");
 	});
 });

@@ -128,7 +128,7 @@ export function buildCounterGridHealthItems({
 		t("Pricing blocked"),
 	);
 	// A bootstrap snapshot can be ready before the last Item Price page arrives.
-	const pricingIds = ["price_list_meta", "item_prices", "pricing_rules"];
+	const pricingIds = ["bootstrap_config", "price_list_meta", "item_prices", "pricing_rules"];
 	const pricingStates = pricingIds.map((id) =>
 		resourceStates.find((state) => state.resourceId === id) ||
 		{ resourceId: id, status: "idle" },

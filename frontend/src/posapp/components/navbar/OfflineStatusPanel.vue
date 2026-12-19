@@ -9,10 +9,10 @@
 			<div class="offline-status-panel__header">
 				<div class="offline-status-panel__copy">
 					<div class="offline-status-panel__title">
-						{{ __("Offline Status") }}
+						{{ __("Loading & Sync") }}
 					</div>
 					<div class="offline-status-panel__subtitle">
-						{{ readinessSummary }}
+						{{ center.ready ? __("Ready for offline sales") : __("Preparing offline data") }}
 					</div>
 				</div>
 				<v-chip size="small" variant="tonal" :color="chipColor" class="offline-status-panel__chip">
@@ -20,6 +20,63 @@
 				</v-chip>
 			</div>
 
+			<section class="sync-overview" :class="{ verified: center.ready }" aria-live="polite">
+				<div class="sync-line">
+					<strong>{{ center.percent }}%</strong>
+					<span>{{ center.verified }} / {{ center.rows.length }} {{ __("verified") }}</span>
+					<button type="button" :aria-label="__('Close')" @click="offlineSyncStore.setPanelOpen(false)">×</button>
+				</div>
+				<progress :value="center.percent" max="100" :aria-label="__('Offline preparation')" />
+				<div v-if="center.error" class="sync-error">{{ center.error }}</div>
+				<div v-if="center.startup">{{ __("Starting register…") }}</div>
+				<div v-if="!center.rows.length">{{ __("Checking saved data…") }}</div>
+			</section>
+			<section class="sync-list">
+				<div v-for="row in center.rows" :key="row.id" class="sync-row"
+					:data-test="'sync-row-' + row.id" :class="{ verified: row.ready, busy: row.busy }">
+					<div class="sync-line">
+						<strong>{{ __(row.label) }}</strong>
+						<span class="sync-state">{{ __(row.status) }}</span>
+						<button v-if="!row.busy && !center.checking" type="button"
+							:disabled="!!center.retrying || !summary.networkOnline || !summary.serverOnline || summary.manualOffline"
+							:title="__('Refresh') + ' · ' + __(row.label)" :aria-label="__('Refresh') + ' · ' + __(row.label)"
+							@click="$emit('retry-resource', row.id)">
+							<v-icon icon="mdi-refresh" size="16" />
+						</button>
+					</div>
+					<template v-if="row.busy">
+						<progress v-if="row.activity?.total" :max="row.activity.total" :value="row.activity.done || 0" />
+						<progress v-else-if="row.activity?.percent" max="100" :value="row.activity.percent" />
+						<progress v-else />
+						<small v-if="row.activity?.done != null">
+							{{ row.activity.done.toLocaleString() }}
+							<template v-if="row.activity.total">
+								/ {{ row.activity.total.toLocaleString() }} ·
+								{{ Math.max(0, row.activity.total - row.activity.done).toLocaleString() }} {{ __("remaining") }}
+							</template>
+							<template v-else>{{ __("received") }}</template>
+						</small>
+					</template>
+					<small v-else>
+						<span v-if="row.count != null">{{ row.count.toLocaleString() }} {{ __("saved") }} · </span>
+						{{ row.lastSyncedAt ? new Date(row.lastSyncedAt).toLocaleString() : __("Never synced") }}
+					</small>
+					<div v-if="row.error && !center.checking" class="sync-error">{{ __(row.error) }}</div>
+				</div>
+				<div class="sync-row">
+					<div class="sync-line">
+						<strong>{{ __("Invoices") }}</strong>
+						<span>{{ summary.pendingInvoices }} {{ __("pending") }}</span>
+					</div>
+					<small v-if="center.queueReady === null">{{ __("Checking invoice storage…") }}</small>
+					<small v-else-if="!center.queueReady" class="sync-error">{{ __("Offline invoice storage unavailable") }}</small>
+					<small v-if="center.invoiceLoading || center.paymentInvoicesLoading">{{ __("Loading invoices…") }}</small>
+					<small v-if="center.syncingInvoices">{{ __("Syncing invoices…") }}</small>
+					<progress v-if="center.invoiceLoading || center.paymentInvoicesLoading || center.syncingInvoices" />
+				</div>
+			</section>
+			<details>
+			<summary>{{ __("Device details") }}</summary>
 			<div class="offline-status-panel__meta">
 				<div class="offline-status-panel__meta-item">
 					<span class="offline-status-panel__meta-label">{{ __("Pending Sales") }}</span>
@@ -148,6 +205,8 @@
 				</div>
 			</div>
 
+			</details>
+
 			<div class="offline-status-panel__actions">
 				<button
 					type="button"
@@ -196,6 +255,7 @@ import { computed, ref, watch, onUnmounted } from "vue";
 import { storeToRefs } from "pinia";
 
 import { useOfflineSyncStore } from "../../stores/offlineSyncStore";
+import { useSyncCenter } from "../../stores/syncCenter";
 import { useUIStore } from "../../stores/uiStore";
 import { readOfflineReadiness } from "../../services/offlineReadiness";
 import { loadOfflineCashiers } from "../../utils/offlineCashier";
@@ -213,6 +273,7 @@ defineEmits<{
 	(e: "update:modelValue", value: boolean): void;
 	(e: "toggle-offline"): void;
 	(e: "refresh-offline-data"): void;
+	(e: "retry-resource", id: string): void;
 	(e: "rebuild-offline-data"): void;
 	(e: "clear-cache"): void;
 	(e: "open-diagnostics"): void;
@@ -223,6 +284,7 @@ const __ = (window as any).__ || ((text: string) => text);
 
 const offlineSyncStore = useOfflineSyncStore();
 const uiStore = useUIStore();
+const center = useSyncCenter();
 const readiness = ref<Awaited<ReturnType<typeof readOfflineReadiness>> | null>(null);
 const readinessError = ref("");
 const preparedCashiers = ref<ReturnType<typeof loadOfflineCashiers>>([]);
@@ -261,20 +323,11 @@ const {
 	connectivityLabel,
 	connectivityTone,
 	sortedResources,
-	summaryMessage,
 } = storeToRefs(offlineSyncStore);
 
 const connectivityActionLabel = computed(() =>
 	summary.value.manualOffline ? __("Go Online") : __("Go Offline"),
 );
-
-const readinessSummary = computed(() => {
-	if (bootstrapWarning.value.active) return summaryMessage.value;
-	if (readinessError.value) return readinessError.value;
-	if (!readiness.value) return __("Checking offline cache readiness.");
-	if (readiness.value.warnings.length) return __("Offline cache needs attention");
-	return summaryMessage.value;
-});
 
 const chipColor = computed(() => {
 	switch (connectivityTone.value) {
@@ -292,10 +345,10 @@ const cacheUsageLabel = computed(() => `${summary.value.cacheUsage || 0}%`);
 
 <style scoped>
 .offline-status-panel {
-	position: absolute;
-	top: calc(100% + 10px);
-	right: 0;
-	width: min(360px, calc(100vw - 24px));
+	position: fixed;
+	top: 66px;
+	inset-inline-end: 12px;
+	width: min(430px, calc(100vw - 24px));
 	max-height: calc(100vh - 100px);
 	overflow-y: auto;
 	padding: 16px;
@@ -428,8 +481,24 @@ const cacheUsageLabel = computed(() => `${summary.value.cacheUsage || 0}%`);
 
 @media (max-width: 768px) {
 	.offline-status-panel {
-		right: -12px;
+		inset-inline-end: 10px;
 		width: min(340px, calc(100vw - 20px));
 	}
 }
+.sync-overview, .sync-row { display: grid; gap: 5px; font-size: 13px; }
+.sync-overview strong { font-size: 22px; color: var(--pos-primary); }
+.sync-line { display: flex; align-items: center; gap: 8px; }
+.sync-line strong { margin-inline-end: auto; }
+.sync-line button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; font-size: 20px; }
+.sync-line button:hover { background: var(--pos-hover-bg); }
+.sync-line button:disabled { opacity: .4; }
+.sync-row { padding: 8px 0; border-bottom: 1px solid var(--pos-border); }
+.sync-row small, details { font-size: 12px; color: var(--pos-text-secondary); }
+.sync-state { color: var(--pos-warning); font-size: 12px; font-weight: 600; }
+.verified .sync-state, .sync-overview.verified strong { color: var(--pos-success); }
+.sync-error { color: var(--pos-error); overflow-wrap: anywhere; font-size: 12px; }
+.busy .sync-state { color: var(--pos-primary); }
+progress { width: 100%; height: 7px; accent-color: var(--pos-primary); }
+.verified progress { accent-color: var(--pos-success); }
+summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 </style>

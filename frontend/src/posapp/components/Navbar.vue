@@ -9,10 +9,6 @@
 			:pos-profile="posProfile"
 			:cashier-name="currentCashierDisplay"
 			:pending-invoices="pendingInvoices"
-			:loading-progress="loadingProgress"
-			:loading-active="loadingActive"
-			:loading-indeterminate="loadingIndeterminate"
-			:loading-message="loadingMessage"
 			@nav-click="handleNavClick"
 			@go-desk="goDesk"
 			@show-offline-invoices="showOfflineInvoices = true"
@@ -35,6 +31,7 @@
 						:can-maintain="canManageSettings"
 						@toggle-offline="toggleManualOfflineFromPanel"
 						@refresh-offline-data="handleRefreshOfflineDataAction"
+						@retry-resource="$emit('retry-resource', $event)"
 						@rebuild-offline-data="handleRebuildOfflineDataAction"
 						@clear-cache="handleClearCacheAction"
 						@open-diagnostics="handleOpenOfflineDiagnosticsAction"
@@ -302,22 +299,6 @@ export default {
 		cacheUsageDetails: {
 			type: Object,
 			default: () => ({ total: 0, indexedDB: 0, localStorage: 0 }),
-		},
-		loadingProgress: {
-			type: Number,
-			default: 0,
-		},
-		loadingActive: {
-			type: Boolean,
-			default: false,
-		},
-		loadingIndeterminate: {
-			type: Boolean,
-			default: false,
-		},
-		loadingMessage: {
-			type: String,
-			default: "Loading app data...",
 		},
 	},
 	data() {
@@ -938,7 +919,6 @@ export default {
 			this.toggleManualOffline();
 		},
 		handleRefreshOfflineDataAction() {
-			this.closeOfflineStatusPanel();
 			this.refreshCacheUsage();
 			this.$emit("refresh-offline-data");
 		},
@@ -1288,6 +1268,7 @@ export default {
 		"share-last-invoice",
 		"open-customer-display",
 		"toggle-offline",
+		"retry-resource",
 		"refresh-offline-data",
 		"rebuild-offline-data",
 		"open-offline-diagnostics",

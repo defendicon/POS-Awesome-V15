@@ -9,7 +9,7 @@ from posawesome.posawesome.api.offline_sync.common import (
 )
 from posawesome.posawesome.api.item_sale_controls import _resolve_buying_price_list
 
-SYNC_SCHEMA_VERSION = "2026-07-17"
+SYNC_SCHEMA_VERSION = "2026-12-19"
 
 ITEM_PRICE_FIELDS = [
     "name",
@@ -101,6 +101,7 @@ def sync_item_prices(
         response = _build_response(next_watermark=watermark)
         response["scope"] = {
             "price_lists": [],
+            "record_count": 0,
             "buying_price_list": buying_price_list,
         }
         return response
@@ -155,4 +156,9 @@ def sync_item_prices(
         "price_lists": price_lists,
         "buying_price_list": buying_price_list,
     }
+    if not has_more or (not watermark and not resolved_offset):
+        # The full scope includes unchanged UOM prices omitted from a delta.
+        response["scope"]["record_count"] = frappe.db.count(
+            "Item Price", filters={"price_list": ("in", price_lists)}
+        )
     return response

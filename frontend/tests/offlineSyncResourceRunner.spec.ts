@@ -153,6 +153,7 @@ describe("offline sync resource runner", () => {
 			] as any),
 		).toEqual([
 			{ id: "bootstrap_config" },
+			{ id: "offers" },
 			{ id: "items" },
 			{ id: "pricing_rules" },
 		]);
@@ -165,6 +166,7 @@ describe("offline sync resource runner", () => {
 			] as any),
 		).toEqual([
 			{ resourceId: "items", status: "fresh" },
+			{ resourceId: "offers", status: "stale" },
 			{ resourceId: "stock", status: "fresh" },
 		]);
 	});

@@ -119,6 +119,8 @@ export class SyncCoordinator {
 
 	private readonly maxBackoffMs: number;
 
+	private readonly activeResources = new Map<SyncResourceId, Promise<ResourceExecutionSummary>>();
+
 	private readonly inFlightTriggers = new Map<SyncTrigger, Promise<void>>();
 
 	private readonly resourceStates = new Map<SyncResourceId, SyncResourceState>();
@@ -181,6 +183,9 @@ export class SyncCoordinator {
 			this.resourceStates.set(state.resourceId, {
 				...createInitialState(state.resourceId),
 				...state,
+				// A previous page's interrupted request is no longer running here.
+				status: state.status === "syncing" && !this.activeResources.has(state.resourceId)
+					? "stale" : state.status,
 			});
 		}
 		this.emitStateChange();
@@ -188,7 +193,7 @@ export class SyncCoordinator {
 
 	/** Reports actual local execution, independent of persisted lease timestamps. */
 	hasActiveRuns() {
-		return this.inFlightTriggers.size > 0;
+		return this.inFlightTriggers.size > 0 || this.activeResources.size > 0;
 	}
 
 	/**
@@ -347,7 +352,23 @@ export class SyncCoordinator {
 			.map(({ resource }) => resource);
 	}
 
-	private async executeResource(
+	async retryResource(id: SyncResourceId) {
+		const resource = this.resources.find((entry) => entry.id === id);
+		if (!resource?.triggers.includes("user_action")) throw new Error("Unsupported sync resource");
+		return this.executeResource(resource, "user_action");
+	}
+
+	private executeResource(resource: SyncResourceDefinition, trigger: SyncTrigger) {
+		const pending = this.activeResources.get(resource.id);
+		if (pending) return pending;
+		const operation = this.runResourceOnce(resource, trigger).finally(() => {
+			this.activeResources.delete(resource.id);
+		});
+		this.activeResources.set(resource.id, operation);
+		return operation;
+	}
+
+	private async runResourceOnce(
 		resource: SyncResourceDefinition,
 		trigger: SyncTrigger,
 	) {

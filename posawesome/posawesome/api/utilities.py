@@ -530,7 +530,8 @@ def get_pos_profile_tax_inclusive(pos_profile: str):
     """Return the 'posa_tax_inclusive' setting for the given POS Profile."""
     if not pos_profile:
         return None
-    return frappe.get_cached_value("POS Profile", pos_profile, "posa_tax_inclusive")
+    # A nullable, unchecked checkbox has the same meaning as in tax_contracts.
+    return cint(frappe.get_cached_value("POS Profile", pos_profile, "posa_tax_inclusive"))
 
 
 @frappe.whitelist()

@@ -453,18 +453,7 @@ test.describe("Counter Grid shell", () => {
 		await page.setViewportSize({ width: 1280, height: 720 });
 		await waitForPos(page);
 
-		for (const healthId of [
-			"connectivity",
-			"pending",
-			"pricing",
-			"stock",
-			"catalog",
-		]) {
-			await expect(
-				page.getByTestId(`counter-grid-health-${healthId}`),
-			).toBeVisible();
-		}
-		await page.getByTestId("counter-grid-health-connectivity").click();
+		await page.getByTestId("counter-grid-health-sync").click();
 		await expect(
 			page.locator('[data-test="offline-status-panel"]'),
 		).toBeVisible();

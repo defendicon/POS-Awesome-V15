@@ -40,6 +40,10 @@ const isActiveOn = (
 };
 
 class ItemPriceRepository {
+	async count() {
+		return db.table("item_price_records").count();
+	}
+
 	async clear() {
 		await db.table("item_price_records").clear();
 	}
@@ -118,10 +122,13 @@ class ItemPriceRepository {
 	): Promise<OfflineItemPriceRecord | null> {
 		const customer = normalizeText(query.customer);
 		const currency = normalizeText(query.currency);
-		const rows = await this.findForItemAndUom(
-			query.priceList,
-			query.itemCode,
-			query.uom,
+		// IndexedDB compound keys are case-sensitive, unlike ERPNext's usual
+		// database collation. Keep item codes intact, including leading zeros.
+		const uom = normalizeText(query.uom).toLowerCase();
+		if (!uom) return null;
+		const rows = await this.findForItem(
+			normalizeText(query.priceList),
+			normalizeText(query.itemCode),
 		);
 
 		const applicable = rows.filter((row) => {
@@ -132,6 +139,7 @@ class ItemPriceRepository {
 				row.selling !== 1 &&
 				row.selling !== true;
 			return (
+				normalizeText(row.uom).toLowerCase() === uom &&
 				!isBuyingOnly &&
 				(!rowCustomer || (!!customer && rowCustomer === customer)) &&
 				(!rowCurrency || !currency || rowCurrency === currency) &&

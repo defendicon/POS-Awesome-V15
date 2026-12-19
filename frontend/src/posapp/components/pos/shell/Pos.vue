@@ -1011,7 +1011,6 @@ export default {
 		// handleAddItem removed as ItemsSelector handles pos addition internally
 		handleRegisterPosData(data) {
 			this.pos_profile = data.pos_profile;
-			this.get_offers(this.pos_profile.name, this.pos_profile);
 			this.pos_opening_shift = data.pos_opening_shift;
 
 			// Update Store
@@ -1033,7 +1032,7 @@ export default {
 				(newProfile) => {
 					if (newProfile && newProfile.name) {
 						this.pos_profile = newProfile;
-						this.get_offers(newProfile.name, newProfile);
+						this.get_offers(newProfile.name);
 					}
 				},
 				{ deep: true, immediate: true },

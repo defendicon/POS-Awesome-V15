@@ -52,15 +52,8 @@ export function useQueueMetrics(options: UseQueueMetricsOptions) {
 	}
 
 	async function syncQueues() {
-		const pending = options.getPendingOfflineInvoiceCount?.() || 0;
 		const pendingCashMovements =
 			options.getPendingOfflineCashMovementCount?.() || 0;
-		if (pending) {
-			options.toastStore?.show?.({
-				title: `${pending} invoice${pending > 1 ? "s" : ""} pending for sync`,
-				color: "warning",
-			});
-		}
 		if (pendingCashMovements) {
 			options.toastStore?.show?.({
 				title: `${pendingCashMovements} cash movement${pendingCashMovements > 1 ? "s" : ""} pending for sync`,

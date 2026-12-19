@@ -148,8 +148,9 @@ export function useStockUtils() {
 			context.selected_currency ||
 			context.pos_profile?.currency ||
 			"";
-		const pricingDate =
+		const postingDate =
 			context.posting_date || context.invoice_doc?.posting_date || "";
+		const pricingDate = context.formatDateForBackend?.(postingDate) || postingDate;
 		const uomPriceCache: Map<string, number | null> =
 			context._uomPriceCache instanceof Map
 				? context._uomPriceCache

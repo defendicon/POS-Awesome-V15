@@ -311,14 +311,7 @@ test("cold browser reaches an unlocked Counter Grid with stock and pricing ready
 			).toBeHidden({ timeout: 30_000 });
 			const inputReadyMs = performance.now() - startedAt;
 
-			await Promise.all([
-				expect(
-					coldPage.getByTestId("counter-grid-health-pricing"),
-				).toHaveText("Pricing ready", { timeout: 90_000 }),
-				expect(
-					coldPage.getByTestId("counter-grid-health-stock"),
-				).toHaveText("Stock ready", { timeout: 90_000 }),
-			]);
+			await expect(coldPage.getByTestId("counter-grid-health-sync")).toContainText("100%", { timeout: 90_000 });
 			const stockAndPricingReadyMs = performance.now() - startedAt;
 			const startupTimeouts = await coldPage.evaluate(() =>
 				((window as any).__POS_STARTUP_TRACE__?.snapshot() || [])
@@ -1195,13 +1188,7 @@ async function verifyOfflineReplay(
 		}
 		await browser.addCookies(cookies);
 		await waitForPos(page);
-		await expect(
-			page.getByTestId("counter-grid-health-pricing"),
-		).toHaveText("Pricing ready", { timeout: 60_000 });
-		await expect(page.getByTestId("counter-grid-health-stock")).toHaveText(
-			"Stock ready",
-			{ timeout: 60_000 },
-		);
+		await expect(page.getByTestId("counter-grid-health-sync")).toContainText("100%", { timeout: 60_000 });
 		await page.getByRole("button", { name: "Open actions menu" }).click();
 		await page.getByText("Lock Screen", { exact: true }).click();
 		await expect(
@@ -2162,8 +2149,7 @@ test("safe refresh completes a delayed navigation without reporting failure", as
 	test.skip(process.env.POSA_SAFE_REFRESH_E2E !== "1", "Enable real reload verification.");
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await waitForPos(page);
-	await expect(page.getByTestId("counter-grid-health-stock")).toHaveText("Stock ready", { timeout: 90_000 });
-	await expect(page.getByTestId("counter-grid-health-pricing")).toHaveText("Pricing ready", { timeout: 90_000 });
+	await expect(page.getByTestId("counter-grid-health-sync")).toContainText("100%", { timeout: 90_000 });
 	await page.evaluate(() => {
 		localStorage.setItem("posa_safe_refresh_probe", "retained");
 		window.dispatchEvent(new CustomEvent("posa:request-safe-refresh", { detail: {}, cancelable: true }));
@@ -2251,8 +2237,7 @@ test("counter headers stay inline and barcode Enter adds without search", async 
 			}
 		}
 		await page.setViewportSize({ width: 1740, height: 950 });
-		await expect(page.getByTestId("counter-grid-health-stock")).toHaveText("Stock ready", { timeout: 90_000 });
-		await expect(page.getByTestId("counter-grid-health-pricing")).toHaveText("Pricing ready", { timeout: 90_000 });
+		await expect(page.getByTestId("counter-grid-health-sync")).toContainText("100%", { timeout: 90_000 });
 		await setBarcodes([...(originalItem.barcodes || []), { barcode, uom: originalItem.stock_uom }]);
 		for (const query of [BARCODE!, barcode]) {
 			const entry = page.getByTestId("counter-grid-item-entry");

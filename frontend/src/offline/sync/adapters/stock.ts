@@ -16,6 +16,7 @@ import {
 } from "./common";
 
 type StockFetcher = (args: {
+	startAfter?: string | null;
 	posProfile: SyncScopedProfile;
 	watermark?: string | null;
 	schemaVersion?: string | null;
@@ -43,25 +44,38 @@ function extractDeletedStockCodes(response: SyncResponse) {
 		.filter(Boolean);
 }
 
-async function hasStockScopeChanged(posProfile: SyncScopedProfile) {
-	const nextScopeSignature = buildScopeSignature(posProfile);
-	const currentState = await getSyncResourceState("stock");
-	return !!(
-		currentState?.scopeSignature &&
-		currentState.scopeSignature !== nextScopeSignature
-	);
-}
-
 export async function syncStockResource(
 	args: StockSyncArgs,
 ): Promise<ResourceSyncResult> {
-	const scopeChanged = await hasStockScopeChanged(args.posProfile);
-	const effectiveWatermark = scopeChanged ? null : args.watermark;
-	const response = await args.fetcher({
-		posProfile: args.posProfile,
-		watermark: effectiveWatermark,
-		schemaVersion: args.schemaVersion,
-	});
+	const previous = await getSyncResourceState("stock");
+	const scopeChanged = previous?.scopeSignature !== buildScopeSignature(args.posProfile);
+	// Older versions marked only the first page as complete.
+	const effectiveWatermark = scopeChanged || previous?.recordCount == null ? null : args.watermark;
+	const changedRows: Record<string, any>[] = [];
+	const deletedItemCodes: string[] = [];
+	let startAfter: string | null = null;
+	let latest = effectiveWatermark || null;
+	let response: SyncResponse;
+	do {
+		response = await args.fetcher({
+			posProfile: args.posProfile,
+			startAfter,
+			watermark: effectiveWatermark,
+			schemaVersion: args.schemaVersion,
+		});
+		if (response.full_resync_required) break;
+		const rows = extractChangedStockRows(response);
+		changedRows.push(...rows);
+		deletedItemCodes.push(...extractDeletedStockCodes(response));
+		if (response.next_watermark && (!latest || response.next_watermark > latest)) {
+			latest = response.next_watermark;
+		}
+		const cursor = rows[rows.length - 1]?.item_code;
+		if (response.has_more && (!cursor || cursor === startAfter)) {
+			throw new Error("Stock sync pagination cursor did not advance");
+		}
+		startAfter = cursor;
+	} while (response.has_more);
 
 	if (response?.full_resync_required) {
 		await persistResourceSyncState({
@@ -83,12 +97,11 @@ export async function syncStockResource(
 		clearLocalStockCache();
 	}
 
-	const changedRows = extractChangedStockRows(response);
+	response = { ...response, next_watermark: latest };
 	if (changedRows.length) {
 		updateLocalStockCache(changedRows, args.posProfile);
 	}
 
-	const deletedItemCodes = extractDeletedStockCodes(response);
 	if (deletedItemCodes.length) {
 		removeLocalStockEntries(deletedItemCodes);
 	}
@@ -108,10 +121,8 @@ export async function syncStockResource(
 		response,
 		watermark: effectiveWatermark,
 	});
-	return buildResourceSyncResult(
-		"stock",
-		"fresh",
-		response,
-		effectiveWatermark,
-	);
+	return {
+		recordCount: effectiveWatermark ? previous?.recordCount : changedRows.length,
+		...buildResourceSyncResult("stock", "fresh", response, effectiveWatermark),
+	};
 }

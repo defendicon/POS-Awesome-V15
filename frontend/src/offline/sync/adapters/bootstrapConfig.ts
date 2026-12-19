@@ -1,5 +1,6 @@
 import { layoutSwitches } from "../../../posapp/utils/layoutRefresh";
 import {
+	getBootstrapSnapshot,
 	getOpeningStorage,
 	setOpeningStorage,
 	savePriceListMetaCache,
@@ -99,9 +100,14 @@ export async function syncBootstrapConfigResource(
 	args: BootCriticalSyncArgs,
 ): Promise<ResourceSyncResult> {
 	const opening = getOpeningStorage();
+	const snapshot = getBootstrapSnapshot();
+	const hasTaxSetting =
+		snapshot?.profile_name === args.posProfile.name &&
+		snapshot?.profile_modified === args.posProfile.modified &&
+		snapshot?.prerequisites?.tax_inclusive === "ready";
 	const response = await args.fetcher({
 		posProfile: args.posProfile,
-		watermark: args.watermark,
+		watermark: hasTaxSetting ? args.watermark : null,
 		schemaVersion: args.schemaVersion,
 	});
 
@@ -118,9 +124,10 @@ export async function syncBootstrapConfigResource(
 	const bootstrapChange = findChange(response, "bootstrap_config");
 	if (bootstrapChange?.data) {
 		cacheOpeningLayout(opening, args.posProfile, bootstrapChange.data);
-		const taxInclusive = bootstrapChange.data.tax_inclusive;
-		if (taxInclusive !== null && typeof taxInclusive !== "undefined") {
-			setTaxInclusiveSetting(Boolean(taxInclusive));
+		const rawTax = bootstrapChange.data.tax_inclusive;
+		const taxInclusive = rawTax == null ? null : Number(rawTax) === 1;
+		if (taxInclusive !== null) {
+			setTaxInclusiveSetting(taxInclusive);
 		}
 		refreshSnapshotFromSync({
 			posProfile: {
@@ -130,16 +137,12 @@ export async function syncBootstrapConfigResource(
 					bootstrapChange.data.profile_modified ||
 					args.posProfile.modified,
 			},
-			cacheState: {
-				taxInclusive:
-					taxInclusive === null || typeof taxInclusive === "undefined"
-						? null
-						: Boolean(taxInclusive),
-			},
+			cacheState: { taxInclusive },
 		});
 	}
 
-	return finalizeState("bootstrap_config", "fresh", args, response);
+	const ready = bootstrapChange ? bootstrapChange.data?.tax_inclusive != null : hasTaxSetting;
+	return finalizeState("bootstrap_config", ready ? "fresh" : "limited", args, response);
 }
 
 export async function syncPriceListMetaResource(

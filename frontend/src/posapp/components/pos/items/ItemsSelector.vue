@@ -27,15 +27,6 @@
 			]"
 			:style="selectorCardStyle"
 		>
-			<v-progress-linear
-				:active="isLoadingOrSyncing"
-				:indeterminate="isLoadingOrSyncing"
-				absolute
-				location="top"
-				color="info"
-				:aria-label="__('Loading item search results')"
-			></v-progress-linear>
-
 			<!-- Add dynamic-padding wrapper like Invoice component -->
 			<div class="dynamic-padding">
 				<v-card flat class="selector-section-card selector-header-card pos-themed-card">
@@ -47,10 +38,6 @@
 						:scanner-locked="scannerLocked"
 						:enable-background-sync="enable_background_sync"
 						:last-sync-time="lastSyncTimeLabel"
-						:sync-status="syncStatus"
-						:show-sync-progress="showSearchSyncProgress"
-						:sync-progress="syncProgressValue"
-						:sync-items-count="syncItemsCount"
 						:context="context"
 						:search-combobox="presentation === 'counter-grid-dialog'"
 						:search-expanded="presentation === 'counter-grid-dialog'"
@@ -640,8 +627,6 @@ const {
 	customer_price_list,
 	loading,
 	isBackgroundLoading,
-	loadProgress,
-	syncedItemsCount = ref(0),
 } = itemsIntegration;
 
 const selectorReorderRoot = ref<HTMLElement | null>(null);
@@ -786,7 +771,7 @@ watch(
 );
 
 const isLoadingOrSyncing = computed(() => {
-	if (loading.value) return true;
+	if (loading.value && items.value.length === 0) return true;
 	if (isBackgroundLoading.value && items.value.length === 0) return true;
 	return false;
 });
@@ -851,33 +836,6 @@ const unbindItemCatalogRecoveryListeners = () => {
 		document.removeEventListener("visibilitychange", handleItemCatalogVisibility);
 	}
 };
-
-const syncStatus = computed(() => {
-	if (loading.value) return __("Loading items...");
-	if (isBackgroundLoading.value && syncProgressValue.value > 0) {
-		return __("Syncing items in background");
-	}
-	if (isBackgroundLoading.value) return __("Preparing background sync");
-	return "";
-});
-
-const syncProgressValue = computed(() => {
-	const progress = Number(loadProgress.value || 0);
-	if (!Number.isFinite(progress) || progress <= 0) {
-		return 0;
-	}
-	return Math.min(100, Math.round(progress));
-});
-
-const syncItemsCount = computed(() => {
-	const count = Number(syncedItemsCount.value || 0);
-	if (!Number.isFinite(count) || count <= 0) {
-		return 0;
-	}
-	return Math.round(count);
-});
-
-const showSearchSyncProgress = computed(() => isBackgroundLoading.value && items.value.length > 0);
 
 const lastSyncTimeLabel = computed(() => {
 	const lastSync =
