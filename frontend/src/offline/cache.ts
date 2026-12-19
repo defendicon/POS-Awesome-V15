@@ -367,6 +367,21 @@ function activeCatalogCollection(scope: string, generation: string) {
 		.equals([scope, generation]);
 }
 
+export async function getStoredItemByCode(scope: string, code: string) {
+	if (!scope || !code) return null;
+	try {
+		const generation = await getActiveItemCatalogGeneration(scope);
+		if (generation) {
+			return await db.table(ITEM_CATALOG_ROWS_TABLE).get([scope, generation, code]);
+		}
+		const row = await db.table("items").get(code);
+		return isMatchingScope(row, scope) ? row : null;
+	} catch (error) {
+		console.error("Failed to read stored catalog item", error);
+		return null;
+	}
+}
+
 async function resolveScopedCatalogCollection(scope: string) {
 	const state = await getItemCatalogState(scope);
 	if (state) {

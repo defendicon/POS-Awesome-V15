@@ -8,6 +8,7 @@ import {
 	beginItemCatalogGeneration,
 	deleteStoredItemsByCodes,
 	discardItemCatalogGeneration,
+	getStoredItemByCode,
 	getStoredItemsCountByScope,
 	promoteItemCatalogGeneration,
 	saveItemsBulk,
@@ -82,6 +83,9 @@ describe("generation-safe item catalog persistence", () => {
 			generation,
 		);
 
+		expect(await getStoredItemByCode(scope, "LEGACY-1")).toBeTruthy();
+		expect(await getStoredItemByCode("Other", "LEGACY-1")).toBeFalsy();
+		expect(await getStoredItemByCode(scope, "NEW-1")).toBeFalsy();
 		expect(
 			(await searchStoredItems({ search: "legacy", scope })).map(
 				(item) => item.item_code,
@@ -92,6 +96,8 @@ describe("generation-safe item catalog persistence", () => {
 			expectedCount: 1,
 		});
 
+		expect(await getStoredItemByCode(scope, "LEGACY-1")).toBeFalsy();
+		expect(await getStoredItemByCode(scope, "NEW-1")).toBeTruthy();
 		expect(
 			(await searchStoredItems({ search: "new", scope })).map(
 				(item) => item.item_code,

@@ -120,16 +120,24 @@ export function buildCounterGridHealthItems({
 }: CounterGridHealthInput): CounterGridHealthItem[] {
 	const t = translate;
 	const pending = Math.max(0, Number(pendingInvoices || 0));
-	const pricing = capabilityHealth(
+	const pricingCapability = capabilityHealth(
 		"pricing_offline",
 		capabilitySummaries,
 		t("Pricing ready"),
 		t("Pricing review"),
 		t("Pricing blocked"),
-	) ||
-		resourceHealth(
-			["price_list_meta", "item_prices", "pricing_rules"],
-			resourceStates,
+	);
+	// A bootstrap snapshot can be ready before the last Item Price page arrives.
+	const pricingIds = ["price_list_meta", "item_prices", "pricing_rules"];
+	const pricingStates = pricingIds.map((id) =>
+		resourceStates.find((state) => state.resourceId === id) ||
+		{ resourceId: id, status: "idle" },
+	);
+	const pricing = pricingCapability && pricingCapability.tone !== "success"
+		? pricingCapability
+		: resourceHealth(
+			pricingIds,
+			pricingStates,
 			{
 				fresh: t("Pricing ready"),
 				syncing: t("Pricing syncing"),

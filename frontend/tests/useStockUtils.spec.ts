@@ -19,6 +19,20 @@ vi.mock("../src/posapp/stores/toastStore.js", () => ({
 import { useStockUtils } from "../src/posapp/composables/pos/shared/useStockUtils";
 
 describe("useStockUtils calcUom", () => {
+	it("uses synced UOM prices if the first request fails before offline detection", async () => {
+		offlineMocks.isOffline.mockReturnValueOnce(false);
+		offlineMocks.getCachedItemPriceForUom.mockResolvedValueOnce({ price_list_rate: 95 });
+		(globalThis as any).frappe = { call: vi.fn().mockRejectedValue(new Error("Disconnected")) };
+		const item = {
+			item_code: "A", stock_uom: "Unit", uom: "Unit", qty: 2, rate: 10,
+			item_uoms: [{ uom: "Box", conversion_factor: 12 }],
+		};
+		await useStockUtils().calcUom(item, "Box", {
+			get_price_list: () => "Retail", flt: Number,
+		});
+		expect(item).toMatchObject({ rate: 95, amount: 190, conversion_factor: 12 });
+	});
+
 	it("uses the exact synced Item Price when the UOM changes offline", async () => {
 		offlineMocks.isOffline.mockReturnValueOnce(true);
 		offlineMocks.getCachedItemPriceForUom.mockResolvedValueOnce({

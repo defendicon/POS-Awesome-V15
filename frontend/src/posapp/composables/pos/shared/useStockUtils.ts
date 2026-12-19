@@ -163,11 +163,9 @@ export function useStockUtils() {
 			String(pricingDate),
 		].join("::");
 
-		if (uomPriceCache.has(uomPriceCacheKey)) {
-			uomRate = uomPriceCache.get(uomPriceCacheKey) ?? null;
-		}
-
-		if (uomRate === null && priceList && isOffline()) {
+		const offline = isOffline();
+		const readSyncedRate = async () => {
+			if (!priceList) return null;
 			const cachedPrice = await getCachedItemPriceForUom({
 				priceList: String(priceList),
 				itemCode: String(item.item_code || ""),
@@ -176,11 +174,12 @@ export function useStockUtils() {
 				currency: pricingCurrency || null,
 				date: pricingDate || null,
 			});
-			if (cachedPrice) {
-				uomRate = cachedPrice.price_list_rate ?? null;
-				uomPriceCache.set(uomPriceCacheKey, uomRate);
-			}
+			return cachedPrice?.price_list_rate ?? null;
+		};
+		if (offline) {
+			uomRate = await readSyncedRate();
 		}
+		uomRate ??= uomPriceCache.get(uomPriceCacheKey) ?? null;
 
 		if (uomRate === null && priceList && context.getCachedPriceListItems) {
 			const cached = context.getCachedPriceListItems(priceList) || [];
@@ -192,11 +191,7 @@ export function useStockUtils() {
 				uomPriceCache.set(uomPriceCacheKey, uomRate);
 			}
 		}
-		if (
-			uomRate === null &&
-			typeof isOffline === "function" &&
-			!isOffline()
-		) {
+		if (uomRate === null && !offline) {
 			try {
 				const r = await frappe.call({
 					method: "posawesome.posawesome.api.items.get_price_for_uom",
@@ -214,7 +209,8 @@ export function useStockUtils() {
 				}
 			} catch (error) {
 				console.error("Failed to fetch UOM price", error);
-				uomPriceCache.set(uomPriceCacheKey, null);
+				// The connection can drop before the browser reports offline.
+				uomRate = await readSyncedRate();
 			}
 		}
 

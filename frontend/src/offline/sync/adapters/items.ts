@@ -49,7 +49,7 @@ type ItemsSyncArgs = {
 
 const ITEM_SYNC_PAGE_SIZE = 1000;
 
-function buildItemStorageScope(posProfile: SyncScopedProfile) {
+export function buildItemStorageScope(posProfile: SyncScopedProfile) {
 	const profileName = posProfile?.name || "no_profile";
 	const warehouse = posProfile?.warehouse || "no_warehouse";
 	return `${profileName}_${warehouse}`;

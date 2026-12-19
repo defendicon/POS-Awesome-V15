@@ -13,6 +13,24 @@ const baseInput = {
 };
 
 describe("Counter Grid health model", () => {
+	it("waits for synced UOM prices even when the snapshot is ready", () => {
+		const resourceStates = [
+			{ resourceId: "price_list_meta", status: "fresh" },
+			{ resourceId: "pricing_rules", status: "fresh" },
+		];
+		const label = () => buildCounterGridHealthItems({
+			...baseInput,
+			capabilitySummaries: [{ id: "pricing_offline", status: "ready" }],
+			resourceStates,
+		}).find((item) => item.id === "pricing")?.label;
+		expect(label()).toBe("Pricing pending");
+		const prices = { resourceId: "item_prices", status: "syncing" };
+		resourceStates.push(prices);
+		expect(label()).toBe("Pricing syncing");
+		prices.status = "fresh";
+		expect(label()).toBe("Pricing ready");
+	});
+
 	it("shows a healthy online terminal from existing store state", () => {
 		const items = buildCounterGridHealthItems(baseInput);
 		expect(items.map((item) => [item.id, item.label, item.tone])).toEqual([

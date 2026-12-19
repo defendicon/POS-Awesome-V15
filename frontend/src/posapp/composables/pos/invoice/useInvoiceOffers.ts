@@ -48,6 +48,7 @@ import { useUIStore } from "../../../stores/uiStore";
 import { useToastStore } from "../../../stores/toastStore";
 import { storeToRefs } from "pinia";
 import itemService from "../../../services/itemService";
+import { buildItemStorageScope, getStoredItemByCode, isOffline } from "../../../../offline/index";
 import { bus } from "../../../bus";
 
 // @ts-ignore
@@ -274,6 +275,11 @@ export function useInvoiceOffers() {
 		return qty;
 	};
 
+	const getStoredOfferItem = (code: string) => {
+		const profile = pos_profile.value;
+		return profile?.name ? getStoredItemByCode(buildItemStorageScope(profile), code) : null;
+	};
+
 	const getItemBrand = async (item: any) => {
 		let brand = normalizeBrand(item.brand);
 		if (brand) {
@@ -288,7 +294,9 @@ export function useInvoiceOffers() {
 			} else {
 				try {
 					brand = normalizeBrand(
-						await itemService.getItemBrandData(item.item_code),
+						isOffline()
+							? (await getStoredOfferItem(item.item_code))?.brand
+							: await itemService.getItemBrandData(item.item_code),
 					);
 				} catch (error) {
 					console.error("Failed to fetch item brand:", error);
@@ -1223,8 +1231,8 @@ export function useInvoiceOffers() {
 					!entry.posa_is_replace,
 			);
 		}
+		if (!item && isOffline()) return getStoredOfferItem(code);
 		if (!item && pos_profile.value && pos_profile.value.name) {
-			// ... fetch from server
 			try {
 				const args: any = {
 					pos_profile: JSON.stringify(pos_profile.value),
@@ -1241,7 +1249,8 @@ export function useInvoiceOffers() {
 					allItems.value.push(fetched);
 				}
 			} catch (e) {
-				console.error(e);
+				console.error("Failed to fetch offer item", e);
+				return getStoredOfferItem(code);
 			}
 		}
 		return item || null;

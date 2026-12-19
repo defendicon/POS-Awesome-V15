@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import { saveItemsBulk, setManualOffline, initPromise } from "../src/offline/index";
+import { useUIStore } from "../src/posapp/stores/uiStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useInvoiceStore } from "../src/posapp/stores/invoiceStore";
@@ -36,6 +39,30 @@ describe("useInvoiceOffers", () => {
 			return Number.isFinite(numeric) ? Number(numeric.toFixed(precision)) : 0;
 		});
 		setActivePinia(createPinia());
+	});
+
+	it("adds a first-use gift from the scoped offline catalog", async () => {
+		await initPromise;
+		const invoice = useInvoiceStore();
+		useUIStore().posProfile = { name: "Counter", warehouse: "Main" };
+		await saveItemsBulk([{ item_code: "GIFT", stock_uom: "Nos", rate: 25 }], "Counter_Main");
+		const offers = useInvoiceOffers();
+		setManualOffline(true);
+		try {
+			offers.handleSetOffers([{
+				name: "Water gift", row_id: "gift", offer: "Give Product",
+				auto: 1, apply_on: "Item Code", item: "dis-water", min_qty: 25,
+				give_item: "GIFT", given_qty: 1, discount_type: "Rate", rate: 0,
+			}]);
+			invoice.addItem(createCartItem());
+			await offers.handelOffers();
+			expect(invoice.items.find((item) => item.item_code === "GIFT")).toMatchObject({
+				is_free_item: 1, rate: 0, qty: 1, stock_qty: 1,
+			});
+		} finally {
+			offers.cancelScheduledOfferRefresh();
+			setManualOffline(false);
+		}
 	});
 
 	it("refreshes active sale totals when an item price offer changes the item rate", async () => {
