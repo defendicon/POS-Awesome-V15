@@ -81,6 +81,21 @@ def _collect_deleted_items(profile, watermark, limit):
     ]
 
 
+def checkout_rows(rows):
+    codes = [row.get("item_code") for row in rows if row.get("item_code")]
+    filters = {"parenttype": "Item", "parent": ["in", codes]}
+    units = {}
+    for unit in frappe.get_all("UOM Conversion Detail", filters=filters, fields=["parent", "uom", "conversion_factor"]):
+        units.setdefault(unit.parent, []).append({"uom": unit.uom, "conversion_factor": unit.conversion_factor})
+    taxed = set(frappe.get_all("Item Tax", filters=filters, pluck="parent"))
+    rows = [
+        {**row, "item_uoms": units.get(row.get("item_code"), []), "has_item_taxes": row.get("item_code") in taxed}
+        for row in rows
+    ]
+
+    return rows
+
+
 @frappe.whitelist()
 def sync_items(
     pos_profile=None,
@@ -102,6 +117,9 @@ def sync_items(
 
     resolved_limit = _coerce_limit(limit)
     fetch_limit = resolved_limit + 1
+    # A baseline with a checkpoint must not anchor stale cached item projections.
+    if include_checkout in (1, "1", True):
+        profile = {**profile, "posa_use_server_cache": 0, "_terminal_fresh_groups": True}
     serialized_profile = _serialize_profile(profile)
     effective_price_list = price_list or profile.get("selling_price_list")
 
@@ -138,16 +156,7 @@ def sync_items(
     has_more = len(rows) > resolved_limit
     rows = rows[:resolved_limit]
     if rows and include_checkout in (1, "1", True):
-        codes = [row.get("item_code") for row in rows if row.get("item_code")]
-        filters = {"parenttype": "Item", "parent": ["in", codes]}
-        units = {}
-        for unit in frappe.get_all("UOM Conversion Detail", filters=filters, fields=["parent", "uom", "conversion_factor"]):
-            units.setdefault(unit.parent, []).append({"uom": unit.uom, "conversion_factor": unit.conversion_factor})
-        taxed = set(frappe.get_all("Item Tax", filters=filters, pluck="parent"))
-        rows = [
-            {**row, "item_uoms": units.get(row.get("item_code"), []), "has_item_taxes": row.get("item_code") in taxed}
-            for row in rows
-        ]
+        rows = checkout_rows(rows)
 
     changes = [
         {

@@ -1,4 +1,6 @@
 export type TerminalAction =
+	| "resumeSession"
+	| "forgetSession"
 	| "connect"
 	| "sync"
 	| "refresh"

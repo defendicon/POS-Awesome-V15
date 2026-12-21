@@ -135,7 +135,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										profile_name: "Shop",
 										company: "Store",
 										checkout: {
-											terminal_version: 12,
+											terminal_version: 14,
 											change_date: true,
 											offers: [],
 											payment_types: { Cash: "Cash" },
@@ -248,7 +248,33 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										},
 									},
 								);
-							const method = url.pathname.split(".").at(-1);
+							let method = url.pathname.split(".").at(-1);
+							data.checkpoint = {
+								epoch: "abc",
+								batch: 0,
+								more: false,
+							};
+							let delta = null;
+							if (method === "page") {
+								delta = await request.json();
+								method = {
+									items: "sync_items",
+									prices: "sync_item_prices",
+									customers: "sync_customers",
+									stock: "sync_stock",
+									payments: "sync_payment_method_currencies",
+									rules: "sync_pricing_rules",
+									currencies: "sync_currency_scope",
+								}[delta.resource];
+								url.searchParams.set(
+									"pos_profile",
+									delta.params.pos_profile,
+								);
+								url.searchParams.set(
+									"schema_version",
+									delta.params.schema_version,
+								);
+							}
 							if (
 								url.pathname.endsWith("terminal_cutover.status")
 							)
@@ -287,7 +313,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								});
 							}
 							if (
-								method === "sync_customers" &&
+								method === "checkpoint" &&
 								globalThis.failRefresh
 							) {
 								globalThis.failRefresh = false;
@@ -376,9 +402,25 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								return Response.json({}, { status: 400 });
 							return Response.json({
 								message: {
-									changes: rows[method].map(
-										([key, data]) => ({ key, data }),
-									),
+									delta_version: delta ? 1 : undefined,
+									page_digest: delta
+										? delta.resource
+										: undefined,
+									unchanged: !!delta?.previous,
+									changes: delta?.previous
+										? []
+										: rows[method].map(([key, data], i) => {
+												if (!delta)
+													return { key, data };
+												const digest = String(
+													i + 1,
+												).padStart(64, "0");
+												return delta.known.includes(
+													digest,
+												)
+													? { digest }
+													: { key, data, digest };
+											}),
 									deleted: [],
 									has_more: false,
 									schema_version:
@@ -440,7 +482,9 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByText("Synthetic soap", { exact: true })
 					.waitFor();
 				await page.getByText("Refresh now", { exact: true }).click();
-				await page.getByText(/Catalog updated/).waitFor();
+				await page
+					.getByText(/Changes synced · 0 rows downloaded/)
+					.waitFor();
 			}
 			if (!first) {
 				await page.locator(".customer .dp__input").waitFor();
@@ -604,11 +648,9 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByText("Confirm closing").click();
 				await page.getByText(/Shift closed/).waitFor();
 				await page.context().setOffline(false);
-				const modal = app.waitForEvent("window");
-				await page
-					.getByText("Sign in and enable automatic sync")
-					.click();
-				await (await modal).getByText("Fixture login").click();
+				await page.evaluate(() =>
+					window.dispatchEvent(new Event("online")),
+				);
 				await page.getByText(/Waiting for ERPNext/).waitFor();
 				await page.context().setOffline(true);
 				await page.waitForTimeout(5500);
@@ -616,7 +658,9 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.evaluate(() =>
 					window.dispatchEvent(new Event("online")),
 				);
-				await page.getByText(/Catalog updated/).waitFor();
+				await page
+					.getByText(/Changes synced · 0 rows downloaded/)
+					.waitFor();
 				await page.getByText("Submitted · 1").click();
 				await page.getByText(/SINV-TEST/).waitFor();
 				const printWindow = app.waitForEvent("window", {
@@ -636,6 +680,19 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			await page.getByText("Lock terminal").click();
 			await page.getByLabel("Cashier PIN").waitFor();
 			if (phase === 3) {
+				await page.getByLabel("Cashier PIN").fill("2468");
+				await page.getByText("Unlock offline").click();
+				await page.getByText("Automatic sync enabled").waitFor();
+				await page
+					.getByText(/Changes synced · 0 rows downloaded/)
+					.waitFor();
+				await page.getByText("Menu", { exact: true }).click();
+				await page.getByText("Forget ERPNext sign-in and lock").click();
+				await page.getByLabel("Cashier PIN").waitFor();
+				assert.equal(
+					fs.existsSync(path.join(dir, "pos-session.bin")),
+					false,
+				);
 				await page.getByLabel("ERPNext site").fill(site);
 				const modal = app.waitForEvent("window", { timeout: 7000 });
 				await page
@@ -661,6 +718,12 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			throw error;
 		} finally {
 			await app.close();
+		}
+		if (phase < 3) {
+			const remembered = fs.readFileSync(
+				path.join(dir, "pos-session.bin"),
+			);
+			assert.equal(remembered.includes("terminal@test.invalid"), false);
 		}
 		const db = new DatabaseSync(path.join(dir, "terminal.sqlite"), {
 			readOnly: true,

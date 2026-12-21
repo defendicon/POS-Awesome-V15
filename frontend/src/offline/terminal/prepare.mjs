@@ -1,4 +1,6 @@
-// Host-neutral full preparation. Remote pages remain invisible until the host
+import { changeWindow, mergeRows } from "./changes.mjs";
+
+// Host-neutral preparation. Remote pages remain invisible until the host
 // atomically publishes the returned manifest with every staged page.
 const standard = "2026-04-09";
 const versions = {
@@ -137,7 +139,71 @@ function verify(resource, change, p) {
 	return row;
 }
 
-export async function prepare(context, call, stage) {
+// Retain only the authorized rows from the previous encrypted snapshot.
+// Adjacent pages cover ordinary inserts/deletions that shift pagination boundaries.
+export async function deltaPage(resource, params, index, previous, request) {
+	const saved = await previous(resource, index);
+	if (saved?.pageDigest && saved.digests?.length === saved.rows.length) {
+		const probe = await request(resource, params, [], saved.pageDigest);
+		if (
+			probe?.unchanged === true &&
+			probe.delta_version === 1 &&
+			probe.page_digest === saved.pageDigest
+		) {
+			return {
+				...probe,
+				downloaded: 0,
+				changes: saved.rows.map((data, i) => ({
+					key: saved.digests[i],
+					digest: saved.digests[i],
+					data,
+				})),
+			};
+		}
+		requireData(probe?.compare_rows === true, "Invalid page comparison.");
+	}
+	const known = new Map();
+	for (let i = Math.max(0, index - 1); i <= index + 1; i++) {
+		const old = i === index ? saved : await previous(resource, i);
+		if (!old?.digests) continue;
+		requireData(
+			old.digests.length === old.rows.length,
+			"Invalid catalog references.",
+		);
+		old.digests.forEach((digest, j) => known.set(digest, old.rows[j]));
+	}
+	const response = await request(resource, params, [...known.keys()]);
+	requireData(
+		response?.delta_version === 1 && Array.isArray(response.changes),
+		"Invalid delta response.",
+	);
+	let downloaded = 0;
+	const changes = response.changes.map((change) => {
+		requireData(
+			typeof change.digest === "string" &&
+				/^[0-9a-f]{64}$/.test(change.digest),
+			"Invalid catalog reference.",
+		);
+		if (change.data) {
+			downloaded++;
+			return change;
+		}
+		requireData(known.has(change.digest), "Missing saved catalog row.");
+		return {
+			...change,
+			key: change.digest,
+			data: known.get(change.digest),
+		};
+	});
+	return { ...response, changes, downloaded };
+}
+export async function prepare(
+	context,
+	call,
+	stage,
+	previous = async () => null,
+	saved,
+) {
 	const p = context.profile;
 	const result = {
 		...context,
@@ -152,6 +218,7 @@ export async function prepare(context, call, stage) {
 	const items = new Set(),
 		customers = new Set();
 	if (p.customer) customers.add(p.customer);
+	let csrf, window;
 	for (const resource of Object.keys(versions)) {
 		const seen = new Set(),
 			ids = new Set();
@@ -180,11 +247,75 @@ export async function prepare(context, call, stage) {
 				}
 			args.currency_pairs = pairs;
 		}
+		const version = result.bootstrap?.checkout?.terminal_version;
+		if (resource !== "bootstrap" && version >= 13) {
+			if (!csrf) {
+				const owner = await call("handover");
+				requireData(
+					owner?.opening === context.opening &&
+						owner.user === context.user &&
+						owner.profile === p.name &&
+						owner.csrf_token,
+					"Invalid ERPNext session.",
+				);
+				csrf = owner.csrf_token;
+			}
+			if (version >= 14 && !window) {
+				window = await changeWindow(
+					(op, params) => call(op, params, csrf),
+					context,
+					saved,
+					versions,
+				);
+				if (window.checkpoint) result.checkpoint = window.checkpoint;
+				result.incremental = !!window.patches;
+			}
+		}
+		const local =
+			window?.patches && !window.reload.has(resource)
+				? await mergeRows(resource, saved, previous, window.patches)
+				: null;
 		while (true) {
 			const params = { ...args };
 			if (offsetResources.has(resource)) params.offset = cursor ?? 0;
 			else if (cursor) params.start_after = cursor;
-			const response = await call(resource, params);
+			let response;
+			if (local) {
+				const end = (page + 1) * 200;
+				response = {
+					schema_version: versions[resource],
+					changes: local.rows
+						.slice(page * 200, end)
+						.map((data, i) => ({ key: String(i), data })),
+					deleted: [],
+					has_more: end < local.rows.length,
+					next_offset: end,
+				};
+				if (!page)
+					result.downloaded =
+						(result.downloaded || 0) + local.downloaded;
+			} else if (resource !== "bootstrap" && version >= 13) {
+				response = await deltaPage(
+					resource,
+					params,
+					page,
+					previous,
+					(name, options, known, previous) =>
+						call(
+							"delta",
+							{
+								opening: context.opening,
+								resource: name,
+								params: options,
+								previous,
+								known,
+							},
+							csrf,
+						),
+				);
+				result.downloaded =
+					(result.downloaded || 0) + response.downloaded;
+			} else response = await call(resource, params);
 			requireData(
 				response?.schema_version === versions[resource] &&
 					!response.full_resync_required &&
@@ -227,6 +358,9 @@ export async function prepare(context, call, stage) {
 					}
 				return data;
 			});
+			const fingerprints = new Map(
+				pageRows.map((row, i) => [row, response.changes[i].digest]),
+			);
 			const rows = pageRows.filter((row) => {
 				if (resource === "items") items.add(row.item_code);
 				if (resource === "customers") customers.add(row.name);
@@ -264,14 +398,14 @@ export async function prepare(context, call, stage) {
 				requireData(rows.length === 1, "Missing payment settings.");
 			count += rows.length;
 			const next = response.has_more
-				? offsetResources.has(resource)
+				? local || offsetResources.has(resource)
 					? response.next_offset
 					: pageRows.at(-1)?.[cursorFields[resource]]
 				: null;
 			if (response.has_more) {
 				requireData(
 					!seen.has(next) &&
-						(offsetResources.has(resource)
+						(local || offsetResources.has(resource)
 							? Number.isSafeInteger(next) && next > (cursor ?? 0)
 							: text(next)),
 					"Pagination stalled for " + resource + ".",
@@ -284,6 +418,15 @@ export async function prepare(context, call, stage) {
 			)
 				watermark = response.next_watermark;
 			await stage({
+				...(response.delta_version === 1
+					? {
+							digests: rows.map((r) => fingerprints.get(r)),
+							pageDigest:
+								rows.length === pageRows.length
+									? response.page_digest
+									: undefined,
+						}
+					: {}),
 				resource,
 				page,
 				rows,

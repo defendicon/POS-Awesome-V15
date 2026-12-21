@@ -1,8 +1,16 @@
-const { BrowserWindow, session } = require("electron");
+const { BrowserWindow, session, safeStorage, app } = require("electron");
 const { createHash } = require("node:crypto");
 const { siteOrigin, transport } = require("./transport.cjs");
 
-async function login(parent, input) {
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const savedFile = () => path.join(app.getPath("userData"), "pos-session.bin");
+async function forget() {
+	await fs.rm(savedFile(), { force: true });
+	await fs.rm(savedFile() + ".tmp", { force: true });
+}
+
+async function login(parent, input, resumeUser) {
 	const site = siteOrigin(input);
 	const id = createHash("sha256").update(site).digest("hex");
 	const partition = session.fromPartition("persist:pos-erp-" + id, {
@@ -22,23 +30,6 @@ async function login(parent, input) {
 		});
 	});
 	const call = transport(site, (url, opts) => partition.fetch(url, opts));
-	const win = new BrowserWindow({
-		parent,
-		modal: true,
-		width: 840,
-		height: 760,
-		autoHideMenuBar: true,
-		webPreferences: {
-			session: partition,
-			sandbox: true,
-			contextIsolation: true,
-			nodeIntegration: false,
-		},
-	});
-	win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-	win.webContents.on("will-navigate", (event, url) => {
-		if (new URL(url).origin !== site) event.preventDefault();
-	});
 	const previews = new Set();
 	async function official({ erp, printFormat, letterHead, invoice }) {
 		const url = new URL("/printview", site);
@@ -88,7 +79,72 @@ async function login(parent, input) {
 		await partition.clearCache();
 		await partition.closeAllConnections();
 	};
+	async function remember(user) {
+		const [sid] = await partition.cookies.get({ url: site, name: "sid" });
+		if (!sid?.value || sid.value === "Guest")
+			throw Error("Invalid ERPNext session.");
+		const expires = Math.min(
+			(sid.expirationDate || Infinity) * 1000,
+			Date.now() + 30 * 86400000,
+		);
+		const cipher = await safeStorage.encryptStringAsync(
+			JSON.stringify({ site, user, expires, value: sid.value }),
+		);
+		const file = savedFile();
+		await fs.writeFile(file + ".tmp", cipher);
+		await fs.rename(file + ".tmp", file);
+	}
+	const handle = { site, call, clear, official, remember };
 	try {
+		if (resumeUser) {
+			let saved;
+			try {
+				const bytes = await fs.readFile(savedFile());
+				saved = JSON.parse(
+					(await safeStorage.decryptStringAsync(bytes)).result,
+				);
+			} catch (error) {
+				if (error.code === "ENOENT") return null;
+				throw Error(
+					"Windows protected session unavailable. Sign in again.",
+				);
+			}
+			if (
+				saved.site !== site ||
+				saved.user !== resumeUser ||
+				!saved.value ||
+				!Number.isFinite(saved.expires) ||
+				saved.expires <= Date.now()
+			)
+				return null;
+			await partition.cookies.set({
+				url: site,
+				name: "sid",
+				value: saved.value,
+				secure: true,
+				httpOnly: true,
+				path: "/",
+			});
+			return handle;
+		}
+		const win = new BrowserWindow({
+			parent,
+			modal: true,
+			width: 840,
+			height: 760,
+			autoHideMenuBar: true,
+			webPreferences: {
+				session: partition,
+				sandbox: true,
+				contextIsolation: true,
+				nodeIntegration: false,
+			},
+		});
+		win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+		win.webContents.on("will-navigate", (event, url) => {
+			if (new URL(url).origin !== site) event.preventDefault();
+		});
+
 		await new Promise((resolve, reject) => {
 			let finished = false,
 				checking = false;
@@ -134,10 +190,10 @@ async function login(parent, input) {
 					);
 			});
 		});
-		return { site, call, clear, official };
+		return handle;
 	} catch (error) {
 		await clear();
 		throw error;
 	}
 }
-module.exports = { login };
+module.exports = { login, forget };

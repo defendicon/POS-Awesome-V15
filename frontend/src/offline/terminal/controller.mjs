@@ -54,13 +54,16 @@ export function terminal({
 	store,
 	checkout,
 	registerFor,
+	restore,
+	forget,
 	createReplay,
 	login,
 	progress = () => {},
 	now = Date.now,
 	generate = () => crypto.randomUUID(),
 }) {
-	let replay = null,
+	let resuming = false,
+		replay = null,
 		refreshing = false,
 		delivering = false,
 		preparedSession = null;
@@ -89,6 +92,56 @@ export function terminal({
 			now,
 			generate,
 		});
+	}
+	async function verifySession(current, source, ticket, silent) {
+		const { meta, id } = current;
+		const check = () => {
+			stillCurrent(ticket);
+			view(current);
+		};
+		const selected = await currentContext(source.site, source.call);
+		check();
+		if (
+			selected.user !== meta.user ||
+			selected.opening !== meta.opening ||
+			JSON.stringify(selected.profile) !== JSON.stringify(meta.profile)
+		)
+			throw Error(
+				"Profile, user or shift changed. Sign in and prepare again.",
+			);
+		const assignment = (await store.inventory()).assignment;
+		check();
+		if (
+			assignment?.state === "native" &&
+			meta.bootstrap?.checkout?.terminal_version >= 11
+		) {
+			const owner = await source.call("handover");
+			check();
+			if (
+				owner.state !== "Native" ||
+				owner.marker !== assignment.marker ||
+				owner.profile !== meta.profile.name ||
+				owner.user !== meta.user ||
+				owner.opening !== meta.opening
+			) {
+				await store.guard(id, {
+					revoked: true,
+					last: now(),
+				});
+				throw Error(
+					"Access denied. This terminal was retired. Preserve the database for reconciliation.",
+				);
+			}
+		}
+		if (
+			!silent &&
+			assignment?.state === "native" &&
+			assignment.scope === scopeOf(meta)
+		)
+			await source.remember?.(meta.user);
+		check();
+		session = source;
+		bind(current, source, assignment, ticket);
 	}
 	async function remote(current, ticket) {
 		const source = session;
@@ -161,6 +214,13 @@ export function terminal({
 					check();
 					await store.stage(id, page);
 				},
+				async (resource, index) => {
+					check();
+					return index < current.meta.pages[resource]
+						? store.page(current.id, resource, index)
+						: null;
+				},
+				current.meta,
 			);
 			check();
 			if (
@@ -190,7 +250,12 @@ export function terminal({
 				access.id = id;
 				const published = { id, meta, guard: {} };
 				bind(published, source, assignment, ticket);
-				return { state: "updated", info: view(published) };
+				return {
+					state: "updated",
+					info: view(published),
+					downloaded: meta.downloaded,
+					incremental: meta.incremental,
+				};
 			} finally {
 				busy = false;
 			}
@@ -253,6 +318,63 @@ export function terminal({
 		if (action === "lock") {
 			await lock();
 			return status();
+		}
+		if (action === "forgetSession") {
+			if (resuming) throw Error("Another terminal operation is running.");
+			await lock();
+			await forget?.();
+			return status();
+		}
+		if (action === "resumeSession") {
+			if (replay) return { connected: true };
+			if (busy || resuming)
+				throw Error("Another terminal operation is running.");
+			if (!restore || !access?.token) return { connected: false };
+			resuming = true;
+			const ticket = revision;
+			let source;
+			try {
+				const current = await store.active();
+				stillCurrent(ticket);
+				view(current);
+				const { assignment } = await store.inventory();
+				if (
+					assignment?.state !== "native" ||
+					assignment.scope !== scopeOf(current.meta)
+				)
+					return { connected: false };
+				stillCurrent(ticket);
+				source = await restore(current.meta.site, current.meta.user);
+				if (!source) return { connected: false };
+				stillCurrent(ticket);
+				await verifySession(current, source, ticket, true);
+				return { connected: true };
+			} catch (error) {
+				await source?.clear();
+				if (
+					revision === ticket &&
+					/Invalid ERPNext session|Access denied/.test(error.message)
+				)
+					await forget?.();
+				if (
+					revision === ticket &&
+					/retired|Profile,|Open a POS/.test(error.message)
+				) {
+					const old = await store.active();
+					stillCurrent(ticket);
+					if (old && old.id === access?.id)
+						await store.guard(old.id, {
+							revoked: true,
+							last: now(),
+						});
+					stillCurrent(ticket);
+					await lock();
+					throw Error("Terminal locked. Check the original opening.");
+				}
+				throw error;
+			} finally {
+				resuming = false;
+			}
 		}
 		if (action === "refresh") {
 			const activeSession = session;
@@ -356,7 +478,8 @@ export function terminal({
 				delivering = false;
 			}
 		}
-		if (busy) throw Error("Another terminal operation is running.");
+		if (busy || (resuming && ["login", "connect"].includes(action)))
+			throw Error("Another terminal operation is running.");
 		busy = true;
 		try {
 			if (action === "status") return await status();
@@ -442,6 +565,7 @@ export function terminal({
 					generate,
 					now,
 				});
+				await forget?.();
 				await lock();
 				return { backup };
 			}
@@ -521,6 +645,8 @@ export function terminal({
 						data?.direct &&
 						data?.hybrid === true
 					) {
+						await source.remember?.(meta.user);
+						stillCurrent(ticket);
 						context = null;
 						preparedSession = { id, until: now() + 120000 };
 						const held = session;
@@ -645,44 +771,7 @@ export function terminal({
 				if (replay) return { connected: true };
 				const source = await login(meta.site);
 				try {
-					const selected = await currentContext(
-						source.site,
-						source.call,
-					);
-					check();
-					if (
-						selected.user !== meta.user ||
-						selected.opening !== meta.opening ||
-						JSON.stringify(selected.profile) !==
-							JSON.stringify(meta.profile)
-					)
-						throw Error(
-							"Profile, user or shift changed. Sign in and prepare again.",
-						);
-					const assignment = (await store.inventory()).assignment;
-					check();
-					if (
-						assignment?.state === "native" &&
-						meta.bootstrap?.checkout?.terminal_version >= 11
-					) {
-						const owner = await source.call("handover");
-						check();
-						if (
-							owner.state !== "Native" ||
-							owner.marker !== assignment.marker ||
-							owner.opening !== meta.opening
-						) {
-							await store.guard(id, {
-								revoked: true,
-								last: now(),
-							});
-							throw Error(
-								"Access denied. This terminal was retired. Preserve the database for reconciliation.",
-							);
-						}
-					}
-					session = source;
-					bind(current, source, assignment, ticket);
+					await verifySession(current, source, ticket, false);
 					return { connected: true };
 				} catch (error) {
 					await source.clear();

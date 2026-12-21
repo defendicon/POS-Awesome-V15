@@ -53,6 +53,51 @@ class TestCutover(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.api.shift_report("O", self.key, report)
 
+    def test_delta_compares_contents_and_omits_deleted_rows(self):
+        spec = importlib.util.spec_from_file_location("delta", Path(__file__).parent / "offline_sync" / "terminal_delta.py")
+        delta = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"frappe": self.frappe}):
+            spec.loader.exec_module(delta)
+        initial = {"changes": [{"key": k, "data": {"qty": 5}} for k in ("A", "B", "C")]}
+        full = delta.compact_page(initial, [])
+        known = [r["digest"] for r in full["changes"]]
+        self.assertEqual(delta.compact_page(initial, [], full["page_digest"])["changes"], [])
+        current = {"changes": [initial["changes"][1], {"key": "C", "data": {"qty": 6}}]}
+        self.assertTrue(delta.compact_page(current, [], full["page_digest"])["compare_rows"])
+        updated = delta.compact_page(current, known)["changes"]
+        self.assertEqual(updated[0], {"digest": known[1]})
+        self.assertEqual(updated[1]["data"], {"qty": 6})
+        self.assertEqual(len(updated), 2)
+
+    def test_catalog_page_uses_server_profile_and_rejects_scope_changes(self):
+        from unittest.mock import Mock
+        package = "posawesome.posawesome.api."
+        path = package + "offline_sync."
+        spec = importlib.util.spec_from_file_location(path + "terminal_delta", Path(__file__).parent / "offline_sync" / "terminal_delta.py")
+        delta = importlib.util.module_from_spec(spec)
+        shift = types.SimpleNamespace(name="OPEN", pos_profile="Shop", company="Co")
+        get = Mock(return_value={"changes": []})
+        modules = {"frappe": self.frappe, package+"terminal_cutover": self.api,
+                   package+"shifts": types.SimpleNamespace(_open_vouchers=lambda user: [shift]),
+                   package+"pos_access": types.SimpleNamespace(get_authenticated_pos_user=lambda: "t",
+                       get_authorized_pos_profile=lambda *a, **kw: {"selling_price_list":"Retail","customer":"C"})}
+        for module, method in (("items","sync_items"), ("customers","sync_customers"),
+                               ("item_prices","sync_item_prices"), ("stock","sync_stock"),
+                               ("payment_methods","sync_payment_method_currencies"),
+                               ("pricing_rules","sync_pricing_rules"), ("currencies","sync_currency_scope")):
+            modules[path+module] = types.SimpleNamespace(**{method:get})
+        with patch.dict(sys.modules, modules):
+            spec.loader.exec_module(delta)
+            params = {"pos_profile":"Shop", "price_list":"Other", "customer":"Other", "limit":9000}
+            with self.assertRaises(PermissionError):
+                delta.page("Other", "items", params, [])
+            with self.assertRaises(PermissionError):
+                delta.page("OPEN", "items", {"pos_profile":"Other"}, [])
+            get.assert_not_called()
+            delta.page("OPEN", "items", params, [])
+            get.assert_called_once_with(pos_profile="Shop", schema_version=None, limit=200,
+                                        price_list="Retail", customer="C", include_checkout=1)
+
     def test_live_lookup_checks_assignment_profile_and_public_fields(self):
         from unittest.mock import Mock
         self.api._context = lambda: types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co")

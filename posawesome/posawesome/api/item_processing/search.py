@@ -921,6 +921,7 @@ def _execute_item_search(
     include_description: bool,
     include_image: bool,
     item_groups: Optional[Sequence[str]],
+    candidate_codes=None,
 ) -> List[Dict[str, Any]]:
     """Orchestrate the helpers responsible for executing the search query."""
 
@@ -943,6 +944,8 @@ def _execute_item_search(
         item_groups,
     )
 
+    if candidate_codes is not None:
+        plan.filters["item_code"] = ["in", candidate_codes]
     return _run_item_query(pos_profile, price_list, customer, plan)
 
 
@@ -966,7 +969,7 @@ def _normalize_profile_context(pos_profile) -> ProfileContext:
     )
 
 
-def _prepare_item_groups(profile_name: Optional[str], item_groups) -> ItemGroupContext:
+def _prepare_item_groups(profile_name: Optional[str], item_groups, fresh=False) -> ItemGroupContext:
     """Normalise incoming item group filters and expand group hierarchies."""
 
     groups: List[str]
@@ -981,12 +984,23 @@ def _prepare_item_groups(profile_name: Optional[str], item_groups) -> ItemGroupC
         groups = []
 
     if not groups and profile_name:
-        groups = get_item_groups(profile_name)
+        # Only terminal snapshots bypass the worker-local group cache.
+        loader = getattr(get_item_groups, "__wrapped__", get_item_groups) if fresh else get_item_groups
+        groups = loader(profile_name)
 
     groups = expand_item_groups(groups or [])
     groups_tuple = tuple(sorted(groups)) if groups else tuple()
 
     return ItemGroupContext(groups=groups, groups_tuple=groups_tuple)
+
+
+def terminal_items(profile_json, codes):
+    ctx = _normalize_profile_context(profile_json)
+    return _execute_item_search(
+        ctx.pos_profile_json, ctx.pos_profile.get("selling_price_list"), "", "",
+        ctx.pos_profile.get("customer"), len(codes), None, None, "", None, False,
+        False, _prepare_item_groups(ctx.profile_name, None, fresh=True).groups, candidate_codes=codes,
+    )
 
 
 @frappe.whitelist()
@@ -1007,7 +1021,9 @@ def get_items(
 ):
     started_at = time.perf_counter()
     profile_ctx = _normalize_profile_context(pos_profile)
-    groups_ctx = _prepare_item_groups(profile_ctx.profile_name, item_groups)
+    groups_ctx = _prepare_item_groups(
+        profile_ctx.profile_name, item_groups, fresh=profile_ctx.pos_profile.get("_terminal_fresh_groups")
+    )
 
     @redis_cache(ttl=profile_ctx.cache_ttl or 300)
     def __get_items(

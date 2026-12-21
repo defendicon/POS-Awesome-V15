@@ -1,6 +1,6 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.12.0
+## Release decision for 0.14.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
@@ -8,14 +8,47 @@ The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recov
 
 ## Online and offline operation
 
-Use the matching app and ERPNext server revision. The Windows host connects to ERPNext over HTTPS. It never connects to the server database. No schema change is needed from 0.11.0.
+Use the matching app and ERPNext server revision. The Windows host connects to ERPNext over HTTPS. It never connects to the server database. The Windows SQLite schema is unchanged. The optional MariaDB journal requires one server setup per site.
 
-- After direct activation, unlock with the prepared PIN within two minutes to reuse the setup session for automatic sync. Locking, closing the application or session expiry requires signing in again for server access. A valid offline PIN remains sufficient for local billing within the prepared profile's limits. The timer does not run when the application is closed.
+- Sign in once after upgrading and enable automatic sync for the assigned opening. Direct activation also remembers the validated ERPNext session. On lock or restart, use the prepared cashier PIN. Once online the host checks the saved site, user, profile and opening ownership before it resumes posting. Local billing works within the existing PIN and cache limits while offline. No sync runs while locked or closed.
+- Windows protects the session in `pos-session.bin` in the application data folder. The app does not store the ERPNext password. The local copy lasts up to 30 days, subject to earlier cookie expiry, ERPNext logout or revocation. It belongs to the same Windows account and machine. Treat it as sensitive and exclude it from transferable backups. **Menu → Forget ERPNext sign-in and lock** removes the local copy. Release also removes it. Use ERPNext to revoke a lost device's server session.
 - With an authenticated session, checkout saves to SQLite first, then tries to send the sale. Pending work retries on reconnect, focus and the periodic timer. A request in review needs reconciliation. The exchange pair keeps its dedicated endpoint and identity.
-- The app checks whether to refresh the catalog every 12–15 seconds. A complete refresh is due every ten minutes, after connecting or on network recovery. Select **Refresh now** for an earlier refresh. Changes to the register during download, active or parked carts and pending invoices defer publication. An active local cashier shift alone does not prevent refresh.
+- The app checks whether to refresh the catalog every 12–15 seconds. A catalog comparison is due every ten minutes, after connecting or on network recovery. Select **Refresh now** for an earlier refresh. Changes to the register during download, active or parked carts and pending invoices defer publication. An active local cashier shift alone does not prevent refresh.
 - Existing SQLite pages remain usable while the next catalog downloads. Only a complete snapshot for the original user, opening, company and profile may replace them. The footer shows the last successful save time. Failed network refreshes retry after about a minute. Re-prepare if the profile, opening or access changes. A refresh does not extend the unlocked session.
 - Under Items or Customers enter a query and select **Check ERPNext**. A read-only preview shows up to 20 matches, including warehouse stock for items. Server stock can differ from local availability due to pending transactions. Use **Refresh now** before selling a newly added item or using a new customer. Prices, taxes and payment options use the same complete local snapshot for every line.
-- For large sites measure server load and transfer time. This release refreshes all prepared pages including prices, stock and profile settings. It does not implement a streaming change feed.
+- The initial preparation and first refresh after enabling the journal establish a baseline. Later refreshes read a checkpoint and fetch only affected records and their dependencies. **Changes synced · 0 rows downloaded** means the journal path ran without downloading any catalog rows. **Catalog updated** indicates baseline or compatibility mode.
+- The server still checks opening, POS Profile, configuration, promotions and cashier grants. Local staging rebuilds SQLite pages from saved and changed rows. The cursor and staged pages become active together. Payment mapping or currency changes refresh their respective resources. Moving a customer or item back into scope can reload related prices. Changes to hierarchy or price-list scope, a new journal, more than 256 missed batches or over 2,000 related prices in a page require a baseline. Version 13 or missing triggers use page comparison. Earlier servers use full preparation.
+
+### Enable changed-record sync on a disposable MariaDB site
+
+Deploy the matching server code including the new Python modules. Back up the site and use a maintenance window. Run from the bench directory after replacing SITE. The installer needs MariaDB table and trigger privileges. It is opt-in because triggers add a small journal insert to affected ERP writes across the site.
+
+```sh
+bench --site SITE migrate
+bench build --app posawesome
+bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.install
+bench restart
+bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.installed
+```
+
+Check that the last command returns true. Install Windows 0.14.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
+
+The site-local `posa_terminal_changes` table holds keys and dependencies, including customer identifiers. Protect it like other site data. Triggers run in the source transaction, including direct Bin updates. An hourly scheduler job drains pending events when tills are idle. Monitor scheduler health and disk space. A missing journal table with triggers still active can block ERP writes. Always remove triggers before dropping the table. Truncation, backup restores and changes outside tracked tables can bypass tracking. After a restore or bulk table replacement, recreate the journal with uninstall then install and refresh each till.
+
+To disable tracking during maintenance, run `bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.uninstall` before rolling back the code. This drops the POS sync triggers and journal only. Keep SQLite, queued invoices and the opening intact. The next refresh uses the compatibility path.
+
+### Implementation map for 0.14.0
+
+- `terminal_journal.py` and `hooks.py` manage MariaDB triggers, retention and cleanup. `terminal_changes.py`, `terminal_delta.py` and `bootstrap.py` provide authenticated windows, shared opening checks and protocol negotiation.
+- `customers.py`, `item_processing/search.py`, `offline_sync/items.py` and `offline_sync/stock.py` share the existing profile filters, projections, units, tax flags and stock aggregation.
+- `changes.mjs`, `prepare.mjs` and `controller.mjs` merge and publish the new generation through the host-neutral storage interface. `transport.cjs` exposes the two POST requests. `CashSale.vue` shows the active path.
+- Desktop package manifests, `verify-windows-offline.mjs`, `prepared.cjs`, `terminal.test.cjs`, `test_terminal_changes.py` and `test_offline_sync_bootstrap.py` cover packaging, protocol and regression checks.
+
+### Test session recovery and changes
+
+1. Lock and reopen with the same PIN, then exit and restart. Confirm automatic sync resumes without a login prompt. Revoke the test session in ERPNext and confirm a new sign-in is required for online work. Forget the account from Menu and confirm PIN-only local use still works.
+2. Run two unchanged refreshes and check the downloaded count. Change one stock balance, add a customer and disable another. Check that only the affected rows are downloaded and the disabled customer disappears. Compare rates, UOMs and stock with web POS before posting.
+3. Confirm the old terminal cannot upload after a shift transfer. Never copy the session file to another installation.
 
 ### Test a network interruption
 
@@ -23,7 +56,7 @@ On a disposable site change one item and one permitted customer. Verify direct r
 
 ## Windows sales screen
 
-Use the same Windows account for upgrades. Close the app and back up its complete data folder before installing. Resolve pending work and drafts before upgrading. Deploy the matching server revision and restart bench before preparation. Sign in again and prepare a fresh snapshot with checkout version 12. Keep the same user, profile and opening. Do not repeat a completed handover. Never downgrade with pending work.
+Use the same Windows account for upgrades. Close the app and back up its complete data folder before installing. Resolve pending work and drafts before upgrading. Deploy the matching server revision and restart bench before preparation. Sign in again and prepare a fresh snapshot with checkout version 13. Keep the same user, profile and opening. Do not repeat a completed handover. Never downgrade with pending work.
 
 After activation, use **Unlock offline** with a prepared cashier PIN. Lock first if the setup screen remains open. If the **Billing is disabled** banner appears, check the opening and complete the online handover below. Automatic sync and activation are separate. Do not resume the browser till during a Windows sale.
 
@@ -55,7 +88,7 @@ After activation, use **Unlock offline** with a prepared cashier PIN. Lock first
 - Try a recursive Give Product offer with an offset of one and an interval of three. Eight qualifying stock units with rounding down should grant two gifts for a base gift quantity of one. Fractional gifts, replacements and unsupported combinations require web review.
 - For an offline exchange use an eligible, fully cash-paid Sales Invoice already synced from this cashier and opening. Use the same customer and currency. Test positive difference, even exchange and credit. The original must have no previous return, tracked product, order, free item or header discount. Do not pay cash for excess credit. Check pending receipt and stock reservations, interrupt sync and retry with the same ID. Confirm both invoices and the allocation in ERPNext.
 
-## Checks for the 0.12.0 test site
+## Checks for the 0.13.0 test site
 
 - Compare one known item with web POS, then apply a below-cost discount. A list price alone does not authorize a sale. Verify the configured missing-cost, warning and blocking policies. Never disable the policy to make checkout pass.
 - Compare Sales Invoice and POS Invoice profiles separately. Test fractional stock, whole units, one valid batch per item and matching unique serial numbers. Check expiry, stock reservations and rejection of duplicate serials. Use web POS for split batches, batch price overrides and unsupported promotions.
@@ -68,6 +101,10 @@ After activation, use **Unlock offline** with a prepared cashier PIN. Lock first
 - For exchange, build the replacement for the same customer and select the original in submitted history. Verify the cash difference or remaining customer credit before preparing. Preparation locks the cart. Select **Save offline exchange** to persist both documents together. Sign in for sync when online. On interruption reopen the same cashier session and recover the same request. Verify one credit note, one replacement and the allocation in ERPNext. If rejected, stop and reconcile with an administrator. Never clear the database or create a second request.
 
 ### Implementation map
+
+- `desktop-pilot/auth.cjs` protects the session and restores it to the site partition. `terminal.cjs` and `transport.cjs` expose the named session and catalog operations. The package and lockfile identify 0.13.0.
+- `controller.mjs` validates resumed sessions and passes the old catalog to `prepare.mjs` for row reuse. `terminalHost.ts` and `CashSale.vue` handle reconnection, forgetting the local session and download counts. Other hosts supply their own protected session storage.
+- `offline_sync/bootstrap.py` enables the new protocol and `terminal_delta.py` compares authorized records. The bootstrap and cutover Python tests, `terminal.test.cjs` and `prepared.cjs` cover scope, references, interruption, restart and release.
 
 - The shared terminal controller schedules safe snapshot publication and verifies ownership. TerminalHost declares the operations for desktop and future mobile adapters. TerminalPanel requests the short session handoff. CashSale coordinates retries and PosCatalog separates live previews from local results.
 - Desktop terminal and transport allow only the named host operations and authenticated requests. Vault separates open carts from shift records. The server's terminal_cutover lookup uses the assigned profile, item search, stock service and customer permissions.

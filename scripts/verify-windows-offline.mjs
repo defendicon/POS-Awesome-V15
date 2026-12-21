@@ -69,6 +69,7 @@ export async function verifyOffline(signed) {
 	files.set("preview.mjs", join(src, "platform", "preview.mjs"));
 	for (const part of [
 		"access",
+		"changes",
 		"controller",
 		"grant",
 		"handover",

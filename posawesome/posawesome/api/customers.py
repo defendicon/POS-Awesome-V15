@@ -331,6 +331,29 @@ def get_customer_balance(customer, company=None):
         return {"balance": None, "customer_name": None, "currency": None}
 
 
+def customer_rows(filters, limit, offset=None, start_after=None):
+    return frappe.get_all(
+        "Customer",
+        filters=filters,
+        fields=[
+            "name",
+            "modified",
+            "mobile_no",
+            "email_id",
+            "tax_id",
+            "customer_name",
+            "loyalty_program",
+            "default_price_list",
+            "customer_group",
+            "territory",
+            "primary_address",
+        ],
+        order_by="name",
+        limit_start=None if start_after else offset,
+        limit_page_length=limit,
+    )
+
+
 @frappe.whitelist()
 def get_customer_names(pos_profile, limit=None, offset=None, start_after=None, modified_after=None):
     _pos_profile = json.loads(pos_profile)
@@ -360,27 +383,7 @@ def get_customer_names(pos_profile, limit=None, offset=None, start_after=None, m
         if start_after:
             filters["name"] = [">", start_after]
 
-        customers = frappe.get_all(
-            "Customer",
-            filters=filters,
-            fields=[
-                "name",
-                "modified",
-                "mobile_no",
-                "email_id",
-                "tax_id",
-                "customer_name",
-                "loyalty_program",
-                "default_price_list",
-                "customer_group",
-                "territory",
-                "primary_address",
-            ],
-            order_by="name",
-            limit_start=None if start_after else offset,
-            limit_page_length=limit,
-        )
-        return customers
+        return customer_rows(filters, limit, offset, start_after)
 
     if _pos_profile.get("posa_use_server_cache") and not (limit or offset or start_after or modified_after):
         return __get_customer_names(pos_profile, limit, offset, start_after, modified_after)

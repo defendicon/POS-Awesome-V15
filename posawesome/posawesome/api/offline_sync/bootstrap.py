@@ -172,7 +172,7 @@ def _checkout_settings(profile):
     validity, days = _get_return_validity_settings(profile.get("name"))
     promotions = _terminal_promotions(profile, get_offers(profile.get("name")))
     return {
-        "terminal_version": 12,
+        "terminal_version": 14,
         "return_days": days if validity else None,
         "promotions": promotions,
         "offers": [{"name": o["name"], "title": o["title"] or o["name"]}

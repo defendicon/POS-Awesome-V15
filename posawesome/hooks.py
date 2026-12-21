@@ -75,7 +75,7 @@ doctype_js = {
 # before_install = "posawesome.install.before_install"
 after_install = "posawesome.patches.restore_erpnext_sales_invoice_reference.execute"
 before_migrate = "posawesome.patches.restore_erpnext_sales_invoice_reference.execute"
-# before_uninstall = "posawesome.uninstall.before_uninstall"
+before_uninstall = "posawesome.posawesome.api.offline_sync.terminal_journal.before_uninstall"
 after_uninstall = "posawesome.uninstall.after_uninstall"
 # NOTE: these migrations are registered one-shot in patches.txt and must NOT
 # also run on every `bench migrate`. Running them via after_migrate re-rewrote
@@ -174,6 +174,8 @@ doc_events = {
 
 # Scheduled Tasks
 # ---------------
+
+scheduler_events = {"hourly": ["posawesome.posawesome.api.offline_sync.terminal_journal.maintain"]}
 
 # scheduler_events = {
 # 	"all": [

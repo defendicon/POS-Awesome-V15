@@ -33,7 +33,7 @@ def _resolve_warehouses(profile):
     return [warehouse]
 
 
-def _collect_stock_rows(profile, watermark, start_after, limit):
+def _collect_stock_rows(profile, watermark, start_after, limit, codes=None):
     warehouses = _resolve_warehouses(profile)
     if not warehouses:
         return []
@@ -45,6 +45,8 @@ def _collect_stock_rows(profile, watermark, start_after, limit):
         .select(bins.item_code, Max(bins.modified).as_("modified"))
         .where(bins.warehouse.isin(warehouses))
     )
+    if codes is not None:
+        query = query.where(bins.item_code.isin(codes))
     if watermark:
         query = query.where(bins.modified > watermark)
     if start_after:
@@ -53,28 +55,7 @@ def _collect_stock_rows(profile, watermark, start_after, limit):
     return query.groupby(bins.item_code).orderby(bins.item_code).limit(limit).run(as_dict=True)
 
 
-@frappe.whitelist()
-def sync_stock(
-    pos_profile=None,
-    watermark=None,
-    start_after=None,
-    limit=200,
-    schema_version=None,
-):
-    if schema_version and schema_version != SYNC_SCHEMA_VERSION:
-        return _build_response(full_resync_required=True)
-
-    profile = _resolve_profile(pos_profile)
-    if not profile:
-        frappe.throw("pos_profile is required")
-
-    resolved_limit = _coerce_limit(limit)
-    fetch_limit = resolved_limit + 1
-    warehouse = profile.get("warehouse")
-    rows = _collect_stock_rows(profile, watermark, start_after, fetch_limit)
-    has_more = len(rows) > resolved_limit
-    rows = rows[:resolved_limit]
-
+def stock_changes(rows, warehouse):
     stock_rows = [
         {
             "item_code": row.get("item_code"),
@@ -102,6 +83,32 @@ def sync_stock(
             }
         )
 
+    return changes
+
+
+@frappe.whitelist()
+def sync_stock(
+    pos_profile=None,
+    watermark=None,
+    start_after=None,
+    limit=200,
+    schema_version=None,
+):
+    if schema_version and schema_version != SYNC_SCHEMA_VERSION:
+        return _build_response(full_resync_required=True)
+
+    profile = _resolve_profile(pos_profile)
+    if not profile:
+        frappe.throw("pos_profile is required")
+
+    resolved_limit = _coerce_limit(limit)
+    fetch_limit = resolved_limit + 1
+    warehouse = profile.get("warehouse")
+    rows = _collect_stock_rows(profile, watermark, start_after, fetch_limit)
+    has_more = len(rows) > resolved_limit
+    rows = rows[:resolved_limit]
+
+    changes = stock_changes(rows, warehouse)
     next_watermark = _max_timestamp(
         watermark,
         [row.get("modified") for row in rows],

@@ -139,11 +139,21 @@ async function refreshCatalog(force = false) {
 		const result = await props.host.request("refresh");
 		if (closed) return;
 		if (result.error) throw Error(result.error);
-		const snapshot = result.value as { state: string; info?: Prepared };
+		const snapshot = result.value as {
+			state: string;
+			info?: Prepared;
+			downloaded?: number;
+			incremental?: boolean;
+		};
 		if (snapshot?.state === "updated" && snapshot.info) {
 			refreshed.value = snapshot.info;
 			nextRefresh = Date.now() + 600000;
-			catalogStatus.value = "Catalog updated";
+			catalogStatus.value =
+				snapshot.downloaded === undefined
+					? "Catalog updated"
+					: (snapshot.incremental ? "Changes synced · " : "Catalog updated · ") +
+						snapshot.downloaded +
+						" rows downloaded";
 			if (!busy.value && !state.value.lines.length && !payment.value) await send({ op: "read" });
 		} else catalogStatus.value = "Catalog refresh deferred";
 	} catch (error) {
@@ -165,6 +175,47 @@ const connected = ref(!!props.info?.connected),
 	syncText = ref(""),
 	receipt = ref<any>();
 let timer: ReturnType<typeof setInterval>;
+const restoring = ref(false);
+let retrySession = true;
+async function restoreSession() {
+	if (
+		!online.value ||
+		closed ||
+		busy.value ||
+		connected.value ||
+		restoring.value ||
+		!retrySession ||
+		!state.value?.enabled
+	)
+		return;
+	restoring.value = true;
+	try {
+		const result = await props.host.request("resumeSession");
+		if (closed) return;
+		if (result.error) throw Error(result.error);
+		connected.value = !!(result.value as { connected?: boolean })?.connected;
+		retrySession = false;
+		if (connected.value) {
+			nextRefresh = 0;
+			syncText.value = "Automatic sync enabled";
+			await sync(true);
+		}
+	} catch (error) {
+		if (/Terminal locked|retired/.test(String(error))) emit("lock");
+		retrySession = /unreachable|HTTP 5|connection|Another terminal/.test(String(error));
+		syncText.value = retrySession ? "Using SQLite · reconnecting" : "Sign in to resume sync.";
+	} finally {
+		restoring.value = false;
+	}
+}
+async function forgetSession() {
+	const response = await props.host.request("forgetSession");
+	if (response.error) {
+		syncText.value = response.error;
+		return;
+	}
+	emit("lock");
+}
 async function connect() {
 	if (busy.value || closed) return;
 	busy.value = true;
@@ -218,7 +269,8 @@ async function sync(resume = false, id?: string) {
 	if (!state.value?.pending.length && !state.value?.shift?.pending) void refreshCatalog();
 }
 function resume() {
-	void sync(true);
+	if (!connected.value) void restoreSession();
+	else void sync(true);
 }
 const copy = ref<HTMLElement>(),
 	printers = ref<string[]>([]),
@@ -447,11 +499,14 @@ onMounted(() => {
 		if (connected.value) {
 			syncText.value = "Automatic sync enabled";
 			void sync(true);
-		}
+		} else void restoreSession();
 	});
 	window.addEventListener("online", resume);
 	window.addEventListener("focus", resume);
-	timer = setInterval(() => void sync(), 12000 + Math.random() * 3000);
+	timer = setInterval(
+		() => (connected.value ? void sync() : void restoreSession()),
+		12000 + Math.random() * 3000,
+	);
 });
 onUnmounted(() => {
 	closed = true;
@@ -473,7 +528,7 @@ onUnmounted(() => {
 			>
 			<button
 				v-if="!connected"
-				:disabled="busy || (!state?.enabled && !state?.pending?.length)"
+				:disabled="busy || restoring || (!state?.enabled && !state?.pending?.length)"
 				@click="connect"
 			>
 				Sign in and enable automatic sync
@@ -500,6 +555,9 @@ onUnmounted(() => {
 			<details class="terminal-menu">
 				<summary>Menu <v-icon icon="mdi-menu-down" /></summary>
 				<div>
+					<button :disabled="busy || restoring || sending || fetching" @click="forgetSession">
+						Forget ERPNext sign-in and lock
+					</button>
 					<button :disabled="busy" @click="send({ op: 'read' })">Reload cart</button>
 					<button :disabled="busy || !state" @click="send({ op: 'backup' })">
 						Verify and back up

@@ -411,3 +411,178 @@ test("partial staging never replaces active data across restarts", (t) => {
 	assert.throws(() => s.page("g1", "items", 0));
 	s.close();
 });
+
+test("delta reuse, boundary shifts, edits, deletion and invalid references", async () => {
+	const {
+		deltaPage,
+	} = require("../../frontend/src/offline/terminal/prepare.mjs");
+	const a = "a".repeat(64),
+		b = "b".repeat(64),
+		c = "c".repeat(64);
+	const saved = async (_, i) =>
+		i === 0
+			? {
+					rows: [{ code: "A" }, { code: "B" }],
+					digests: [a, b],
+					pageDigest: "old",
+				}
+			: null;
+	const same = await deltaPage(
+		"items",
+		{},
+		0,
+		saved,
+		async (_, __, known, previous) => {
+			assert.deepEqual(known, []);
+			assert.equal(previous, "old");
+			return { unchanged: true, page_digest: "old", delta_version: 1 };
+		},
+	);
+	assert.equal(same.downloaded, 0);
+	assert.equal(same.changes.length, 2);
+	const updated = await deltaPage(
+		"items",
+		{},
+		0,
+		saved,
+		async (_, __, known, previous) => {
+			if (previous) return { compare_rows: true };
+			assert.deepEqual(known, [a, b]);
+			return {
+				delta_version: 1,
+				changes: [
+					{ digest: b },
+					{ digest: c, key: "C", data: { code: "C" } },
+				],
+			};
+		},
+	);
+	assert.equal(updated.downloaded, 1);
+	assert.deepEqual(
+		updated.changes.map((r) => r.data.code),
+		["B", "C"],
+	);
+	await assert.rejects(
+		deltaPage("items", {}, 1, saved, async () => ({
+			delta_version: 1,
+			changes: [{ digest: c }],
+		})),
+		/Missing saved/,
+	);
+});
+
+test("journal sync skips catalog pages, handles removals, pagination and retry", async () => {
+	const pages = {},
+		base = fixtures();
+	const stage = async (page) => {
+		pages[page.resource + page.page] = page;
+	};
+	const prior = await prepare(context(), base, stage);
+	prior.checkpoint = { epoch: "db", batch: 1 };
+	let batch = 1,
+		fail = false,
+		calls = 0;
+	const baseline = { ...pages };
+	const read = async (r, i) => baseline[r + i];
+	const call = async (op, args, csrf) => {
+		if (op === "handover")
+			return {
+				opening: "Open1",
+				profile: "Main",
+				user,
+				csrf_token: "test",
+			};
+		if (op === "bootstrap") {
+			const reply = await base(op, args);
+			reply.changes[0].data.checkout = { terminal_version: 14 };
+			return reply;
+		}
+		if (op === "checkpoint") {
+			assert.equal(csrf, "test");
+			return { epoch: "db", batch, more: false };
+		}
+		if (op === "changes") {
+			calls++;
+			assert.equal(args.start, 1);
+			const blank = () => ({
+				customers: [],
+				items: [],
+				stock: [],
+				prices: [],
+				rules: [],
+			});
+			const patch = {
+				rows: blank(),
+				removed: blank(),
+				reload: [],
+				next: null,
+			};
+			if (args.position[0] === 1) {
+				patch.rows.stock.push({
+					warehouse: "WH",
+					actual_qty: 3,
+					item_code: "A",
+				});
+				patch.removed.customers.push(
+					require("node:crypto")
+						.createHash("sha256")
+						.update("C")
+						.digest("hex"),
+				);
+				patch.next = [2, 3];
+			} else {
+				if (fail) throw Error("interrupted");
+				patch.rows.customers = Array.from({ length: 202 }, (_, i) => ({
+					name: "C" + i,
+				}));
+			}
+			return patch;
+		}
+		assert.ok(["user", "opening", "cashiers", "terminal"].includes(op), op);
+		return base(op, args);
+	};
+	const refresh = () => prepare(context(), call, stage, read, prior);
+	assert.equal((await refresh()).downloaded, 0);
+	assert.equal(calls, 0);
+	batch = 2;
+	fail = true;
+	await assert.rejects(refresh(), /interrupted/);
+	assert.equal(prior.checkpoint.batch, 1);
+	fail = false;
+	const next = await refresh();
+	assert.equal(next.checkpoint.batch, 2);
+	assert.equal(next.counts.customers, 202);
+	assert.equal(next.pages.customers, 2);
+	assert.equal(pages.stock0.rows[0].actual_qty, 3);
+	assert.equal(next.counts.items, 2);
+	assert.equal(next.downloaded, 203);
+});
+test("stale journal, migration and incomplete patch cannot advance a local cursor", async () => {
+	const {
+		changeWindow,
+	} = require("../../frontend/src/offline/terminal/changes.mjs");
+	const saved = { checkpoint: { epoch: "db", batch: 1 } };
+	for (const head of [
+		{ epoch: "new", batch: 2, more: false },
+		{ epoch: "db", batch: 258, more: false },
+		{ fallback: true },
+	]) {
+		assert.equal(
+			(await changeWindow(async () => head, context(), saved, {}))
+				.patches,
+			undefined,
+		);
+	}
+	await assert.rejects(
+		changeWindow(
+			async (op) =>
+				op === "checkpoint"
+					? { epoch: "db", batch: 2, more: false }
+					: { rows: {} },
+			context(),
+			saved,
+			{},
+		),
+		/Incomplete/,
+	);
+});

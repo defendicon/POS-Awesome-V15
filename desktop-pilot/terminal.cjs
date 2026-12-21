@@ -1,7 +1,7 @@
 const { ipcMain, safeStorage, app } = require("electron");
 const { join } = require("node:path");
 const { vault } = require("./vault.cjs");
-const { login } = require("./auth.cjs");
+const { login, forget } = require("./auth.cjs");
 const { authorize } = require("./boundary.cjs");
 const { terminal } = require("./terminal/controller.mjs");
 
@@ -15,6 +15,8 @@ function attachTerminal(win) {
 		store,
 		...require("./generated/checkout.cjs"),
 		login: (site) => login(win, site),
+		restore: (site, user) => login(win, site, user),
+		forget,
 		progress: (event) => {
 			if (!wc.isDestroyed()) wc.send("terminal:progress", event);
 		},
@@ -44,6 +46,8 @@ function attachTerminal(win) {
 					"unlock",
 					"search",
 					"checkout",
+					"resumeSession",
+					"forgetSession",
 					"connect",
 					"sync",
 					"refresh",
