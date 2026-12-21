@@ -35,6 +35,7 @@ export async function transfer({
 	context,
 	call,
 	activate,
+	direct = false,
 	check,
 	generate,
 	now,
@@ -56,7 +57,14 @@ export async function transfer({
 	)
 		fail("Server opening or profile changed.");
 	const resume = old && old.scope === scope && old.state !== "web";
-	if (activate) {
+	const start =
+		activate &&
+		direct &&
+		remote.state === "Web" &&
+		(!resume || old.state === "arming");
+	if (start) {
+		remote.marker = generate();
+	} else if (activate) {
 		if (
 			!remote.marker ||
 			!(
@@ -92,7 +100,8 @@ export async function transfer({
 	const reply = await call(
 		"changeWriter",
 		{
-			action: activate ? "activate" : "release",
+			action: start ? "start" : activate ? "activate" : "release",
+			...(start ? { report: { web_closed: true } } : {}),
 			opening: context.opening,
 			marker: assignment.marker,
 			terminal: assignment.terminal,

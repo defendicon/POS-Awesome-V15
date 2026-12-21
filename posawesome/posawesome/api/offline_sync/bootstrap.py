@@ -124,11 +124,40 @@ def sync_bootstrap_config(
     )
 
 
+def _terminal_promotions(profile, offers):
+    """Sync eligible offer rules and lookup digests. Never distribute gift card codes."""
+    import hashlib
+    import secrets
+
+    rules = {}
+    fields = ("name", "title", "apply_on", "item", "brand", "item_group", "offer", "coupon_based",
+              "min_qty", "max_qty", "min_amt", "max_amt", "valid_from", "valid_upto", "discount_type",
+              "discount_amount", "discount_percentage", "given_qty", "apply_type", "apply_item_code",
+              "replace_item", "replace_cheapest_item", "is_recursive", "rate")
+    for offer in offers:
+        if not offer.get("promo_source") and offer.get("offer") in ("Grand Total", "Give Product"):
+            rules[offer["name"]] = {key: offer.get(key) for key in fields}
+    salt = secrets.token_hex(16)
+    coupons = {}
+    if any(o.get("coupon_based") for o in rules.values()) and frappe.has_permission("POS Coupon", "read"):
+        rows = frappe.get_list("POS Coupon", filters={"company": profile.get("company"), "coupon_type": "Promotional",
+                               "pos_offer": ["in", list(rules)]}, fields=["coupon_code", "pos_offer", "customer",
+                               "valid_from", "valid_upto", "maximum_use", "used", "one_use"], limit_page_length=0)
+        for row in rows:
+            if not row.coupon_code or (row.maximum_use and (row.used or 0) >= row.maximum_use):
+                continue
+            key = hashlib.sha256((salt + row.coupon_code.strip().upper()).encode()).hexdigest()
+            coupons[key] = {k: row.get(k) for k in ("pos_offer", "customer", "valid_from", "valid_upto",
+                                                   "maximum_use", "used", "one_use")}
+    return {"rules": list(rules.values()), "coupons": coupons, "salt": salt}
+
+
 def _checkout_settings(profile):
     """Only include the authorized profile's template for native cash checkout."""
     from frappe.utils import get_system_timezone
 
     from posawesome.posawesome.api.item_sale_controls import resolve_sale_floor_policy
+    from posawesome.posawesome.api.offers import get_offers
     from frappe.utils import cint
 
     template = profile.get("taxes_and_charges")
@@ -139,8 +168,16 @@ def _checkout_settings(profile):
             frappe.throw("Invalid POS tax template")
         fields = ("charge_type", "account_head", "description", "rate", "included_in_print_rate", "cost_center")
         taxes = [{key: row.get(key) for key in fields} for row in doc.taxes]
+    from posawesome.posawesome.api.invoice_processing.utils import _get_return_validity_settings
+    validity, days = _get_return_validity_settings(profile.get("name"))
+    promotions = _terminal_promotions(profile, get_offers(profile.get("name")))
     return {
-        "terminal_version": 9,
+        "terminal_version": 11,
+        "return_days": days if validity else None,
+        "promotions": promotions,
+        "offers": [{"name": o["name"], "title": o["title"] or o["name"]}
+                   for o in promotions["rules"] if not cint(o["coupon_based"])],
+        "change_date": bool(cint(profile.get("posa_allow_change_posting_date"))),
         "printer": profile.get("posa_qz_printer_name") or "",
         "floor": resolve_sale_floor_policy(profile.get("name")),
         "credit": bool(cint(profile.get("posa_allow_credit_sale"))),

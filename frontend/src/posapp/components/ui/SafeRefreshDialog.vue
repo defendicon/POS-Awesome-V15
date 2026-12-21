@@ -14,6 +14,37 @@
 						)
 					}}
 				</p>
+				<details v-if="paused && owner">
+					<summary>{{ __("Windows PC lost or uninstalled?") }}</summary>
+					<p>
+						{{
+							__(
+								"Retire the old installation first. It can still record sales offline. Unsynced work cannot be downloaded from ERPNext. Preserve the original data for reconciliation.",
+							)
+						}}
+					</p>
+					<v-text-field
+						v-model="opening"
+						:label="__('Type the opening to confirm') + ' ' + owner.opening"
+					/>
+					<v-text-field v-model="reason" maxlength="250" :label="__('Reason for recovery')" />
+					<v-checkbox
+						v-model="retired"
+						:label="
+							__(
+								'I stopped the old till and understand unsynced invoices need reconciliation.',
+							)
+						"
+					/>
+					<v-btn
+						color="error"
+						:disabled="
+							running || !retired || opening !== owner.opening || reason.trim().length < 8
+						"
+						@click="recover"
+						>{{ __("Retire Windows and enable web") }}</v-btn
+					>
+				</details>
 				<div v-if="summary && !paused">
 					<p>
 						{{
@@ -68,7 +99,9 @@
 				</details>
 			</v-card-text>
 			<v-card-actions v-if="paused">
-				<v-btn :disabled="running" @click="handover">{{ __("Check and resume web till") }}</v-btn>
+				<v-btn :disabled="running" @click="handover">{{
+					__("Check and resume web till")
+				}}</v-btn>
 			</v-card-actions>
 			<v-card-actions v-else>
 				<v-btn :disabled="running" @click="cancel">{{ __("Cancel") }}</v-btn>
@@ -99,7 +132,43 @@ import {
 	prepareSafeRefresh,
 	type RefreshRequest,
 } from "../../services/safeRefresh";
-import { observeTill, stopped, freezeTill, resumeTill } from "../../services/terminalHandover";
+import {
+	observeTill,
+	stopped,
+	freezeTill,
+	resumeTill,
+	detectWindowsOwner,
+	recoverTill,
+} from "../../services/terminalHandover";
+const owner = ref<{ opening: string; marker: string }>(),
+	opening = ref(""),
+	reason = ref(""),
+	retired = ref(false);
+async function checkOwner() {
+	if (running.value || checking.value || leaving) return;
+	try {
+		const next = await detectWindowsOwner();
+		if (owner.value?.marker !== next?.marker) {
+			retired.value = false;
+			opening.value = reason.value = "";
+		}
+		owner.value = next;
+		inspectPause();
+	} catch (e) {
+		console.warn("Could not refresh terminal ownership", e);
+	}
+}
+async function recover() {
+	if (!owner.value || !retired.value || running.value) return;
+	running.value = true;
+	try {
+		await recoverTill(opening.value, owner.value.marker, reason.value);
+	} catch (e) {
+		error.value = String(e);
+	} finally {
+		running.value = false;
+	}
+}
 const paused = ref(false);
 let untrack: (() => void) | undefined;
 function inspectPause() {
@@ -239,6 +308,9 @@ watch(
 );
 onMounted(() => {
 	untrack = observeTill(inspectPause);
+	void checkOwner();
+	window.addEventListener("focus", checkOwner);
+	window.addEventListener("online", checkOwner);
 	inspectPause();
 	window.addEventListener(SAFE_REFRESH_REQUEST, open);
 	window.addEventListener("pagehide", onPageHide);
@@ -246,6 +318,8 @@ onMounted(() => {
 });
 onUnmounted(() => {
 	untrack?.();
+	window.removeEventListener("focus", checkOwner);
+	window.removeEventListener("online", checkOwner);
 	generation++;
 	clearTimeout(navigationTimer);
 	window.removeEventListener(SAFE_REFRESH_REQUEST, open);

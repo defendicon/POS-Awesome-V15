@@ -195,6 +195,7 @@ class TestEmployeesApi(unittest.TestCase):
         class FakeUserDoc:
             def __init__(self, name):
                 self.name = name
+                self.posa_is_pos_supervisor = int(name == "cashier@example.com")
 
             def get_password(self, fieldname, raise_exception=True):
                 return "1234" if self.name == "cashier@example.com" else "123456"
@@ -220,7 +221,8 @@ class TestEmployeesApi(unittest.TestCase):
             prepared = self.employees.get_terminal_employees("Main POS", include_offline_access="1")
         self.assertEqual(prepared[1]["offline_access"], {"ciphertext": "encrypted-grant"})
         self.assertEqual(offline.create_offline_cashier_access.call_count, 2)
-        offline.create_offline_cashier_access.assert_any_call("Main POS", "backup@example.com", "123456")
+        offline.create_offline_cashier_access.assert_any_call("Main POS", "backup@example.com", "123456", supervisor=False)
+        offline.create_offline_cashier_access.assert_any_call("Main POS", "cashier@example.com", "1234", supervisor=True)
 
     def test_get_terminal_employees_marks_supervisor_from_user_role(self):
         self.employees.frappe.session.user = "cashier@example.com"

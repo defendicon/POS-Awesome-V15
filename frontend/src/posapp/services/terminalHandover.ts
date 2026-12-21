@@ -101,6 +101,76 @@ export async function freezeTill(busy: () => boolean) {
 		throw Error("Transfer unconfirmed. Recheck online.");
 	return result.opening;
 }
+export async function detectWindowsOwner() {
+	const api = (window as any).frappe;
+	if (!api?.session?.user || !api?.call || navigator.onLine === false) return;
+	const { message: owner } = await api.call({
+		method: method + "web_owner",
+		type: "GET",
+		silent: true,
+	});
+	if (
+		owner?.state !== "Native" ||
+		owner.user !== api.session.user ||
+		!owner.opening ||
+		!owner.profile ||
+		!owner.marker
+	)
+		return;
+	if (!stopped())
+		localStorage.setItem(
+			key,
+			JSON.stringify({
+				user: owner.user,
+				opening: owner.opening,
+				profile: owner.profile,
+			}),
+		);
+	const previous = JSON.parse(localStorage.getItem(key) || "null");
+	if (
+		previous?.user === owner.user &&
+		previous.opening === owner.opening &&
+		previous.profile === owner.profile
+	)
+		return owner;
+}
+export async function recoverTill(
+	opening: string,
+	marker: string,
+	reason: string,
+) {
+	const previous = JSON.parse(localStorage.getItem(key) || "null");
+	const current = await server("status");
+	if (
+		!previous ||
+		current.opening !== opening ||
+		current.marker !== marker ||
+		current.state !== "Native" ||
+		previous.user !== current.user ||
+		previous.opening !== opening ||
+		previous.profile !== current.profile ||
+		reason.trim().length < 8
+	)
+		throw Error("Check the original opening, owner and recovery reason.");
+	const result = await server("change", {
+		action: "recover",
+		opening,
+		marker,
+		report: JSON.stringify({
+			confirm: opening,
+			device_retired: true,
+			reason: reason.trim(),
+		}),
+	});
+	if (
+		result.opening !== opening ||
+		result.state !== "Web" ||
+		result.profile !== current.profile
+	)
+		throw Error("Recovery unconfirmed. Check the opening online.");
+	localStorage.removeItem(key);
+	window.location.reload();
+}
 export async function resumeTill() {
 	const current = await server("status");
 	const previous = JSON.parse(localStorage.getItem(key) || "null");

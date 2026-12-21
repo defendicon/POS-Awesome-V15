@@ -517,7 +517,13 @@ def _apply_below_cost_override(invoice_doc, errors):
     reason = cstr(invoice_doc.get("posa_below_cost_override_reason")).strip()
     if not reason:
         frappe.throw(_("A reason is required to override a below-cost sale."))
-    actor = _authorize_below_cost_override(invoice_doc.get("pos_profile"))
+    verified = getattr(getattr(frappe, "flags", None), "offline_supervisor", None)
+    if (verified and verified["profile"] == invoice_doc.get("pos_profile")
+            and verified["request"] == invoice_doc.get("posa_client_request_id")
+            and verified["actor"] == invoice_doc.get("posa_cashier")):
+        actor = verified["actor"]
+    else:
+        actor = _authorize_below_cost_override(invoice_doc.get("pos_profile"))
     details = [
         {
             "item_code": error.get("item_code"),

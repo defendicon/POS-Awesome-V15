@@ -1,6 +1,6 @@
 import { currentContext, prepare } from "./prepare.mjs";
 import { policy, nextAttempt } from "./access.mjs";
-import { openGrant } from "./grant.mjs";
+import { openGrant, verifyGrant } from "./grant.mjs";
 
 import { compatible, scopeOf, transfer } from "./handover.mjs";
 const labels = {
@@ -280,13 +280,19 @@ export function terminal({
 						context: expected,
 						call: source.call,
 						activate: true,
+						direct: data.direct === true,
 						check: () => stillCurrent(ticket),
 						generate,
 						now,
 					});
 				}
 				stillCurrent(ticket);
-				if (!meta.onlineCashier) {
+				if (
+					!meta.onlineCashier ||
+					(data?.activate &&
+						data?.direct &&
+						meta.bootstrap?.checkout?.terminal_version >= 11)
+				) {
 					await lock();
 					return {
 						locked: true,
@@ -343,7 +349,19 @@ export function terminal({
 				}
 				await store.guard(id, { last: now() });
 				stillCurrent(ticket);
-				access = { id, user: employee.user, expires, token };
+				access = {
+					id,
+					user: employee.user,
+					expires,
+					token,
+					supervisor:
+						verifyGrant(
+							token,
+							meta.profile.name,
+							employee.user,
+							meta.user,
+						).supervisor === true,
+				};
 				return view(current);
 			}
 			if (action === "connect" || action === "official") {
@@ -389,6 +407,26 @@ export function terminal({
 						);
 					const assignment = (await store.inventory()).assignment;
 					check();
+					if (
+						assignment?.state === "native" &&
+						meta.bootstrap?.checkout?.terminal_version >= 11
+					) {
+						const owner = await source.call("handover");
+						check();
+						if (
+							owner.state !== "Native" ||
+							owner.marker !== assignment.marker ||
+							owner.opening !== meta.opening
+						) {
+							await store.guard(id, {
+								revoked: true,
+								last: now(),
+							});
+							throw Error(
+								"Access denied. This terminal was retired. Preserve the database for reconciliation.",
+							);
+						}
+					}
 					session = source;
 					const cashier = access;
 					replay = createReplay({
@@ -446,29 +484,45 @@ export function terminal({
 					check();
 					return { backup };
 				}
+				const verifiedSession = async () => {
+					check();
+					if (!enabled || !session || !replay)
+						throw Error(
+							"Checkout: Enable sync to verify this sale.",
+						);
+					const currentSession = session;
+					const owner = await currentSession.call("handover");
+					check();
+					if (
+						owner.opening !== meta.opening ||
+						owner.user !== meta.user ||
+						owner.profile !== meta.profile.name ||
+						owner.state !== "Native"
+					)
+						throw Error(
+							"Checkout: Confirm Windows handover online.",
+						);
+					return { currentSession, owner };
+				};
 				const result = await checkout({
 					current,
 					access,
 					store,
 					command: data,
+					review: async (request) => {
+						const { currentSession, owner } =
+							await verifiedSession();
+						const result = await currentSession.call(
+							"review",
+							request,
+							owner.csrf_token,
+						);
+						check();
+						return result;
+					},
 					exchange: async (intent) => {
-						check();
-						if (!enabled || !session || !replay)
-							throw Error(
-								"Checkout: Enable sync to complete an exchange.",
-							);
-						const currentSession = session;
-						const owner = await currentSession.call("handover");
-						check();
-						if (
-							owner.opening !== meta.opening ||
-							owner.user !== meta.user ||
-							owner.profile !== meta.profile.name ||
-							owner.state !== "Native"
-						)
-							throw Error(
-								"Checkout: Confirm Windows handover online.",
-							);
+						const { currentSession, owner } =
+							await verifiedSession();
 						return currentSession.call(
 							"exchange",
 							{
@@ -539,6 +593,7 @@ export function terminal({
 					throw Error("Invalid search.");
 				let skipped = 0;
 				const needle = normalize(query),
+					words = needle.split(/\s+/),
 					results = [];
 				for (
 					let index = 0;
@@ -556,12 +611,18 @@ export function terminal({
 							continue;
 						if (
 							needle &&
-							!labels[resource].some(
-								(key) =>
-									row[key] != null &&
-									normalize(
-										JSON.stringify(row[key]),
-									).includes(needle),
+							!words.every((word) =>
+								labels[resource].some((key) => {
+									const value = row[key];
+									return (
+										value != null &&
+										normalize(
+											typeof value === "object"
+												? JSON.stringify(value)
+												: value,
+										).includes(word)
+									);
+								}),
 							)
 						)
 							continue;
@@ -570,6 +631,29 @@ export function terminal({
 						for (const key of labels[resource])
 							if (["string", "number"].includes(typeof row[key]))
 								result[key] = String(row[key]).slice(0, 250);
+						if (
+							needle &&
+							(resource === "items" || resource === "customers")
+						) {
+							const codes =
+								resource === "customers"
+									? [row.name, row.mobile_no]
+									: [
+											row.item_code,
+											row.item_barcode,
+											...(Array.isArray(row.barcodes)
+												? row.barcodes.map(
+														(b) => b?.barcode ?? b,
+													)
+												: []),
+										];
+							if (
+								codes.some(
+									(v) => v != null && normalize(v) === needle,
+								)
+							)
+								result.exact = true;
+						}
 						results.push(result);
 						if (results.length === 31) break;
 					}

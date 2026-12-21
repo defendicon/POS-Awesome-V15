@@ -1,3 +1,4 @@
+import { couponKey } from "../src/offline/terminal/promotions";
 import { describe, expect, it } from "vitest";
 import { checkout } from "../src/offline/terminal/checkout";
 import { fixture } from "./fixtures/terminalSale";
@@ -44,10 +45,10 @@ function terminal() {
 		checkout({
 			current: { meta, id: "g" },
 			command: { revision: disk.revision, ...command },
-			access: { user: "U", token: "signed" },
+			access: { user: "U", token: "signed", supervisor: disk.supervisor },
 			store: {
 				register: () => ({
-					...structuredClone(disk),
+					...structuredClone({ ...disk, review: undefined }),
 					change: (draft: any, _request: any, sale: any) => {
 						disk.cart = draft;
 						disk.revision++;
@@ -59,6 +60,7 @@ function terminal() {
 			check: () => {},
 			now: () => date.getTime(),
 			exchange,
+			review: async (request: any) => disk.review(request),
 			source: async () => structuredClone(source),
 		});
 	const pay = async (fields: any) => {
@@ -361,6 +363,232 @@ describe("profile-aware register", () => {
 			{ currency: "PKR", mode: "Till", submitted: -10, pending: 158.4 },
 			{ currency: "USD", mode: "Till", submitted: 0, pending: 158.4 },
 		]);
+	});
+	it("uses selected posting date for quote and preserves capture time", async () => {
+		const { run, pay, disk, cfg, date } = terminal();
+		await expect(run({ op: "date", date: "2025-01-02" })).rejects.toThrow(
+			/posting/,
+		);
+		cfg.change_date = true;
+		await expect(run({ op: "date", date: "2025-02-30" })).rejects.toThrow(
+			/posting/,
+		);
+		await run({ op: "date", date: "2025-01-02" });
+		await run({ op: "park", id: "one" });
+		await run({ op: "resumeDraft", id: "one" });
+		expect((await run({ op: "read" })).date).toBe("2025-01-02");
+		await pay({ mode: "Till", paid: 158.4 });
+		expect(disk.sales[0].invoice).toMatchObject({
+			posting_date: "2025-01-02",
+			_posa_offline_created_at: date.toISOString(),
+		});
+	});
+	it("verifies coupon on pricing and again before committing the payment", async () => {
+		const { run, cfg, cart, pay, disk } = terminal();
+		cfg.terminal_version = 10;
+		cart.lines[0].discount = 0;
+		const offer = {
+			name: "SAVE",
+			code: "ABC",
+			customer: "C",
+			total: 160,
+			amount: 16,
+			coupon: "CPN",
+		};
+		disk.review = async () => ({ offer });
+		await run({ op: "offer", coupon: "abc" });
+		expect((await run({ op: "read" })).total).toBe(158.4);
+		disk.review = async () => ({ offer: { ...offer, amount: 17 } });
+		await expect(pay({ mode: "Till", paid: 158.4 })).rejects.toThrow(
+			/changed/,
+		);
+		expect(disk.sales).toHaveLength(0);
+		disk.review = async () => ({ offer });
+		await pay({ mode: "Till", paid: 158.4 });
+		expect(disk.sales[0].invoice.posa_coupons[0]).toMatchObject({
+			applied: 1,
+			coupon: "CPN",
+		});
+		expect(disk.sales[0].data.terminal_offer).toBe("SAVE");
+	});
+	it("requires a live supervisor and never restores approval from a draft", async () => {
+		const { cfg, catalog, run, pay, disk } = terminal();
+		cfg.terminal_version = 10;
+		cfg.floor.action = "POS Supervisor Override";
+		catalog.items[0]._buying_prices_by_uom = {
+			Unit: { base_price_list_rate: 21 },
+		};
+		const tender = { mode: "Till", paid: 158.4 };
+		expect((await run({ op: "read" })).approvalItems).toEqual(["01"]);
+		await expect(pay(tender)).rejects.toThrow(/reason/);
+		disk.review = async () => ({ supervisor: "other" });
+		await expect(pay({ ...tender, reason: "review" })).rejects.toThrow(
+			/supervisor/,
+		);
+		expect(disk.cart.reason).toBeUndefined();
+		disk.review = async () => ({ supervisor: "U" });
+		await pay({ ...tender, reason: "review" });
+		expect(disk.sales[0].invoice.posa_below_cost_override).toBe(1);
+		expect(
+			disk.sales[0].receipt.posa_below_cost_override_reason,
+		).toBeUndefined();
+	});
+	it("issues a credit note for a named split tender sale without paying out cash", async () => {
+		const { disk, source, run, pay, meta } = terminal();
+		await pay({
+			tenders: [
+				{ mode: "Till", amount: 100 },
+				{ mode: "Wire", amount: 58.4 },
+			],
+		});
+		const original = disk.sales[0];
+		original.journal = { state: "submitted", erp: "S1" };
+		Object.assign(source, {
+			kind: "partial",
+			name: "S1",
+			currency: "PKR",
+			customer: "C",
+			total: 158.4,
+			items: original.invoice.items,
+			remaining: { "01": 2 },
+			refundable: 158.4,
+		});
+		const action = {
+			op: "return",
+			id: "one",
+			quantities: [1],
+			refund: 79.2,
+			credit: true,
+		};
+		meta.profile.customer = "C";
+		await expect(run(action)).rejects.toThrow(/Credit note/);
+		meta.profile.customer = "Other";
+		await run(action);
+		expect(disk.sales[1].invoice).toMatchObject({
+			is_pos: 0,
+			payments: [],
+			paid_amount: 0,
+			outstanding_amount: -79.2,
+		});
+	});
+	it("loads the offered product from SQLite pages and drops offers on edits", async () => {
+		const { cfg, catalog, cart, disk, run } = terminal();
+		cfg.terminal_version = 10;
+		cfg.offers = [{ name: "Free" }];
+		cfg.floor.enabled = false;
+		cart.lines[0].discount = 0;
+		catalog.items.push({
+			item_code: "G",
+			stock_uom: "Each",
+			is_stock_item: 1,
+		});
+		catalog.stock.push({ item_code: "G", actual_qty: 1 });
+		disk.review = async () => ({
+			offer: {
+				kind: "Give Product",
+				name: "Free",
+				amount: 0,
+				gift: "G",
+				count: 1,
+				total: 160,
+				customer: "C",
+			},
+		});
+		await run({ op: "offer", name: "Free" });
+		expect((await run({ op: "read" })).gifts[0]).toMatchObject({
+			item_code: "G",
+			qty: 1,
+		});
+		await run({ op: "edit", code: "01", qty: 1, uom: "Box", discount: 0 });
+		expect((await run({ op: "read" })).gifts).toEqual([]);
+	});
+	it("matches batch and serial identity before returning a tracked line", async () => {
+		const { source, run, disk, pay } = terminal();
+		await pay({ mode: "Till", paid: 158.4 });
+		const original = disk.sales[0];
+		Object.assign(original.receipt.items[0], {
+			batch_no: "B",
+			serial_no: "S1\nS2",
+		});
+		original.journal = { state: "submitted", erp: "S1" };
+		Object.assign(source, {
+			kind: "partial",
+			name: "S1",
+			currency: "PKR",
+			customer: "C",
+			total: 158.4,
+			items: original.invoice.items,
+			remaining: { "01": 2 },
+			refundable: 158.4,
+		});
+		const action = {
+			op: "return",
+			id: "one",
+			quantities: [2],
+			refund: 158.4,
+		};
+		await expect(run(action)).rejects.toThrow(/batch/);
+		Object.assign(source.items[0], { batch_no: "B", serial_no: "S1\nS2" });
+		await expect(
+			run({ ...action, quantities: [1], refund: 79.2 }),
+		).rejects.toThrow(/serial/);
+		await run(action);
+		expect(disk.sales[1].invoice.items[0].batch_no).toBe("B");
+	});
+	it("applies a prepared coupon offline and enforces the local redemption limit", async () => {
+		const { cfg, run, pay, cart, disk } = terminal();
+		cfg.terminal_version = 11;
+		cart.lines[0].discount = 0;
+		const key = await couponKey("salt", "SAVE");
+		cfg.promotions = {
+			rules: [
+				{
+					name: "Ten",
+					offer: "Grand Total",
+					apply_on: "Transaction",
+					coupon_based: 1,
+					discount_type: "Discount Percentage",
+					discount_percentage: 10,
+				},
+			],
+			salt: "salt",
+			coupons: {
+				[key]: { pos_offer: "Ten", maximum_use: 1, customer: "C" },
+			},
+		};
+		await expect(run({ op: "offer", coupon: "wrong" })).rejects.toThrow(
+			/unavailable/,
+		);
+		await run({ op: "offer", coupon: "save" });
+		await pay({ mode: "Till", paid: 158.4 });
+		expect(disk.sales[0].data.terminal_offer).toBe("Ten");
+		await run({ op: "customer", customer: "C" });
+		await run({ op: "add", code: "01", qty: 1 });
+		await expect(run({ op: "offer", coupon: "SAVE" })).rejects.toThrow(
+			/remaining/,
+		);
+	});
+	it("uses an unlocked supervisor grant offline and queues a return within its window", async () => {
+		const { cfg, catalog, run, pay, disk } = terminal();
+		cfg.terminal_version = 11;
+		cfg.floor.action = "POS Supervisor Override";
+		cfg.return_days = 1;
+		catalog.items[0]._buying_prices_by_uom = {
+			Unit: { base_price_list_rate: 21 },
+		};
+		disk.supervisor = true;
+		await pay({ mode: "Till", paid: 158.4, reason: "damaged packaging" });
+		expect(disk.sales[0].data.terminal_supervisor).toBe(true);
+		disk.sales[0].journal = { state: "submitted", erp: "S" };
+		await run({
+			op: "return",
+			id: "one",
+			quantities: [1],
+			refund: 79.2,
+			offline: true,
+		});
+		expect(disk.sales[1].data.terminal_return).toBe(true);
+		expect(disk.sales[1].invoice.posa_below_cost_override).toBeUndefined();
 	});
 	it("pins the exchange request across a lost response and only collects the difference", async () => {
 		const { disk, source, run, pay, cfg, meta } = terminal();

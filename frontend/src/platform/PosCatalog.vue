@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, onUnmounted, nextTick } from "vue";
 import type { TerminalHost, Prepared } from "./terminalHost";
 import ItemsSelectorTable from "../posapp/components/pos/items/ItemsSelectorTable.vue";
 import ItemCard from "../posapp/components/pos/items/ItemCard.vue";
@@ -70,7 +70,22 @@ const format = {
 	showRateInfo: false,
 };
 let ticket = 0;
-async function search(page = 0) {
+const field = ref<HTMLInputElement>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+function typeSearch() {
+	clearTimeout(timer);
+	++ticket;
+	tracked.value = undefined;
+	records.value = [];
+	loading.value = true;
+	timer = setTimeout(() => void search(), 240);
+}
+onUnmounted(() => {
+	clearTimeout(timer);
+	++ticket;
+});
+async function search(page = 0, enter = false) {
+	clearTimeout(timer);
 	tracked.value = undefined;
 	const id = ++ticket;
 	loading.value = true;
@@ -96,6 +111,23 @@ async function search(page = 0) {
 			groups?: string[];
 		};
 		records.value = data.results;
+		if (enter && props.enabled && !props.busy && query.value.trim()) {
+			const exact = data.results.filter((r) => r.exact);
+			const hit =
+				!data.more && exact.length === 1
+					? exact[0]
+					: !data.more && data.results.length === 1
+						? data.results[0]
+						: null;
+			if (hit) {
+				loading.value = false;
+				if (active.value === "items") {
+					add(hit);
+					field.value?.select();
+				} else if (active.value === "customers")
+					emit("select", { op: "customer", customer: hit.name });
+			}
+		}
 		if (data.groups) groups.value = data.groups;
 		more.value = data.more;
 		if (data.list) emit("pricing", data.list, data.customerName || "");
@@ -109,6 +141,7 @@ async function search(page = 0) {
 }
 function show(resource: Resource) {
 	active.value = resource;
+	void nextTick(() => field.value?.focus());
 	query.value = "";
 	group.value = "";
 	void search();
@@ -156,11 +189,15 @@ defineExpose({ show, refresh: () => search(offset.value) });
 		</nav>
 		<form @submit.prevent="search()">
 			<input
+				ref="field"
 				v-model="query"
+				@input="typeSearch"
+				@keydown.enter.prevent="search(0, true)"
+				@keydown.esc="show(active)"
 				:aria-label="'Search ' + sections[active].toLowerCase()"
 				:placeholder="
 					active === 'items'
-						? 'Search name, item code or barcode'
+						? 'Search, scan or browse item'
 						: 'Search ' + sections[active].toLowerCase()
 				"
 				maxlength="140"

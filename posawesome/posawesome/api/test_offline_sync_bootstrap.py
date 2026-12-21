@@ -113,6 +113,8 @@ class TestOfflineSyncBootstrap(unittest.TestCase):
             return original(doctype, **kwargs)
         db = types.SimpleNamespace(get_single_value=lambda *args: "2")
         with patch.dict(sys.modules, {
+            "posawesome.posawesome.api.invoice_processing.utils": types.SimpleNamespace(_get_return_validity_settings=lambda _: (1, 7)),
+            "posawesome.posawesome.api.offers": types.SimpleNamespace(get_offers=lambda _: []),
             "frappe.utils": utils, "posawesome.posawesome.api.item_sale_controls": controls
         }), patch.multiple(self.module.frappe, db=db, get_all=get_all, create=True):
             response = self.module.sync_bootstrap_config(pos_profile="POS-TEST", include_checkout="1")
@@ -120,7 +122,7 @@ class TestOfflineSyncBootstrap(unittest.TestCase):
             self.assertEqual(checkout["timezone"], "Asia/Karachi")
             self.assertEqual(checkout["precision"], 2)
             self.assertEqual(checkout["taxes"], [])
-            self.assertEqual(checkout["terminal_version"], 9)
+            self.assertEqual(checkout["terminal_version"], 11)
             self.assertTrue(checkout["floor"]["enabled"])
             self.assertEqual(checkout["whole_uoms"], ["Box"])
             self.assertEqual(checkout["payment_types"], {"Cash": "Cash"})

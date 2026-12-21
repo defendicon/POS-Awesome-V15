@@ -1,12 +1,35 @@
 <script setup lang="ts">
+import VueDatePicker from "@vuepic/vue-datepicker";
+import "@vuepic/vue-datepicker/dist/main.css";
 import { computed, ref, onMounted, onUnmounted } from "vue";
 import { paymentBalance, type Tender } from "../offline/terminal/settlement";
+import CustomerSearch from "./CustomerSearch.vue";
 import PosCatalog from "./PosCatalog.vue";
 import CartItemRow from "../posapp/components/pos/invoice/CartItemRow.vue";
 import PaymentSummary from "../posapp/components/pos/payments/PaymentSummary.vue";
 import type { TerminalHost, Prepared } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; info?: Prepared; currency?: string }>();
 const emit = defineEmits<{ lock: [] }>();
+const coupon = ref(""),
+	reason = ref(""),
+	returnCredit = ref(false),
+	canCredit = ref(false);
+function changeDate(value: unknown) {
+	void send({ op: "date", date: value || "" });
+}
+function quickTender(mode: string) {
+	const match = tenders.value.find((t) => t.mode === mode);
+	if (match)
+		match.amount = paymentBalance(
+			state.value.total,
+			tenders.value.filter((t) => t !== match),
+			state.value.precision,
+		).due;
+	else if (balance.value.due > 0) {
+		tenders.value = tenders.value.filter((t) => t.amount > 0);
+		tenders.value.push({ mode, amount: balance.value.due });
+	} else if (tenders.value.length === 1) tenders.value = [{ mode, amount: state.value.total }];
+}
 const exchangeMode = ref(""),
 	exchangeId = ref("");
 const orderNumber = ref(""),
@@ -134,7 +157,9 @@ async function tray(print = false) {
 		printing.value = false;
 	}
 }
-const returnLines = ref<{ code: string; uom: string; max: number; qty: number }[]>([]),
+const returnLines = ref<
+		{ code: string; uom: string; max: number; qty: number; batch?: string; serials?: string }[]
+	>([]),
 	refund = ref(0);
 async function reviewReturn(id: string, quote = false) {
 	if (busy.value) return;
@@ -142,6 +167,8 @@ async function reviewReturn(id: string, quote = false) {
 	message.value = "";
 	try {
 		const reply = await request({
+			offline: !connected.value || !online.value,
+			credit: quote && returnCredit.value,
 			op: quote ? "quoteReturn" : "returnOptions",
 			id,
 			revision: state.value.revision,
@@ -149,6 +176,8 @@ async function reviewReturn(id: string, quote = false) {
 		});
 		if (quote) refund.value = reply.refund;
 		else {
+			canCredit.value = !!reply.canCredit;
+			returnCredit.value = false;
 			returnLines.value = reply.lines.map((l: any) => ({ ...l, qty: l.max }));
 			refund.value = 0;
 			returnId.value = id;
@@ -210,6 +239,7 @@ async function send(action: any) {
 	clearRequested.value = false;
 	try {
 		const hadState = !!state.value;
+		const previousOffer = state.value?.offer;
 		if (action.op !== "read") {
 			const response = await request({ ...action, revision: state.value?.revision });
 			if (response.backup)
@@ -218,8 +248,16 @@ async function send(action: any) {
 			else if (response.saved) message.value = "Saved locally · " + response.saved;
 		}
 		payment.value = false;
+		reason.value = "";
+		coupon.value = "";
 		showDrafts.value = false;
 		state.value = await request({ op: "read" });
+		if (
+			previousOffer &&
+			!state.value.offer &&
+			["edit", "remove", "customer", "date", "add"].includes(action.op)
+		)
+			message.value = "Sale changed. Reapply your offer or coupon.";
 		if (state.value.items)
 			state.value.lines.forEach((l: any, i: number) => {
 				l.uom = state.value.items[i].uom;
@@ -235,7 +273,7 @@ async function send(action: any) {
 			customerName.value = "";
 			list.value = props.info?.priceList ?? "";
 			catalog.value?.show("items");
-		} else if (action.op === "cancel" || (action.op === "read" && hadState))
+		} else if (action.op === "date" || action.op === "cancel" || (action.op === "read" && hadState))
 			void catalog.value?.refresh();
 	} catch (e) {
 		message.value =
@@ -264,6 +302,9 @@ const canPay = computed(() => {
 	const s = state.value;
 	if (
 		!s?.enabled ||
+		(s.approvalItems?.length &&
+			(!reason.value.trim() || (!s.offlineSupervisor && !connected.value))) ||
+		(s.offer && !s.offlineOffers && !connected.value) ||
 		!s.items?.length ||
 		dirty() ||
 		tenders.value.some((r) => !(Number(r.amount) > 0)) ||
@@ -305,6 +346,7 @@ function pay() {
 		generation: s.generation,
 		total: s.total,
 		credit: credit.value,
+		reason: reason.value,
 		tenders: tenders.value.map(({ mode, amount }) => ({ mode, amount })),
 	});
 }
@@ -416,23 +458,66 @@ onUnmounted(() => {
 					</div>
 					<template v-else
 						><div class="customer">
-							<button
-								:disabled="!state.enabled || payment || !!state.order"
-								@click="catalog?.show('customers')"
-							>
-								<small>Customer Details</small
-								><strong>{{
-									customerName || state.customer || "Select customer"
-								}}</strong>
-								<v-icon icon="mdi-chevron-down" />
-							</button>
+							<CustomerSearch
+								:host="host"
+								:label="customerName || state.customer || 'Select customer'"
+								:disabled="busy || !state.enabled || payment || !!state.order"
+								@choose="(customer) => send({ op: 'customer', customer })"
+								@browse="catalog?.show('customers')"
+								@lock="emit('lock')"
+							/>
 							<div>
-								<small>Posting and Price List</small
-								><strong
-									>{{ state.date || "Sale date at checkout" }} ·
-									{{ state.list || list }}</strong
-								>
+								<small>Posting and Price List</small>
+								<VueDatePicker
+									v-if="state.changeDate"
+									:model-value="state.date"
+									model-type="yyyy-MM-dd"
+									format="dd-MM-yyyy"
+									:enable-time-picker="false"
+									auto-apply
+									teleport
+									:clearable="state.manualDate"
+									:disabled="!state.enabled || payment || !!state.order"
+									aria-label="Posting Date"
+									@update:model-value="changeDate"
+								/>
+								<strong v-else>{{ state.date }}</strong>
+								<span>{{ state.list || list }}</span>
 							</div>
+						</div>
+						<div v-if="state.offers && state.lines.length && !payment" class="actions">
+							<button v-if="state.offer" @click="send({ op: 'removeOffer' })">
+								Remove {{ state.offer }}
+							</button>
+							<details v-else>
+								<summary>Offers · {{ state.offers.length }} &amp; Coupons</summary>
+								<form @submit.prevent="send({ op: 'offer', coupon })">
+									<input
+										v-model.trim="coupon"
+										placeholder="Coupon code"
+										aria-label="Coupon code"
+										maxlength="100"
+										autocomplete="off"
+									/>
+									<button :disabled="(!connected && !state.offlineOffers) || !coupon">
+										Apply coupon
+									</button>
+									<button
+										v-for="o in state.offers"
+										:key="o.name"
+										type="button"
+										:disabled="!connected && !state.offlineOffers"
+										@click="send({ op: 'offer', name: o.name })"
+									>
+										{{ o.title }}
+									</button>
+								</form>
+								<small v-if="state.offlineOffers"
+									>Cached offers · ERPNext verifies redemption on sync.</small
+								><small v-else-if="!connected"
+									>Enable sync to verify offers and coupons.</small
+								>
+							</details>
 						</div>
 						<p v-for="warning in state.warnings" :key="warning" role="alert">
 							{{ warning }}
@@ -642,6 +727,35 @@ onUnmounted(() => {
 								:format-currency="format"
 							/>
 							<form @submit.prevent="pay">
+								<div v-if="state.approvalItems?.length" role="alert">
+									Supervisor required · {{ state.approvalItems.join(", ") }}
+									<label
+										>Override reason<input
+											v-model.trim="reason"
+											maxlength="300"
+											required
+											autocomplete="off"
+									/></label>
+									<small
+										>{{
+											state.offlineSupervisor
+												? "Supervisor PIN verified offline."
+												: "Use an authorized supervisor account online."
+										}}
+										ERPNext verifies approval at submission.</small
+									>
+								</div>
+								<div v-if="!credit" class="mode-buttons">
+									<button
+										v-for="m in state.modes"
+										type="button"
+										:key="m"
+										:aria-pressed="tenders.some((t) => t.mode === m)"
+										@click="quickTender(m)"
+									>
+										{{ m }}
+									</button>
+								</div>
 								<label v-if="state.credit"
 									><input type="checkbox" v-model="credit" @change="resetPayments" />
 									Credit sale</label
@@ -661,7 +775,12 @@ onUnmounted(() => {
 										</select></label
 									>
 									<label
-										>{{ tenders.length === 1 && !credit ? "Exact cash" : "Amount"
+										>{{
+											tenders.length === 1 &&
+											!credit &&
+											state.cashModes?.includes(r.mode)
+												? "Exact cash"
+												: "Amount"
 										}}<input
 											v-model.number="r.amount"
 											type="number"
@@ -895,16 +1014,31 @@ onUnmounted(() => {
 									<button
 										v-if="returnId !== row.id"
 										:disabled="
-											!connected || !!state.lines.length || !!state.drafts?.length
+											(!connected && !state.offlineReturns) ||
+											!!state.lines.length ||
+											!!state.drafts?.length
 										"
 										@click="reviewReturn(row.id)"
 									>
 										Sales Return
 									</button>
 									<div v-else role="alert">
-										<p>Return from {{ row.erp }} · Set unwanted lines to zero</p>
+										<p>
+											<span v-if="!connected || !online"
+												>Offline estimate · Verify credit note after sync. </span
+											>Return from {{ row.erp }} · Set unwanted lines to zero
+										</p>
+										<label v-if="canCredit"
+											><input
+												v-model="returnCredit"
+												type="checkbox"
+												@change="refund = 0"
+											/>
+											Issue customer credit instead of cash</label
+										>
 										<label v-for="l in returnLines" :key="l.code"
 											>{{ l.code }} · {{ l.max }} {{ l.uom }} remaining
+											{{ l.batch }} {{ l.serials }}
 											<input
 												type="number"
 												min="0"
@@ -919,7 +1053,7 @@ onUnmounted(() => {
 											:disabled="busy"
 											@click="reviewReturn(row.id, true)"
 										>
-											Review refund
+											Review return
 										</button>
 										<button
 											v-else
@@ -927,15 +1061,24 @@ onUnmounted(() => {
 											@click="
 												send({
 													op: 'return',
+													offline: !connected || !online,
+													credit: returnCredit,
 													id: row.id,
 													quantities: returnLines.map((l) => l.qty),
 													refund,
 												})
 											"
 										>
-											Confirm return · {{ refund }} {{ row.currency }}
+											Confirm {{ returnCredit ? "credit note" : "cash return" }} ·
+											{{ refund }} {{ row.currency }}
 										</button>
-										<p>Wait for ERPNext confirmation before paying out.</p>
+										<p>
+											{{
+												returnCredit
+													? "Verify customer credit in ERPNext. No cash payout."
+													: "Wait for ERPNext confirmation before paying out."
+											}}
+										</p>
 										<button @click="returnId = ''">Keep sale</button>
 									</div>
 								</template>
@@ -991,6 +1134,9 @@ onUnmounted(() => {
 							{{ receipt.exchange.allocated }} · Customer credit
 							{{ Math.max(0, -receipt.exchange.difference) }}
 						</p>
+						<p v-for="o in receipt.invoice.posa_offers" :key="o.offer_name">
+							Offer · {{ o.offer_name }}
+						</p>
 						<p v-if="receipt.invoice.is_return">
 							Sales Return · {{ receipt.invoice.return_against }}
 						</p>
@@ -1033,6 +1179,25 @@ onUnmounted(() => {
 	</section>
 </template>
 <style scoped>
+.mode-buttons,
+.actions form {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+.mode-buttons button[aria-pressed="true"] {
+	background: #126b60;
+	color: white;
+}
+.actions details {
+	padding: 6px;
+}
+.customer :deep(.dp__input) {
+	color: inherit;
+	background: transparent;
+	border-color: #648783;
+}
 .register {
 	height: 100dvh;
 	display: flex;

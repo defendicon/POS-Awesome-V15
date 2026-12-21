@@ -354,10 +354,11 @@ def get_terminal_employees(pos_profile=None, include_offline_access=False):
         from posawesome.posawesome.api.offline_cashier import create_offline_cashier_access
 
         for employee in employees:
-            pin = _get_user_pin(_get_user_doc(employee["user"]))
+            user_doc = _get_user_doc(employee["user"])
+            pin = _get_user_pin(user_doc)
             if pin and 4 <= len(pin) <= 8:
                 employee["offline_access"] = create_offline_cashier_access(
-                    profile_name, employee["user"], pin
+                    profile_name, employee["user"], pin, supervisor=_is_pos_supervisor(user_doc)
                 )
 
     return employees

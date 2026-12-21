@@ -53,7 +53,7 @@ def _pin_version(user, pin):
     return _digest(json.dumps(["offline-cashier-pin-v1", user, pin]))
 
 
-def create_offline_cashier_access(profile_name, user, pin):
+def create_offline_cashier_access(profile_name, user, pin, *, supervisor=False):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from posawesome.posawesome.api.pos_access import get_authenticated_pos_user
 
@@ -65,6 +65,7 @@ def create_offline_cashier_access(profile_name, user, pin):
         "session_user": get_authenticated_pos_user(),
         "pos_profile": profile_name,
         "cashier": user,
+        "supervisor": supervisor is True,
         "pin_version": _pin_version(user, pin),
         "issued_at": issued,
         "expires_at": issued + access_seconds,
@@ -84,7 +85,7 @@ def create_offline_cashier_access(profile_name, user, pin):
     }
 
 
-def validate_offline_cashier(token, pos_profile, captured_at):
+def validate_offline_cashier(token, pos_profile, captured_at, *, require_supervisor=False):
     """Replay only a signed grant; never trust a client-supplied cashier name."""
     from posawesome.posawesome.api.employees import _get_user_doc, _get_user_pin
     from posawesome.posawesome.api.pos_access import get_authenticated_pos_user
@@ -113,6 +114,10 @@ def validate_offline_cashier(token, pos_profile, captured_at):
         pin = _get_user_pin(_get_user_doc(user))
         if not pin or not hmac.compare_digest(claims["pin_version"], _pin_version(user, pin)):
             raise ValueError("PIN changed")
+        if require_supervisor:
+            from posawesome.posawesome.api.employees import _is_pos_supervisor
+            if claims.get("supervisor") is not True or not _is_pos_supervisor(_get_user_doc(user)):
+                raise ValueError("Supervisor permission changed")
         return user
     except (ValueError, TypeError, KeyError, OverflowError):
         frappe.throw(

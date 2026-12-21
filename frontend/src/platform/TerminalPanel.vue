@@ -64,7 +64,10 @@ async function run(action: TerminalAction) {
 			const credentials =
 				action === "unlock"
 					? { user: cashier.value, pin: pin.value }
-					: { activate: activate.value && !info.value };
+					: {
+							activate: activate.value && !info.value,
+							direct: activate.value && !info.value,
+						};
 			pin.value = "";
 			const result = await request<
 				Prepared | (Locked & { locked: true; counts: Record<string, number> })
@@ -85,9 +88,9 @@ async function run(action: TerminalAction) {
 				notice.value =
 					"Profile saved. " +
 					totals +
-					". ERPNext terminal is locked. " +
+					". Terminal locked. " +
 					(cashier.value
-						? "Use a prepared cashier PIN to view the catalog."
+						? "Unlock with your prepared cashier PIN."
 						: "Unlock the cashier in ERPNext and prepare again.");
 				return;
 			}
@@ -188,8 +191,9 @@ onUnmounted(() => {
 					"
 				>
 					<input type="checkbox" v-model="activate" :disabled="!!running" /> Activate Windows
-					billing after preparation. I paused the original till in Safe Refresh and checked
-					the profile, totals, printers and hardware.
+					billing directly. I closed all web tills for this opening and verified there are no
+					unsynced sales, carts or exchanges. If unsure, run Safe Refresh on the original till
+					first.
 				</label>
 				<template v-if="profile.mode !== 'web'">
 					<label

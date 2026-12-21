@@ -26,6 +26,16 @@ class TestCutover(unittest.TestCase):
         self.report = dict.fromkeys(self.api.ZERO, 0)
         self.report["hasCart"] = False
 
+    def test_direct_start_and_recovery_are_explicit(self):
+        change = self.api.transition
+        self.assertEqual(change(None, "start", self.key, {"web_closed": True}), "Native")
+        native = {"state": "Native"}
+        self.assertEqual(change(native, "recover", "", {"device_retired": True}), "Web")
+        for previous, action, report in [(native, "start", {"web_closed": True}), (None, "start", {}),
+                                         (native, "recover", {}), (None, "recover", {"device_retired": True})]:
+            with self.assertRaises(PermissionError):
+                change(previous, action, self.key, report)
+
     def test_fresh_report_required(self):
         transition = self.api.transition
         self.assertEqual(transition(None, "freeze", "", self.report), "Ready")
@@ -63,6 +73,17 @@ class TestCutover(unittest.TestCase):
             self.assertNotEqual(row.terminal, self.key)
             result = self.api.change("release", "OPEN", frozen["marker"], self.key)
             self.assertEqual(result["state"], "Web")
+            audit = Mock()
+            self.frappe.get_doc = lambda *_: audit
+            marker = "m" * 36
+            self.api.change("start", "OPEN", marker, self.key, {"web_closed": True})
+            report = {"device_retired": True, "confirm": "OPEN", "reason": "PC permanently retired"}
+            with self.assertRaises(PermissionError):
+                self.api.change("recover", "OPEN", "old-marker", report=report)
+            result = self.api.change("recover", "OPEN", marker, report=report)
+            self.assertEqual(result["state"], "Web")
+            self.assertNotEqual(result["marker"], marker)
+            audit.add_comment.assert_called_once()
             shift.status = "Closed"
             with self.assertRaises(PermissionError):
                 self.api.change("freeze", "OPEN", report=self.report)
@@ -94,6 +115,9 @@ class TestCutover(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.api.check_writer(doc)
         row.state = "Web"
+        with self.assertRaises(PermissionError):
+            self.api.check_writer(doc)
+        self.frappe.flags.pos_writer = None
         self.api.check_writer(doc)
         self.api.require_web_opening(doc)
 

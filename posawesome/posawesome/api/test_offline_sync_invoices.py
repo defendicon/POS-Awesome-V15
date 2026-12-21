@@ -95,6 +95,74 @@ class TestOfflineSyncInvoices(unittest.TestCase):
         _install_stubs()
         cls.module = _load_module()
 
+    def test_submitted_replay_does_not_reserve_coupon_or_return_twice(self):
+        from unittest.mock import patch
+        identity = sys.modules["posawesome.posawesome.api.idempotency"]
+        invoice = dict(posa_client_request_id="req", pos_profile="P", company="C", doctype="Sales Invoice")
+        with patch.object(identity, "find_invoice_by_client_request_id", return_value=types.SimpleNamespace(docstatus=1)) as lookup:
+            for key in ("terminal_return", "terminal_offer", "terminal_supervisor"):
+                data = {key: True}
+                self.module._recheck_terminal_sale(invoice, data)
+                self.assertEqual(data, {})
+                lookup.assert_called_with("req", preferred_doctype="Sales Invoice", pos_profile="P", company="C", permission_type="read")
+
+    def test_offer_revalidation_and_supervisor_scope(self):
+        from unittest.mock import Mock, patch
+
+        profile = types.SimpleNamespace(name="P", company="Co", currency="PKR")
+        creation = Mock()
+        creation._resolve_authorized_invoice_profile.return_value = profile
+        actor = Mock(return_value="boss")
+        offer = dict(name="Save", offer="Grand Total", apply_on="Item Code", item="ABC",
+                     min_qty=4, min_amt=100, discount_type="Discount Percentage", discount_percentage=10,
+                     coupon_based=1)
+        coupon = types.SimpleNamespace(coupon_type="Promotional", customer="C", name="CP",
+                                       coupon_code="CODE", pos_offer="Save")
+        modules = {
+            "frappe.utils": types.SimpleNamespace(cint=lambda v: int(v or 0), flt=lambda v, *p: float(v or 0),
+                                                   nowdate=lambda: "2026-01-01"),
+            "posawesome.posawesome.api.invoice_processing": types.SimpleNamespace(creation=creation),
+            "posawesome.posawesome.api.item_sale_controls": types.SimpleNamespace(_authorize_below_cost_override=actor),
+            "posawesome.posawesome.api.offers": types.SimpleNamespace(get_offers=lambda p: [offer]),
+            "posawesome.posawesome.doctype.pos_coupon.pos_coupon": types.SimpleNamespace(
+                validate_coupon_code=lambda *_: {"coupon": coupon}),
+        }
+        invoice = dict(customer="C", currency="PKR", doctype="Sales Invoice", total=100,
+                       items=[dict(item_code="ABC", qty=1, stock_qty=4, price_list_rate=25, amount=100)],
+                       posting_date="2026-01-01", posa_cashier="cashier", posa_pos_opening_shift="O",
+                       posa_coupons=[dict(applied=1, coupon_code="CODE", coupon="CP", pos_offer="Save", customer="C")],
+                       posa_offers=[dict(offer="Grand Total", offer_name="Save")],
+                       discount_amount=10, apply_discount_on="Net Total")
+        db = Mock()
+        db.get_single_value.return_value = 2
+        db.get_value.return_value = types.SimpleNamespace(used=0, maximum_use=1)
+        with patch.dict(sys.modules, modules), patch.multiple(
+            self.module.frappe, create=True, db=db, throw=Mock(side_effect=PermissionError)
+        ):
+            with self.assertRaises(PermissionError):
+                self.module.terminal_review(invoice, reason="review")
+            actor.return_value = "cashier"
+            self.assertEqual(self.module.terminal_review(invoice, reason="review")["supervisor"], "cashier")
+            self.module._recheck_terminal_sale(invoice, {"terminal_offer": "Save"})
+            self.assertTrue(db.get_value.call_args.kwargs["for_update"])
+            invoice["posting_date"] = "2025-12-31"
+            coupon.get = lambda key: None
+            self.module._recheck_terminal_sale(invoice, {"terminal_offer": "Save"})
+            offer["valid_from"] = "2026-01-01"
+            with self.assertRaises(PermissionError):
+                self.module._recheck_terminal_sale(invoice, {"terminal_offer": "Save"})
+            invoice["posting_date"] = "2026-01-01"
+            db.get_value.return_value.used = 1
+            with self.assertRaises(PermissionError):
+                self.module._recheck_terminal_sale(invoice, {"terminal_offer": "Save"})
+            db.get_value.return_value.used = 0
+            offer["discount_percentage"] = 5
+            with self.assertRaises(PermissionError):
+                self.module._recheck_terminal_sale(invoice, {"terminal_offer": "Save"})
+            offer["min_qty"] = 5
+            with self.assertRaises(PermissionError):
+                self.module.terminal_review(invoice, code="CODE")
+
     def test_partial_return_preserves_original_lines_and_separate_limits(self):
         from unittest.mock import Mock, patch
 

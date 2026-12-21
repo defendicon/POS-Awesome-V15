@@ -52,6 +52,22 @@ class TestOfflineCashier(unittest.TestCase):
     def validate(self, token=None, profile="Main POS", captured=None):
         return self.module.validate_offline_cashier(token or self.token, profile, captured or self.captured)
 
+    def test_supervisor_requires_issued_permission_and_current_role(self):
+        self.employees._is_pos_supervisor = Mock(return_value=True)
+        with patch.object(self.module.time, "time", return_value=1793793600):
+            with self.assertRaises(PermissionError):
+                self.module.validate_offline_cashier(self.token, "Main POS", self.captured, require_supervisor=True)
+        with patch.object(self.module.time, "time", return_value=1793786400):
+            grant = self.module.create_offline_cashier_access("Main POS", "backup@example.com", "1234", supervisor=True)
+        key = hashlib.pbkdf2_hmac("sha256", b"1234", base64.b64decode(grant["salt"]), grant["iterations"], 32)
+        token = AESGCM(key).decrypt(base64.b64decode(grant["iv"]), base64.b64decode(grant["ciphertext"]), None).decode()
+        with patch.object(self.module.time, "time", return_value=1793793600):
+            self.assertEqual(self.module.validate_offline_cashier(
+                token, "Main POS", self.captured, require_supervisor=True), "backup@example.com")
+            self.employees._is_pos_supervisor.return_value = False
+            with self.assertRaises(PermissionError):
+                self.module.validate_offline_cashier(token, "Main POS", self.captured, require_supervisor=True)
+
     def test_encrypted_grant_has_no_plaintext_pin_or_token(self):
         self.assertNotIn(self.token, json.dumps(self.grant))
         self.assertNotIn("pin", self.grant)

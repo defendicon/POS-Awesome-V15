@@ -24,6 +24,7 @@ export function verifyGrant(token, profile, user, sessionUser) {
 			"Offline cashier access is expired or belongs to another session. Verify the cashier PIN again.",
 		);
 	}
+	return claims;
 }
 
 export async function openGrant(access, pin, profile, user, sessionUser) {

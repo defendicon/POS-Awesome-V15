@@ -61,6 +61,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 	const site = "https://erp.test.invalid";
 	const partition =
 		"persist:pos-erp-" + createHash("sha256").update(site).digest("hex");
+	let savedMarker = "";
 	for (const phase of [0, 1, 2, 3]) {
 		const first = phase === 0;
 		const app = await _electron.launch({
@@ -78,7 +79,8 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			await page.getByText("Terminal setup").waitFor();
 			if (first || phase === 3) {
 				await app.evaluate(
-					({ session, app }, { partition, access }) => {
+					({ session, app }, { partition, access, savedMarker }) => {
+						globalThis.testMarker = savedMarker;
 						const ses = session.fromPartition(partition, {
 							cache: false,
 						});
@@ -133,7 +135,9 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										profile_name: "Shop",
 										company: "Store",
 										checkout: {
-											terminal_version: 9,
+											terminal_version: 11,
+											change_date: true,
+											offers: [],
 											payment_types: { Cash: "Cash" },
 											floor: {
 												enabled: true,
@@ -253,27 +257,35 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										opening: "S1",
 										profile: "Shop",
 										user,
-										state: globalThis.testPosts
+										state: globalThis.testMarker
 											? "Native"
-											: "Ready",
-										marker: "transfer",
+											: "Web",
+										marker: globalThis.testMarker,
 										csrf_token: "fixture",
 									},
 								});
 							if (
 								url.pathname.endsWith("terminal_cutover.change")
-							)
+							) {
+								const req = await request.json();
+								if (
+									!globalThis.testMarker &&
+									(req.action !== "start" ||
+										!req.report.web_closed)
+								)
+									throw Error("Direct activation expected");
+								globalThis.testMarker = req.marker;
 								return Response.json({
 									message: {
 										opening: "S1",
-										marker: "transfer",
+										marker: req.marker,
 										state:
-											(await request.json()).action ===
-											"release"
+											req.action === "release"
 												? "Web"
 												: "Native",
 									},
 								});
+							}
 							if (method === "terminal_invoice_status") {
 								const client_request_id =
 									url.searchParams.get("client_request_id");
@@ -330,7 +342,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							});
 						});
 					},
-					{ partition, access: await provision() },
+					{ partition, access: await provision(), savedMarker },
 				);
 			}
 			if (first) {
@@ -349,6 +361,11 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByRole("button", { name: "Prepare this profile" })
 					.click();
+				await page.getByLabel("Cashier PIN").waitFor();
+				savedMarker = await app.evaluate(() => globalThis.testMarker);
+				assert.ok(savedMarker.length >= 32);
+				await page.getByLabel("Cashier PIN").fill("2468");
+				await page.getByText("Unlock offline").click();
 			} else {
 				await page.context().setOffline(true);
 				await page.getByLabel("Cashier PIN").fill("1111");
@@ -362,7 +379,23 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				.locator(".catalog")
 				.getByText("Synthetic soap", { exact: true })
 				.waitFor();
+			if (!first) {
+				await page.locator(".customer .dp__input").waitFor();
+				await page.locator(".customer-search > button").click();
+				await page.getByLabel("Find customer").fill("C1 sample");
+				await page.locator(".picker button[data-result]").waitFor();
+				await page.getByLabel("Find customer").press("Escape");
+			}
+			await page.getByLabel("Search items").fill("no-such-code");
+			await page
+				.locator(".catalog")
+				.getByText("Synthetic soap", { exact: true })
+				.waitFor({ state: "hidden" });
 			await page.getByLabel("Search items").fill("321");
+			await page
+				.locator(".catalog")
+				.getByText("Synthetic soap", { exact: true })
+				.waitFor();
 			await page
 				.getByRole("button", { name: "Search", exact: true })
 				.click();
@@ -371,6 +404,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				.getByText("Synthetic soap", { exact: true })
 				.waitFor();
 			await page.getByText("Customers 1").click();
+			await page.getByLabel("Search customers").fill("C1 sample");
 			await page.getByRole("cell", { name: "Sample customer" }).waitFor();
 			await page.getByText("Prices 1").click();
 			await page
@@ -388,9 +422,8 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByRole("button", { name: "List", exact: true })
 					.click();
-				await page
-					.getByRole("button", { name: "Add", exact: true })
-					.click();
+				await page.getByLabel("Search items").fill("321");
+				await page.getByLabel("Search items").press("Enter");
 				await page.getByText("Total 123.45 PKR").waitFor();
 				await page.getByTestId("cart-row-ABC").waitFor();
 				await page

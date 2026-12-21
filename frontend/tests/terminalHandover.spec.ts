@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import {
-	freezeTill,
+	detectWindowsOwner, recoverTill, freezeTill,
 	resumeTill,
 	stopped,
 } from "../src/posapp/services/terminalHandover";
@@ -95,4 +95,14 @@ it("an interrupted final request keeps the old till paused", async () => {
 	}).mockRejectedValueOnce(Error("lost reply"));
 	await expect(freezeTill(() => false)).rejects.toThrow(/lost reply/);
 	expect(stopped()).toBe(true);
+});
+
+it("detects direct Windows ownership in a new browser and refuses stale retirement",async()=>{
+const owner={...session,state:"Native",marker:"current"};
+call.mockResolvedValue({message:owner});
+expect(await detectWindowsOwner()).toEqual(owner);
+expect(stopped()).toBe(true);
+await expect(recoverTill("S","previous","retired old PC")).rejects.toThrow(/original/);
+expect(call.mock.calls.every(([args])=>args.type==="GET")).toBe(true);
+expect(stopped()).toBe(true);
 });
