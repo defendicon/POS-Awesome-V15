@@ -47,6 +47,9 @@ const active = ref<Resource>("items"),
 	qty = ref(1);
 const group = ref(""),
 	groups = ref<string[]>([]);
+const tracked = ref<Record<string, any>>(),
+	batch = ref(""),
+	serials = ref("");
 const records = ref<Record<string, any>[]>([]),
 	error = ref(""),
 	loading = ref(false);
@@ -68,6 +71,7 @@ const format = {
 };
 let ticket = 0;
 async function search(page = 0) {
+	tracked.value = undefined;
 	const id = ++ticket;
 	loading.value = true;
 	error.value = "";
@@ -111,16 +115,25 @@ function show(resource: Resource) {
 }
 function add(row: Record<string, any>) {
 	if (!props.enabled || props.busy || loading.value) return;
-	if (row.blocked) {
-		error.value = row.blocked;
+	if (!Number.isFinite(qty.value) || qty.value <= 0) {
+		error.value = "Use a positive quantity.";
 		return;
 	}
-	if (!Number.isSafeInteger(qty.value) || qty.value < 1) {
-		error.value = "Use a positive whole quantity.";
+	if (row.tracking && tracked.value !== row) {
+		tracked.value = row;
+		batch.value = "";
+		serials.value = "";
+		error.value = "";
 		return;
 	}
 	error.value = "";
-	emit("select", { op: "add", code: row.item_code, qty: qty.value });
+	emit("select", {
+		op: "add",
+		code: row.item_code,
+		qty: qty.value,
+		...(row.tracking ? { batch: batch.value, serials: serials.value } : {}),
+	});
+	tracked.value = undefined;
 	qty.value = 1;
 }
 onMounted(() => {
@@ -154,9 +167,25 @@ defineExpose({ show, refresh: () => search(offset.value) });
 				type="search"
 			/>
 			<label v-if="active === 'items' && enabled"
-				>QTY <input v-model.number="qty" type="number" min="1" max="999999"
+				>QTY <input v-model.number="qty" type="number" min="0.000001" step="any" max="999999"
 			/></label>
 			<button type="submit">Search</button>
+		</form>
+		<form v-if="tracked && enabled" @submit.prevent="add(tracked)" class="tracking">
+			<strong>{{ tracked.item_name }}</strong>
+			<label v-if="tracked.tracking.hasBatch"
+				>Batch<select v-model="batch" required>
+					<option value="">Select batch</option>
+					<option v-for="b in tracked.tracking.batches" :key="b.name" :value="b.name">
+						{{ b.name }} · {{ b.available }}
+					</option>
+				</select></label
+			>
+			<label v-if="tracked.tracking.hasSerial"
+				>Serials<textarea v-model="serials" required placeholder="One serial per line" />
+			</label>
+			<button :disabled="busy">Add selection</button
+			><button type="button" @click="tracked = undefined">Cancel</button>
 		</form>
 		<p v-if="error" role="alert">{{ error }}</p>
 		<div class="results">
@@ -170,7 +199,7 @@ defineExpose({ show, refresh: () => search(offset.value) });
 							variant="retail"
 							:item="r"
 							:pos-profile="info"
-							:format-currency="() => r.rate ?? '—'"
+							:format-currency="() => r.rate ?? (r.listRate ? 'List ' + r.listRate : '—')"
 							@click="add(r)"
 						/>
 						<small>{{ r.item_code }} · {{ r.stock_uom }}</small>
@@ -192,7 +221,9 @@ defineExpose({ show, refresh: () => search(offset.value) });
 						</button></template
 					>
 					<template #rate="{ item }: any"
-						><span :title="item.blocked">{{ item.rate ?? "—" }}</span></template
+						><span :title="item.blocked">{{
+							item.rate ?? (item.listRate ? "List " + item.listRate : "—")
+						}}</span></template
 					>
 					<template #stock="{ item }: any">{{ item.actual_qty ?? "—" }}</template>
 				</ItemsSelectorTable>
@@ -248,6 +279,16 @@ defineExpose({ show, refresh: () => search(offset.value) });
 	gap: 12px;
 	height: 100%;
 	min-height: 320px;
+}
+.tracking {
+	max-height: 150px;
+	overflow: auto;
+}
+.tracking textarea {
+	border: 1px solid #8998a5;
+	padding: 6px;
+	color: inherit;
+	max-width: 100%;
 }
 .results {
 	flex: 1;

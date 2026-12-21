@@ -175,6 +175,11 @@ function vault(file, safeStorage) {
 						cipher,
 						request,
 						invoice,
+						sale?.returnOf,
+						Boolean(
+							sale?.exchange &&
+								sale.journal?.state === "submitted",
+						),
 					);
 				},
 			};

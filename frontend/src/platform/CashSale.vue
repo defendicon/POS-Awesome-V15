@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from "vue";
+import { paymentBalance, type Tender } from "../offline/terminal/settlement";
 import PosCatalog from "./PosCatalog.vue";
 import CartItemRow from "../posapp/components/pos/invoice/CartItemRow.vue";
 import PaymentSummary from "../posapp/components/pos/payments/PaymentSummary.vue";
 import type { TerminalHost, Prepared } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; info?: Prepared; currency?: string }>();
 const emit = defineEmits<{ lock: [] }>();
+const exchangeMode = ref(""),
+	exchangeId = ref("");
+const orderNumber = ref(""),
+	returnId = ref(""),
+	historySearch = ref("");
 const catalog = ref<InstanceType<typeof PosCatalog>>();
 const list = ref(props.info?.priceList ?? ""),
 	customerName = ref(""),
@@ -46,8 +52,8 @@ function pricing(priceList: string, customer: string) {
 const state = ref<any>(),
 	busy = ref(false),
 	message = ref(""),
-	mode = ref(""),
-	paid = ref<number | string>(""),
+	tenders = ref<Tender[]>([]),
+	credit = ref(false),
 	confirm = ref("");
 const connected = ref(false),
 	sending = ref(false),
@@ -145,6 +151,8 @@ async function send(action: any) {
 	}
 	busy.value = true;
 	message.value = "";
+	exchangeId.value = "";
+	returnId.value = "";
 	confirm.value = "";
 	clearRequested.value = false;
 	try {
@@ -153,7 +161,8 @@ async function send(action: any) {
 			const response = await request({ ...action, revision: state.value?.revision });
 			if (response.backup)
 				message.value = "Backup verified · " + response.backup.bytes + " bytes";
-			if (response.saved) message.value = "Saved locally · " + response.saved;
+			if (response.completed) message.value = "Exchange submitted · " + response.completed;
+			else if (response.saved) message.value = "Saved locally · " + response.saved;
 		}
 		payment.value = false;
 		showDrafts.value = false;
@@ -163,9 +172,13 @@ async function send(action: any) {
 				l.uom = state.value.items[i].uom;
 				state.value.items[i].manual = l.discount;
 			});
-		mode.value = state.value.modes?.[0] || "";
-		paid.value = "";
-		if (["customer", "pay", "park", "resumeDraft", "clearCart"].includes(action.op)) {
+		credit.value = false;
+		resetPayments();
+		if (
+			["finishExchange", "order", "customer", "pay", "park", "resumeDraft", "clearCart"].includes(
+				action.op,
+			)
+		) {
 			customerName.value = "";
 			list.value = props.info?.priceList ?? "";
 			catalog.value?.show("items");
@@ -177,7 +190,7 @@ async function send(action: any) {
 		if (/expired|locked|access denied|fresh sync|clock/i.test(message.value)) emit("lock");
 	} finally {
 		busy.value = false;
-		if (!closed && action.op === "pay") void sync();
+		if (!closed && ["pay", "return"].includes(action.op)) void sync();
 	}
 }
 const editedIndex = computed(() => (state.value?.items ? state.value.lines.findIndex(changed) : -1));
@@ -191,17 +204,55 @@ function changed(l: any, i: number) {
 function dirty() {
 	return editedIndex.value >= 0;
 }
+const balance = computed(() =>
+	paymentBalance(state.value?.total || 0, tenders.value, state.value?.precision ?? 2),
+);
+const canPay = computed(() => {
+	const s = state.value;
+	if (
+		!s?.enabled ||
+		!s.items?.length ||
+		dirty() ||
+		tenders.value.some((r) => !(Number(r.amount) > 0)) ||
+		new Set(tenders.value.map((r) => r.mode)).size !== tenders.value.length
+	)
+		return false;
+	return credit.value
+		? s.credit && balance.value.due > 0 && (!tenders.value.length || s.partial)
+		: balance.value.due === 0;
+});
+function resetPayments() {
+	tenders.value =
+		credit.value || !state.value?.modes?.length ? [] : [{ mode: state.value.modes[0], amount: 0 }];
+}
+function split() {
+	const mode = state.value.modes.find((m: string) => !tenders.value.some((t) => t.mode === m));
+	if (mode) tenders.value.push({ mode, amount: 0 });
+}
+const submitted = computed(() =>
+	state.value?.submitted?.filter((row: any) =>
+		[row.erp, row.customer, row.order, row.returnAgainst].some((text) =>
+			String(text || "")
+				.toLowerCase()
+				.includes(historySearch.value.trim().toLowerCase()),
+		),
+	),
+);
+function difference(total: number) {
+	return paymentBalance(state.value.total, [{ mode: "credit", amount: total }], state.value.precision)
+		.due;
+}
 function pay() {
 	const s = state.value;
-	if (!payment.value || !s?.enabled || dirty() || paid.value !== s.total) return;
+	if (!payment.value || !canPay.value) return;
 	void send({
 		op: "pay",
 		id: s.id,
 		date: s.date,
 		generation: s.generation,
 		total: s.total,
-		mode: mode.value,
-		paid: paid.value,
+		credit: credit.value,
+		tenders: tenders.value.map(({ mode, amount }) => ({ mode, amount })),
 	});
 }
 onMounted(() => {
@@ -253,7 +304,7 @@ onUnmounted(() => {
 				ref="catalog"
 				:host="host"
 				:info="info"
-				:enabled="!!state?.enabled && !payment"
+				:enabled="!!state?.enabled && !payment && !state?.order && !state?.exchange"
 				:busy="busy"
 				@lock="emit('lock')"
 				@select="send"
@@ -261,7 +312,7 @@ onUnmounted(() => {
 			/>
 			<section class="invoice">
 				<header>
-					<strong>Sales Invoice</strong>
+					<strong>{{ state?.doctype || "Invoice" }}</strong>
 					<button :disabled="busy" @click="send({ op: 'read' })">Reload cart</button>
 					<button :disabled="busy || !state" @click="send({ op: 'backup' })">
 						Verify and back up
@@ -269,245 +320,364 @@ onUnmounted(() => {
 				</header>
 				<p v-if="message" role="status" class="notice">{{ message }}</p>
 				<fieldset v-if="state" :disabled="busy">
-					<div class="customer">
+					<form
+						v-if="state.allowOrders && !state.lines.length && state.enabled"
+						@submit.prevent="send({ op: 'order', name: orderNumber })"
+					>
+						<input
+							v-model.trim="orderNumber"
+							placeholder="Sales Order number"
+							aria-label="Sales Order number"
+							style="width: 190px"
+							maxlength="140"
+						/>
+						<button :disabled="!connected || !orderNumber">Select S.O</button
+						><small v-if="!connected">Enable sync to verify orders.</small>
+					</form>
+					<p v-if="state.order">
+						Linked order {{ state.order }} · Online confirmation required at payment.
+					</p>
+					<div v-if="state.exchange" role="alert">
+						<strong>Online exchange · {{ state.exchange.against }}</strong>
+						<p>
+							Replacement {{ state.exchange.total }} ·
+							{{
+								state.exchange.difference > 0
+									? "Collect"
+									: state.exchange.difference < 0
+										? "Customer credit"
+										: "Even exchange"
+							}}
+							{{ Math.abs(state.exchange.difference) }} {{ state.exchange.mode }}
+						</p>
+						<p>
+							Request {{ state.exchange.id }} · If interrupted, repeat this check with the
+							same request.
+						</p>
 						<button
-							:disabled="!state.enabled || payment"
-							@click="catalog?.show('customers')"
+							:disabled="!connected"
+							@click="send({ op: 'finishExchange', id: state.exchange.id })"
 						>
-							<small>Customer Details</small
-							><strong>{{ customerName || state.customer || "Select customer" }}</strong>
-							<v-icon icon="mdi-chevron-down" />
+							Check and submit exchange
 						</button>
-						<div>
-							<small>Posting and Price List</small
-							><strong
-								>{{ state.date || "Sale date at checkout" }} ·
-								{{ state.list || list }}</strong
-							>
-						</div>
 					</div>
-					<p v-if="state.blocked" role="alert">{{ state.blocked }}</p>
-					<template v-if="!payment">
-						<header>
-							<h3>Invoice Items · {{ state.lines.length }}</h3>
+					<template v-else
+						><div class="customer">
 							<button
-								:disabled="!state.enabled || !state.lines.length || dirty()"
-								@click="send({ op: 'park', id: state.id })"
+								:disabled="!state.enabled || payment || !!state.order"
+								@click="catalog?.show('customers')"
 							>
-								Save &amp; Clear
+								<small>Customer Details</small
+								><strong>{{
+									customerName || state.customer || "Select customer"
+								}}</strong>
+								<v-icon icon="mdi-chevron-down" />
 							</button>
-							<button
-								:disabled="!state.drafts?.length"
-								:aria-expanded="showDrafts"
-								@click="showDrafts = !showDrafts"
-							>
-								Drafts · {{ state.drafts?.length || 0 }}
-							</button>
-						</header>
-						<div v-if="showDrafts" class="draft-list">
-							<p v-if="state.lines.length">
-								Save or cancel your current sale before resuming a draft.
-							</p>
-							<p v-for="d in state.drafts" :key="d.id">
-								{{ d.customer }} · {{ d.count }} lines ·
-								{{ new Date(d.saved).toLocaleString() }}
-								<button
-									:disabled="!state.enabled || !!state.lines.length"
-									@click="send({ op: 'resumeDraft', id: d.id })"
+							<div>
+								<small>Posting and Price List</small
+								><strong
+									>{{ state.date || "Sale date at checkout" }} ·
+									{{ state.list || list }}</strong
 								>
-									Resume draft
-								</button>
-							</p>
-						</div>
-						<div class="cart-scroll">
-							<p v-if="!state.lines.length" class="empty">
-								<v-icon size="42" icon="mdi-cart-outline" /><strong
-									>Your cart is empty</strong
-								>Choose a customer and add items from the catalog.
-							</p>
-							<table v-else-if="state.items">
-								<thead>
-									<tr>
-										<th>Name</th>
-										<th>List rate</th>
-										<th>Qty</th>
-										<th>UOM</th>
-										<th>Discount %</th>
-										<th>Rate</th>
-										<th>Amount</th>
-										<th>Actions</th>
-									</tr>
-								</thead>
-								<tbody>
-									<CartItemRow
-										v-for="(line, i) in state.lines"
-										:key="state.revision + '-' + line.code"
-										:item="state.items[i]"
-										:controls-key="
-											JSON.stringify([
-												line.qty,
-												line.uom,
-												line.discount,
-												state.enabled,
-												editingOther(Number(i)),
-											])
-										"
-										:visible-columns="columns"
-										:row-index="Number(i)"
-										:pos-profile="info"
-										:display-currency="info?.currency || currency || ''"
-										:is-negative="(n: number) => n < 0"
-										:currency-symbol="() => ''"
-										:format-currency="format"
-										:format-float="format"
-									>
-										<template #controls>
-											<td>
-												<input
-													v-model.number="line.qty"
-													:disabled="
-														!state.enabled || editingOther(Number(i))
-													"
-													aria-label="Qty"
-													type="number"
-													min="1"
-													@keydown.enter="send({ op: 'edit', ...line })"
-												/>
-											</td>
-											<td>
-												<select
-													v-model="line.uom"
-													:disabled="
-														!state.enabled || editingOther(Number(i))
-													"
-													aria-label="UOM"
-												>
-													<option
-														v-for="unit in state.items[i].units"
-														:key="unit"
-													>
-														{{ unit }}
-													</option></select
-												><small v-if="state.items[i].available != null"
-													>{{ state.items[i].available }} available</small
-												>
-											</td>
-											<td>
-												<input
-													v-if="state.items[i].editable"
-													v-model.number="line.discount"
-													:disabled="
-														!state.enabled || editingOther(Number(i))
-													"
-													aria-label="Discount %"
-													type="number"
-													min="0"
-													max="100"
-													step="any"
-												/>
-												<span v-else
-													>{{ state.items[i].discount_percentage }}%</span
-												><small
-													>{{ state.items[i].discount_amount }} per
-													unit</small
-												>
-											</td>
-											<td>{{ state.items[i].rate }}</td>
-											<td>{{ state.items[i].amount }}</td>
-											<td>
-												<button
-													v-if="state.enabled"
-													:disabled="!changed(line, Number(i))"
-													@click="send({ op: 'edit', ...line })"
-												>
-													Apply
-												</button>
-												<button
-													@click="send({ op: 'remove', code: line.code })"
-												>
-													Remove
-												</button>
-											</td>
-										</template>
-									</CartItemRow>
-								</tbody>
-							</table>
-							<div v-else v-for="line in state.lines" :key="line.code">
-								{{ line.code }} × {{ line.qty }}
-								<button @click="send({ op: 'remove', code: line.code })">Remove</button>
 							</div>
 						</div>
-						<p v-if="dirty()" role="alert">
-							Apply each edit before continuing. Reload cart discards unapplied changes.
+						<p v-for="warning in state.warnings" :key="warning" role="alert">
+							{{ warning }}
 						</p>
-					</template>
-					<section v-else class="payment">
-						<header>
-							<strong>Payment</strong
-							><button @click="payment = false">Back to cart</button>
-						</header>
-						<PaymentSummary
-							:invoice_doc="{
-								currency: info?.currency || currency || '',
-								grand_total: state.total,
-							}"
-							:total_payments_display="String(paid || 0)"
-							:diff_payment_display="format(Math.abs(state.total - Number(paid)))"
-							:diff_label="Number(paid) > state.total ? 'Excess' : 'Remaining'"
-							:diff-payment="state.total - Number(paid)"
-							:currency-symbol="currencySymbol"
-							:format-currency="format"
-						/>
-						<form @submit.prevent="pay">
-							<label
-								>Payment<select v-model="mode">
-									<option v-for="m in state.modes" :key="m">{{ m }}</option>
-								</select></label
-							>
-							<label
-								>Exact cash<input
-									v-model.number="paid"
-									type="number"
-									step="any"
-									required
-									min="0"
-							/></label>
-							<button type="button" @click="paid = state.total">Exact amount</button>
-							<button
-								class="pay"
-								:disabled="!state.enabled || paid !== state.total || dirty()"
-							>
-								Save pending invoice
+						<p v-if="state.exchangeRate && state.exchangeRate !== 1">
+							Exchange rate {{ state.exchangeRate }}
+						</p>
+						<p v-for="gift in state.gifts" :key="gift.item_code">
+							Free · {{ gift.item_name || gift.item_code }} × {{ gift.qty }}
+							{{ gift.uom }}
+						</p>
+						<p v-if="state.blocked" role="alert">{{ state.blocked }}</p>
+						<template v-if="!payment">
+							<header>
+								<h3>Invoice Items · {{ state.lines.length }}</h3>
+								<button
+									:disabled="!state.enabled || !state.lines.length || dirty()"
+									@click="send({ op: 'park', id: state.id })"
+								>
+									Save &amp; Clear
+								</button>
+								<button
+									:disabled="!state.drafts?.length"
+									:aria-expanded="showDrafts"
+									@click="showDrafts = !showDrafts"
+								>
+									Drafts · {{ state.drafts?.length || 0 }}
+								</button>
+							</header>
+							<div v-if="showDrafts" class="draft-list">
+								<p v-if="state.lines.length">
+									Save or cancel your current sale before resuming a draft.
+								</p>
+								<p v-for="d in state.drafts" :key="d.id">
+									{{ d.customer }} · {{ d.count }} lines ·
+									{{ new Date(d.saved).toLocaleString() }}
+									<button
+										:disabled="!state.enabled || !!state.lines.length"
+										@click="send({ op: 'resumeDraft', id: d.id })"
+									>
+										Resume draft
+									</button>
+								</p>
+							</div>
+							<div class="cart-scroll">
+								<p v-if="!state.lines.length" class="empty">
+									<v-icon size="42" icon="mdi-cart-outline" /><strong
+										>Your cart is empty</strong
+									>Choose a customer and add items from the catalog.
+								</p>
+								<table v-else-if="state.items">
+									<thead>
+										<tr>
+											<th>Name</th>
+											<th>List rate</th>
+											<th>Qty</th>
+											<th>UOM</th>
+											<th>Discount %</th>
+											<th>Rate</th>
+											<th>Amount</th>
+											<th>Actions</th>
+										</tr>
+									</thead>
+									<tbody>
+										<CartItemRow
+											v-for="(line, i) in state.lines"
+											:key="state.revision + '-' + line.code"
+											:item="state.items[i]"
+											:controls-key="
+												JSON.stringify([
+													line.qty,
+													line.uom,
+													line.discount,
+													state.enabled,
+													state.order,
+													editingOther(Number(i)),
+												])
+											"
+											:visible-columns="columns"
+											:row-index="Number(i)"
+											:pos-profile="info"
+											:display-currency="info?.currency || currency || ''"
+											:is-negative="(n: number) => n < 0"
+											:currency-symbol="() => ''"
+											:format-currency="format"
+											:format-float="format"
+										>
+											<template #controls>
+												<td>
+													<input
+														v-model.number="line.qty"
+														:disabled="
+															!state.enabled ||
+															!!state.order ||
+															editingOther(Number(i))
+														"
+														aria-label="Qty"
+														type="number"
+														min="0.000001"
+														step="any"
+														@keydown.enter="send({ op: 'edit', ...line })"
+													/>
+												</td>
+												<td>
+													<select
+														v-model="line.uom"
+														:disabled="
+															!state.enabled ||
+															!!state.order ||
+															editingOther(Number(i))
+														"
+														aria-label="UOM"
+													>
+														<option
+															v-for="unit in state.items[i].units"
+															:key="unit"
+														>
+															{{ unit }}
+														</option></select
+													><small v-if="state.items[i].available != null"
+														>{{ state.items[i].available }} available</small
+													>
+												</td>
+												<td>
+													<input
+														v-if="state.items[i].editable"
+														v-model.number="line.discount"
+														:disabled="
+															!state.enabled ||
+															!!state.order ||
+															editingOther(Number(i))
+														"
+														aria-label="Discount %"
+														type="number"
+														min="0"
+														max="100"
+														step="any"
+													/>
+													<span v-else
+														>{{ state.items[i].discount_percentage }}%</span
+													><small
+														>{{ state.items[i].discount_amount }} per
+														unit</small
+													>
+												</td>
+												<td>
+													{{ state.items[i].rate
+													}}<small v-if="line.batch"
+														>Batch {{ line.batch }}</small
+													><small v-if="line.serials"
+														>Serial {{ line.serials }}</small
+													>
+												</td>
+												<td>{{ state.items[i].amount }}</td>
+												<td>
+													<button
+														v-if="state.enabled && !state.order"
+														:disabled="!changed(line, Number(i))"
+														@click="send({ op: 'edit', ...line })"
+													>
+														Apply
+													</button>
+													<button
+														v-if="!state.order"
+														@click="send({ op: 'remove', code: line.code })"
+													>
+														Remove
+													</button>
+												</td>
+											</template>
+										</CartItemRow>
+									</tbody>
+								</table>
+								<div v-else v-for="line in state.lines" :key="line.code">
+									{{ line.code }} × {{ line.qty }}
+									<button
+										v-if="!state.order"
+										@click="send({ op: 'remove', code: line.code })"
+									>
+										Remove
+									</button>
+								</div>
+							</div>
+							<p v-if="dirty()" role="alert">
+								Apply each edit before continuing. Reload cart discards unapplied
+								changes.
+							</p>
+						</template>
+						<section v-else class="payment">
+							<header>
+								<strong>Payment</strong
+								><button @click="payment = false">Back to cart</button>
+							</header>
+							<PaymentSummary
+								:invoice_doc="{
+									currency: info?.currency || currency || '',
+									grand_total: state.total,
+								}"
+								:total_payments_display="String(balance.paid)"
+								:diff_payment_display="format(Math.abs(balance.due))"
+								:diff_label="
+									credit ? 'On credit' : balance.due < 0 ? 'Excess' : 'Remaining'
+								"
+								:diff-payment="balance.due"
+								:currency-symbol="currencySymbol"
+								:format-currency="format"
+							/>
+							<form @submit.prevent="pay">
+								<label v-if="state.credit"
+									><input type="checkbox" v-model="credit" @change="resetPayments" />
+									Credit sale</label
+								>
+								<div class="tender" v-for="(r, i) in tenders" :key="i">
+									<label
+										>Payment<select v-model="r.mode">
+											<option
+												v-for="m in state.modes"
+												:key="m"
+												:disabled="
+													m !== r.mode && tenders.some((x) => x.mode === m)
+												"
+											>
+												{{ m }}
+											</option>
+										</select></label
+									>
+									<label
+										>{{ tenders.length === 1 && !credit ? "Exact cash" : "Amount"
+										}}<input
+											v-model.number="r.amount"
+											type="number"
+											step="any"
+											required
+											min="0"
+									/></label>
+									<button
+										type="button"
+										v-if="tenders.length > 1 || credit"
+										@click="tenders.splice(i, 1)"
+									>
+										Remove
+									</button>
+								</div>
+								<button
+									type="button"
+									v-if="
+										(!credit || state.partial) &&
+										tenders.length < state.modes.length
+									"
+									@click="split"
+								>
+									{{ credit ? "Add partial payment" : "Split payment" }}
+								</button>
+								<button
+									type="button"
+									v-if="!credit && tenders.length === 1"
+									@click="tenders[0]!.amount = state.total"
+								>
+									Exact amount
+								</button>
+								<p v-if="credit">
+									Outstanding {{ balance.due }} {{ info?.currency }} · ERPNext checks
+									the credit limit on sync.
+								</p>
+								<button class="pay" :disabled="!canPay">Save pending invoice</button>
+							</form>
+						</section>
+						<div v-if="clearRequested" role="alert">
+							Discard this unpaid cart?
+							<button @click="send({ op: 'clearCart', id: state.id })">
+								Discard cart
 							</button>
-						</form>
-					</section>
-					<div v-if="clearRequested" role="alert">
-						Discard this unpaid cart?
-						<button @click="send({ op: 'clearCart', id: state.id })">Discard cart</button>
-						<button @click="clearRequested = false">Keep cart</button>
-					</div>
-					<div class="summary">
+							<button @click="clearRequested = false">Keep cart</button>
+						</div>
+						<div class="summary">
+							<button
+								v-if="!payment && state.lines.length"
+								class="danger"
+								:disabled="dirty() || !state.enabled"
+								@click="clearRequested = true"
+							>
+								Cancel Sale
+							</button>
+							<span>Net {{ state.net ?? 0 }} · Tax {{ state.tax ?? 0 }}</span
+							><strong
+								>Total {{ state.total ?? 0 }}
+								{{ info?.currency || currency || "" }}</strong
+							>
+						</div>
 						<button
-							v-if="!payment && state.lines.length"
-							class="danger"
-							:disabled="dirty() || !state.enabled"
-							@click="clearRequested = true"
+							v-if="!payment"
+							class="pay"
+							:disabled="!state.enabled || !state.items?.length || dirty()"
+							@click="payment = true"
 						>
-							Cancel Sale
+							PAY
 						</button>
-						<span>Net {{ state.net ?? 0 }} · Tax {{ state.tax ?? 0 }}</span
-						><strong
-							>Total {{ state.total ?? 0 }} {{ info?.currency || currency || "" }}</strong
-						>
-					</div>
-					<button
-						v-if="!payment"
-						class="pay"
-						:disabled="!state.enabled || !state.items?.length || dirty()"
-						@click="payment = true"
-					>
-						PAY
-					</button>
+					</template>
 					<div class="history">
 						<details v-if="state.pending.length">
 							<summary>Pending on this device · {{ state.pending.length }}</summary>
@@ -517,6 +687,10 @@ onUnmounted(() => {
 									{{ row.total }} {{ row.currency }}<br />{{ row.id }}
 								</p>
 								<strong>{{ row.status }}</strong>
+								<p v-if="row.returnAgainst">
+									Pending return against {{ row.returnAgainst }} · Wait for submission
+									before refund.
+								</p>
 								<button @click="preview(row.id)">Receipt</button>
 								<button
 									v-if="connected"
@@ -543,7 +717,19 @@ onUnmounted(() => {
 						<details v-if="state.submitted.length">
 							<summary>Submitted · {{ state.submitted.length }}</summary>
 							<p>Refresh the catalog online to update stock after submission.</p>
-							<div v-for="row in state.submitted" :key="row.id">
+							<input
+								v-model="historySearch"
+								placeholder="Invoice or customer"
+								aria-label="Search submitted invoices"
+								style="width: 100%"
+							/>
+							<div v-for="row in submitted" :key="row.id">
+								<p v-if="row.returnAgainst">Return against {{ row.returnAgainst }}</p>
+								<p v-if="row.exchange">
+									Exchange {{ row.exchange.reference }} · Credit note
+									{{ row.exchange.return_invoice }}
+								</p>
+								<p v-if="row.order">Sales Order {{ row.order }}</p>
 								<p>
 									{{ row.erp }} · {{ row.customer }} · {{ row.total }}
 									{{ row.currency }}
@@ -552,6 +738,100 @@ onUnmounted(() => {
 								<button v-if="connected" @click="official(row.id)">
 									Print ERPNext invoice
 								</button>
+								<template
+									v-if="
+										state.allowReturns &&
+										state.enabled &&
+										!row.returnAgainst &&
+										!row.exchange &&
+										!row.order
+									"
+								>
+									<div
+										v-if="
+											state.allowExchange &&
+											state.items?.length &&
+											!state.order &&
+											!payment &&
+											row.customer === state.customer
+										"
+									>
+										<button
+											v-if="exchangeId !== row.id"
+											:disabled="!connected || dirty() || !!state.drafts?.length"
+											@click="
+												exchangeId = row.id;
+												exchangeMode = state.cashModes[0] || '';
+											"
+										>
+											Item Exchange
+										</button>
+										<div v-else role="alert">
+											Return the full original cash sale {{ row.erp }} against the
+											current cart.
+											{{
+												difference(row.total) > 0
+													? "Collect"
+													: difference(row.total) < 0
+														? "Customer credit"
+														: "No difference"
+											}}
+											{{ Math.abs(difference(row.total)) }} {{ row.currency }}.
+											<select
+												v-if="difference(row.total) > 0"
+												aria-label="Exchange cash account"
+												v-model="exchangeMode"
+											>
+												<option v-for="m in state.cashModes" :key="m">
+													{{ m }}
+												</option>
+											</select>
+											<p>
+												Preparing locks this cart until the online exchange
+												completes.
+											</p>
+											<button
+												:disabled="
+													!connected ||
+													dirty() ||
+													(difference(row.total) > 0 && !exchangeMode)
+												"
+												@click="
+													send({
+														op: 'exchange',
+														original: row.id,
+														id: state.id,
+														total: state.total,
+														date: state.date,
+														difference: difference(row.total),
+														mode: exchangeMode,
+													})
+												"
+											>
+												Prepare exchange
+											</button>
+											<button @click="exchangeId = ''">Back</button>
+										</div>
+									</div>
+									<button
+										v-if="returnId !== row.id"
+										:disabled="
+											!connected || !!state.lines.length || !!state.drafts?.length
+										"
+										@click="returnId = row.id"
+									>
+										Sales Return
+									</button>
+									<div v-else role="alert">
+										Return the entire cash sale {{ row.erp }} for {{ row.total }}
+										{{ row.currency }}? Wait for ERPNext confirmation before paying
+										out.
+										<button @click="send({ op: 'return', id: row.id })">
+											Confirm full return
+										</button>
+										<button @click="returnId = ''">Keep sale</button>
+									</div>
+								</template>
 							</div>
 						</details>
 					</div>
@@ -584,9 +864,23 @@ onUnmounted(() => {
 						{{ receipt.invoice.posa_cashier }}
 					</p>
 					<p>{{ receipt.invoice.customer_name || receipt.invoice.customer }}</p>
+					<p v-if="receipt.exchange">
+						Exchange {{ receipt.exchange.reference }} · Credit note
+						{{ receipt.exchange.return_invoice }} · Allocated
+						{{ receipt.exchange.allocated }} · Customer credit
+						{{ Math.max(0, -receipt.exchange.difference) }}
+					</p>
+					<p v-if="receipt.invoice.is_return">
+						Sales Return · {{ receipt.invoice.return_against }}
+					</p>
+					<p v-if="receipt.invoice.items[0]?.sales_order">
+						Sales Order · {{ receipt.invoice.items[0].sales_order }}
+					</p>
 					<p v-for="line in receipt.invoice.items" :key="line.item_code">
 						{{ line.item_code }} · {{ line.item_name }}<br />{{ line.qty }} {{ line.uom }} ×
 						{{ line.rate }} = {{ line.amount }}
+						<span v-if="line.batch_no"><br />Batch {{ line.batch_no }}</span>
+						<span v-if="line.serial_no"><br />Serial {{ line.serial_no }}</span>
 						<span v-if="line.discount_amount"
 							><br />Discount per unit {{ line.discount_amount }}</span
 						>
@@ -598,6 +892,10 @@ onUnmounted(() => {
 					<strong
 						>Total {{ receipt.invoice.grand_total }} {{ receipt.invoice.currency }}</strong
 					>
+					<p v-if="receipt.invoice.outstanding_amount">
+						Outstanding {{ receipt.invoice.outstanding_amount }}
+						{{ receipt.invoice.currency }}
+					</p>
 					<p v-for="payment in receipt.invoice.payments" :key="payment.mode_of_payment">
 						{{ payment.mode_of_payment }} paid {{ payment.amount }}
 					</p>
@@ -740,6 +1038,17 @@ footer {
 }
 .payment header {
 	margin-bottom: 22px;
+}
+.tender {
+	display: flex;
+	gap: 12px;
+	align-items: end;
+	flex-wrap: wrap;
+	width: 100%;
+}
+.payment input[type="checkbox"] {
+	width: auto;
+	appearance: auto;
 }
 .payment form {
 	margin-top: 14px;

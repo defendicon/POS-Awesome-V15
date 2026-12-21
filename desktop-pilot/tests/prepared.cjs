@@ -95,6 +95,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							customer: "C1",
 							payments: [{ mode_of_payment: "Cash" }],
 							update_stock: 1,
+							posa_enable_below_cost_guard: 1,
 							posa_allow_user_to_edit_item_discount: 1,
 						};
 						const data = {
@@ -132,6 +133,15 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										profile_name: "Shop",
 										company: "Store",
 										checkout: {
+											terminal_version: 8,
+											payment_types: { Cash: "Cash" },
+											floor: {
+												enabled: true,
+												action: "Block",
+												minimum_margin_percentage: 5,
+												missing_cost_action: "Block",
+											},
+											whole_uoms: ["Box"],
 											timezone: "Asia/Karachi",
 											precision: 2,
 											taxes: [],
@@ -151,6 +161,9 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										item_group: "Soap",
 										item_name: "Synthetic soap",
 										stock_uom: "Box",
+										_buying_prices_by_uom: {
+											Box: { base_price_list_rate: 80 },
+										},
 										is_stock_item: 1,
 										barcodes: ["321"],
 									},

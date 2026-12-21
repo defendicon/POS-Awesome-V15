@@ -69,5 +69,12 @@ test("only one lease wins and stale completions and cancellation fail across res
 	assert.throws(() => db.finish(...a, id, "original", true, cipher));
 	db.finish(...a, id, "recovery", true, cipher);
 	assert.equal(db.claim(...a, id, 2, "duplicate", 900000), false);
+	assert.throws(() => db.change(...a, 2, null, "refund", cipher, "wrong-id"));
+	db.change(...a, 2, null, "refund", cipher, id);
+	assert.equal(db.inventory().pending, 1);
+	db.change(...a, 3, cipher);
+	db.change(...a, 4, null, "replacement", cipher, undefined, true);
+	assert.equal(db.inventory().pending, 1);
+	assert.equal(db.claim(...a, "replacement", 0, "retry", 900000), false);
 	db.close();
 });

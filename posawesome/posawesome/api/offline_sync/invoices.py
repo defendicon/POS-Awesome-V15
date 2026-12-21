@@ -114,7 +114,7 @@ def repair_invoice_outbox_entry(
 
 
 @frappe.whitelist(methods=["GET"])
-def terminal_invoice_status(client_request_id, company, pos_profile, opening):
+def terminal_invoice_status(client_request_id, company, pos_profile, opening, document_type="Sales Invoice"):
     """Check a cashier request without invoking supervisor ledger repair."""
     from frappe.sessions import get_csrf_token
     from posawesome.posawesome.api.invoice_processing import creation
@@ -123,21 +123,21 @@ def terminal_invoice_status(client_request_id, company, pos_profile, opening):
     if not request_id or not opening:
         frappe.throw("Invoice identity and opening are required")
     profile = creation._resolve_authorized_invoice_profile({"company": company, "pos_profile": pos_profile})
-    if (profile.get("company") != company or profile.get("name") != pos_profile
-            or profile.get("create_pos_invoice_instead_of_sales_invoice")):
-        frappe.throw("Sales Invoice profile required", frappe.PermissionError)
+    expected = "POS Invoice" if str(profile.get("create_pos_invoice_instead_of_sales_invoice")) in ("1", "True") else "Sales Invoice"
+    if profile.get("company") != company or profile.get("name") != pos_profile or document_type != expected:
+        frappe.throw("Invoice type or profile changed", frappe.PermissionError)
     creation._resolve_current_invoice_opening_shift(profile, opening)
-    ledger = creation._get_submission_ledger(request_id, company, pos_profile, "Sales Invoice")
-    creation._assert_submission_ledger_scope(ledger, pos_profile, company, "Sales Invoice")
+    ledger = creation._get_submission_ledger(request_id, company, pos_profile, expected)
+    creation._assert_submission_ledger_scope(ledger, pos_profile, company, expected)
     doc = creation.find_invoice_by_client_request_id(
-        request_id, preferred_doctype="Sales Invoice", pos_profile=pos_profile,
+        request_id, preferred_doctype=expected, pos_profile=pos_profile,
         company=company, permission_type="read",
     )
     if not doc and ledger and ledger.get("invoice_name"):
         doc = creation._get_scoped_invoice_doc(
-            "Sales Invoice", ledger.get("invoice_name"), pos_profile, company, "read"
+            expected, ledger.get("invoice_name"), pos_profile, company, "read"
         )
-    if doc and (doc.get("doctype") != "Sales Invoice" or doc.get("posa_pos_opening_shift") != opening
+    if doc and (doc.get("doctype") != expected or doc.get("posa_pos_opening_shift") != opening
                 or doc.get("posa_client_request_id") not in (None, "", request_id)):
         frappe.throw("Invoice scope changed", frappe.PermissionError)
     return {
@@ -147,3 +147,105 @@ def terminal_invoice_status(client_request_id, company, pos_profile, opening):
         "missing": not doc and not ledger,
         "csrf_token": get_csrf_token(),
     }
+
+
+@frappe.whitelist(methods=["GET"])
+def terminal_source(company, pos_profile, opening, kind, name):
+    """Read a permitted source document for the current opening without creating a draft."""
+    from frappe.utils import cint, flt
+    from posawesome.posawesome.api.invoice_processing import creation
+    from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
+
+    profile = get_authorized_pos_profile(pos_profile, company)
+    creation._resolve_current_invoice_opening_shift(profile, opening)
+    if (kind not in ("order", "return") or not isinstance(name, str) or not name or profile.get("company") != company
+            or profile.get("name") != pos_profile or cint(profile.get("create_pos_invoice_instead_of_sales_invoice"))):
+        frappe.throw("Invalid source scope", frappe.PermissionError)
+    source = frappe.get_doc("Sales Order" if kind == "order" else "Sales Invoice", name)
+    source.check_permission("read")
+    if (source.docstatus != 1 or source.company != company or source.currency != profile.currency
+            or source.get("is_return") or source.get("status") in ("Closed", "On Hold", "Cancelled")):
+        frappe.throw("Source document is unavailable", frappe.PermissionError)
+    if kind == "order":
+        from posawesome.posawesome.api.invoices import create_sales_invoice_from_order
+
+        flag = profile.get("custom_allow_select_sales_order")
+        if not cint(profile.get("posa_allow_sales_order") if flag is None else flag):
+            frappe.throw("Sales Order selection disabled", frappe.PermissionError)
+        invoice = create_sales_invoice_from_order(name)
+        if invoice.get("advances") or flt(source.get("advance_paid")) or flt(invoice.get("discount_amount")):
+            frappe.throw("Use web POS for orders with advances or additional discounts")
+        items = invoice.get("items") or []
+        total = invoice.grand_total
+    else:
+        from posawesome.posawesome.api.invoice_processing.returns import get_invoice_for_return
+
+        if not cint(profile.get("posa_allow_return")) or source.pos_profile != pos_profile:
+            frappe.throw("Sales Return disabled", frappe.PermissionError)
+        original = get_invoice_for_return(name, pos_profile)
+        items = original["items"]
+        total = source.grand_total
+        if (original["posa_return_expired"] or original["is_fully_returned"]
+                or flt(original["posa_refundable_amount"]) + 0.000001 < flt(total)
+                or len(items) != len(source.items)
+                or any(flt(row.get("qty")) != flt(old.qty) for row, old in zip(items, source.items))):
+            frappe.throw("Original invoice needs review in web POS")
+    if not items or any(row.get("warehouse") != profile.warehouse for row in items):
+        frappe.throw("Source warehouse mismatch", frappe.PermissionError)
+    return {
+        "kind": kind, "name": name, "customer": source.customer, "currency": source.currency,
+        "total": flt(total), "user": frappe.session.user, "opening": opening,
+        "items": [{k: row.get(k) for k in ("item_code", "qty", "uom", "rate", "so_detail")} for row in items],
+    }
+
+@frappe.whitelist(methods=["POST"])
+def terminal_exchange(terminal, client_request_id, return_invoice, sale_invoice):
+    """Serialize a native exchange and recover a lost response through the existing exchange ledger."""
+    from posawesome.posawesome.api.exchange import get_item_exchange, submit_item_exchange
+    from posawesome.posawesome.api.invoice_processing import creation
+    from posawesome.posawesome.api.terminal_cutover import check_writer, _read
+
+    sale = _ensure_dict(sale_invoice)
+    credit = _ensure_dict(return_invoice)
+    opening = sale.get("posa_pos_opening_shift")
+    profile = creation._resolve_authorized_invoice_profile(sale, credit)
+    creation._resolve_current_invoice_opening_shift(profile, opening)
+    if (not opening or opening != credit.get("posa_pos_opening_shift") or not terminal
+            or not client_request_id or sale.get("posa_client_request_id") != client_request_id
+            or credit.get("posa_client_request_id") != f"{client_request_id}-return"
+            or not sale.get("_posa_offline_cashier_token")
+            or sale.get("_posa_offline_cashier_token") != credit.get("_posa_offline_cashier_token")
+            or not credit.get("return_against") or credit.get("customer") != sale.get("customer")
+            or not sale.get("posa_cashier") or sale.get("posa_cashier") != credit.get("posa_cashier")):
+        frappe.throw("Invalid exchange scope", frappe.PermissionError)
+    assignment = _read(opening, lock=True)
+    if not assignment or assignment.state != "Native":
+        frappe.throw("Windows billing required", frappe.PermissionError)
+    previous = getattr(frappe.flags, "pos_writer", None)
+    frappe.flags.pos_writer = terminal
+    try:
+        check_writer(sale)
+        check_writer(credit)
+        result = get_item_exchange(client_request_id, profile.name)
+        if not result:
+            terminal_source(profile.company, profile.name, opening, "return", credit.get("return_against"))
+            result = submit_item_exchange(
+                credit, sale, data={}, pos_profile=profile.name, client_request_id=client_request_id
+            )
+        returned = result.get("return_invoice_doc") or {}
+        if (result.get("posa_pos_opening_shift") != opening or result.get("customer") != sale.get("customer")
+                or returned.get("posa_pos_opening_shift") != opening
+                or result.get("posa_client_request_id") != client_request_id
+                or returned.get("posa_client_request_id") != credit.get("posa_client_request_id")
+                or returned.get("return_against") != credit.get("return_against")
+                or result.get("docstatus") != 1 or returned.get("docstatus") != 1
+                or result.get("exchange_status") != "Completed"):
+            frappe.throw("Exchange scope or status changed", frappe.PermissionError)
+        return {
+            "client_request_id": client_request_id,
+            "return_invoice": returned.get("name"),
+            "replacement_invoice": result.get("name"),
+            "reference": result.get("exchange_reference"),
+        }
+    finally:
+        frappe.flags.pos_writer = previous

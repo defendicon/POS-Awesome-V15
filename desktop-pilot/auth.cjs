@@ -40,9 +40,12 @@ async function login(parent, input) {
 		if (new URL(url).origin !== site) event.preventDefault();
 	});
 	const previews = new Set();
-	async function official({ erp, printFormat, letterHead }) {
+	async function official({ erp, printFormat, letterHead, invoice }) {
 		const url = new URL("/printview", site);
-		url.searchParams.set("doctype", "Sales Invoice");
+		const doctype = invoice.doctype;
+		if (!["Sales Invoice", "POS Invoice"].includes(doctype))
+			throw Error("Invalid invoice type.");
+		url.searchParams.set("doctype", doctype);
 		url.searchParams.set("name", erp);
 		if (printFormat) url.searchParams.set("format", printFormat);
 		if (letterHead) url.searchParams.set("letterhead", letterHead);
@@ -66,6 +69,7 @@ async function login(parent, input) {
 			if (
 				loaded.origin !== site ||
 				loaded.pathname !== "/printview" ||
+				loaded.searchParams.get("doctype") !== doctype ||
 				loaded.searchParams.get("name") !== erp
 			)
 				throw Error("Sign in again to print.");

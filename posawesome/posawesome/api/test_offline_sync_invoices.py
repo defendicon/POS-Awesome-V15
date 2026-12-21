@@ -95,6 +95,44 @@ class TestOfflineSyncInvoices(unittest.TestCase):
         _install_stubs()
         cls.module = _load_module()
 
+    def test_exchange_recovery_checks_both_invoices_before_acknowledgement(self):
+        from unittest.mock import Mock, patch
+
+        sale = dict(posa_pos_opening_shift="O", posa_client_request_id="x", customer="C",
+                    posa_cashier="A", _posa_offline_cashier_token="grant")
+        credit = dict(sale, posa_client_request_id="x-return", return_against="OLD")
+        result = dict(sale, name="NEW", docstatus=1, exchange_status="Completed",
+                      return_invoice_doc=dict(credit, name="RET", docstatus=1))
+        exchange = Mock()
+        exchange.get_item_exchange.return_value = result
+        writer = Mock()
+        writer._read.return_value.state = "Native"
+        creation = Mock()
+        creation._resolve_authorized_invoice_profile.return_value = types.SimpleNamespace(name="P", company="Co")
+        flags = types.SimpleNamespace(pos_writer="prior")
+        modules = {
+            "posawesome.posawesome.api.exchange": exchange,
+            "posawesome.posawesome.api.terminal_cutover": writer,
+            "posawesome.posawesome.api.invoice_processing": types.SimpleNamespace(creation=creation),
+        }
+        with patch.dict(sys.modules, modules), patch.multiple(
+            self.module.frappe, create=True, flags=flags, PermissionError=PermissionError,
+            throw=Mock(side_effect=PermissionError)
+        ):
+            def recover():
+                return self.module.terminal_exchange("device", "x", credit, sale)
+
+            self.assertEqual(recover()["replacement_invoice"], "NEW")
+            self.assertEqual(writer.check_writer.call_count, 2)
+            result["return_invoice_doc"]["posa_pos_opening_shift"] = "other"
+            with self.assertRaises(PermissionError):
+                recover()
+            credit["_posa_offline_cashier_token"] = ""
+            with self.assertRaises(PermissionError):
+                recover()
+            self.assertEqual(flags.pos_writer, "prior")
+            exchange.submit_item_exchange.assert_not_called()
+
     def test_terminal_lookup_respects_opening_and_ledger_before_declaring_missing(self):
         from unittest.mock import patch, Mock
 
@@ -122,6 +160,14 @@ class TestOfflineSyncInvoices(unittest.TestCase):
             find.return_value = {"doctype": "Sales Invoice", "name": "S1", "docstatus": 1,
                                  "posa_client_request_id": "id", "posa_pos_opening_shift": "open"}
             self.assertEqual(lookup()["invoice"]["name"], "S1")
+            auth.return_value["create_pos_invoice_instead_of_sales_invoice"] = 1
+            with self.assertRaises(Exception):
+                lookup()
+            find.return_value["doctype"] = "POS Invoice"
+            self.assertEqual(self.module.terminal_invoice_status("id", "C", "P", "open", "POS Invoice")["invoice"]["doctype"], "POS Invoice")
+            self.assertEqual(ledger.call_args.args[-1], "POS Invoice")
+            auth.return_value["create_pos_invoice_instead_of_sales_invoice"] = 0
+            find.return_value["doctype"] = "Sales Invoice"
             find.return_value["posa_pos_opening_shift"] = "different"
             with self.assertRaises(Exception):
                 lookup()

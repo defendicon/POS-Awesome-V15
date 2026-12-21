@@ -1,3 +1,10 @@
+import { assertSource, cashReturn, exchangeIntent } from "./sources";
+import { trackingFields, trackingOptions } from "./tracking";
+import {
+	getItemCostFloor,
+	getItemLossRisk,
+} from "../../posapp/utils/lossPrevention";
+import { tenderOptions, settle } from "./settlement";
 import { evaluatePricingRules, round } from "../../lib/pricingEngine";
 import { shouldBlockSaleForStock } from "../../posapp/utils/stock";
 import { selectPrice } from "../itemPriceSelection";
@@ -26,6 +33,35 @@ function availableStock(
 	return Number(bin?.actual_qty ?? 0) - (reserved.get(code) || 0);
 }
 
+function unitPrice(
+	catalog: Row,
+	item: Row,
+	list: string,
+	customerName: string,
+	date: string,
+	currency: string,
+) {
+	const code = item.item_code;
+	const rows = catalog.prices
+		.filter(
+			(r: Row) =>
+				r.item_code === code &&
+				r.price_list === list &&
+				r.currency === currency &&
+				!r.batch_no,
+		)
+		.map((r: Row) => ({ ...r, uom: r.uom || item.stock_uom }));
+	const price = (unit: string) =>
+		selectPrice(rows, {
+			priceList: list,
+			itemCode: code,
+			customer: customerName,
+			date: date,
+			currency: currency,
+			uom: unit,
+		});
+	return price;
+}
 export function quote(
 	meta: Row,
 	catalog: Row,
@@ -42,11 +78,19 @@ export function quote(
 			settings.precision <= 6,
 		"Prepare again with the updated server.",
 	);
+	const posInvoice = enabled(p.create_pos_invoice_instead_of_sales_invoice);
 	requireSale(
-		!enabled(p.create_pos_invoice_instead_of_sales_invoice) &&
-			!enabled(p.posa_enable_below_cost_guard) &&
-			meta.companyCurrency === p.currency,
-		"This invoice mode, cost policy or currency requires web checkout.",
+		meta.companyCurrency === p.currency ||
+			enabled(p.posa_allow_multi_currency),
+		"Invoice currency differs from company currency. Use web checkout.",
+	);
+	requireSale(
+		!posInvoice || settings.terminal_version >= 8,
+		"POS Invoice needs updated server support. Refresh the profile.",
+	);
+	requireSale(
+		!enabled(p.posa_enable_below_cost_guard) || settings.floor,
+		"Refresh the cost policy online or use web checkout.",
 	);
 	const money = (v: number) => round(v, settings.precision);
 	const customer = catalog.customers.find(
@@ -60,7 +104,7 @@ export function quote(
 		"Choose a synced customer without special tax rules.",
 	);
 	const invoice: Row = {
-		doctype: "Sales Invoice",
+		doctype: posInvoice ? "POS Invoice" : "Sales Invoice",
 		is_pos: 1,
 		docstatus: 0,
 		company: p.company,
@@ -82,6 +126,27 @@ export function quote(
 		posa_client_request_id: cart.id,
 	};
 	captureOfflineInvoiceTime(invoice, now, settings.timezone);
+	if (meta.companyCurrency !== p.currency) {
+		const fx = catalog.currencies
+			?.filter(
+				(r: Row) =>
+					!r.name &&
+					r.from_currency === p.currency &&
+					r.to_currency === meta.companyCurrency &&
+					r.date &&
+					r.date <= invoice.posting_date &&
+					Number(r.exchange_rate) > 0 &&
+					Number.isFinite(Number(r.exchange_rate)),
+			)
+			.sort((a: Row, b: Row) => b.date.localeCompare(a.date))[0];
+		requireSale(
+			fx,
+			"Refresh the profile for a dated exchange rate in the invoice currency.",
+		);
+		invoice.conversion_rate = invoice.plc_conversion_rate = Number(
+			fx.exchange_rate,
+		);
+	}
 	const rules: Row[] = enabled(p.ignore_pricing_rule) ? [] : catalog.rules;
 	requireSale(
 		!rules.some(
@@ -89,11 +154,12 @@ export function quote(
 				r.apply_on === "Transaction" ||
 				r.apply_rule_on_other ||
 				r.mixed_conditions ||
-				r.condition ||
-				r.price_or_product_discount === "Product Discount",
+				r.condition,
 		),
 		"Complex pricing rules require web checkout.",
 	);
+	const gifts: Row[] = [];
+	const warnings: string[] = [];
 	const reservations: Row[] = [];
 	const items = cart.lines.map((line: Row) => {
 		const code = line.code,
@@ -105,15 +171,16 @@ export function quote(
 				!enabled(item.retailmind_locked_for_sale) &&
 				!enabled(item.retailmind_controlled_item) &&
 				!enabled(item.has_item_taxes) &&
-				!enabled(item.has_serial_no) &&
-				!enabled(item.has_batch_no) &&
 				!item.item_tax_template &&
 				!enabled(item.has_variants),
-			"Item unavailable or needs batch, variant, serial or tax selection.",
+			"Item unavailable or needs variant or tax selection.",
 		);
 		requireSale(
-			Number.isSafeInteger(qty) && qty > 0 && qty <= 999999,
-			"Use a positive whole quantity.",
+			Number.isFinite(qty) &&
+				qty > 0 &&
+				qty <= 999999 &&
+				round(qty, 6) === qty,
+			"Use a positive quantity with up to six decimals.",
 		);
 		const uom = line.uom || item.stock_uom;
 		const units = Array.isArray(item.item_uoms) ? item.item_uoms : [];
@@ -129,6 +196,33 @@ export function quote(
 			qty,
 			conversion_factor: factor,
 		});
+		const whole = (unit: string) =>
+			!Array.isArray(settings.whole_uoms) ||
+			settings.whole_uoms.includes(unit);
+		requireSale(
+			(!whole(uom) || Number.isInteger(qty)) &&
+				(!whole(item.stock_uom) || Number.isInteger(stock_qty)),
+			"This UOM requires whole quantities.",
+		);
+		const trace = trackingFields(
+			item,
+			line,
+			invoice.posting_date,
+			stock_qty,
+			catalog.reservedRows || [],
+		);
+		if (
+			trace.batch_no &&
+			catalog.prices.some(
+				(r: Row) =>
+					r.item_code === code &&
+					r.batch_no === trace.batch_no &&
+					r.price_list === invoice.selling_price_list,
+			)
+		)
+			throw Error(
+				"Checkout: Batch-specific pricing requires web checkout.",
+			);
 		let available;
 		if (!enabled(item.is_stock_item) && Number(item.is_stock_item) !== 0)
 			throw Error("Checkout: Missing stock policy.");
@@ -147,27 +241,17 @@ export function quote(
 					}),
 				"Insufficient available stock for " + code,
 			);
-			reservations.push({ item_code: code, stock_qty });
+			reservations.push({ item_code: code, stock_qty, ...trace });
 		}
 		const list = invoice.selling_price_list;
-		const rows = catalog.prices
-			.filter(
-				(r: Row) =>
-					r.item_code === code &&
-					r.price_list === list &&
-					r.currency === p.currency &&
-					!r.batch_no,
-			)
-			.map((r: Row) => ({ ...r, uom: r.uom || item.stock_uom }));
-		const price = (unit: string) =>
-			selectPrice(rows, {
-				priceList: list,
-				itemCode: code,
-				customer: customer.name,
-				date: invoice.posting_date,
-				currency: p.currency,
-				uom: unit,
-			});
+		const price = unitPrice(
+			catalog,
+			item,
+			list,
+			customer.name,
+			invoice.posting_date,
+			p.currency,
+		);
 		const exact = price(uom);
 		const base = exact
 			? Number(exact.price_list_rate)
@@ -200,17 +284,15 @@ export function quote(
 		});
 		const discount = Number(line.discount ?? 0);
 		requireSale(
-			!freebies.length &&
-				Number.isFinite(discount) &&
-				discount >= 0 &&
-				discount < 100,
+			Number.isFinite(discount) && discount >= 0 && discount < 100,
 			"Invalid discount or promotional item.",
 		);
 		const editable =
 			enabled(p.posa_allow_user_to_edit_item_discount) &&
 			!enabled(item.no_discount) &&
 			!enabled(item.retailmind_non_discountable) &&
-			!pricing.applied.length;
+			!pricing.applied.length &&
+			!freebies.length;
 		requireSale(!discount || editable, "Manual discount is disabled.");
 		const rate = round(pricing.rate * (1 - discount / 100)),
 			discount_amount = round(base - rate),
@@ -226,8 +308,88 @@ export function quote(
 				),
 			"Rate or discount outside approved limits.",
 		);
+		const policy = settings.floor;
+		if (freebies.length) {
+			requireSale(
+				!policy?.enabled &&
+					settings.terminal_version >= 8 &&
+					!cart.order &&
+					!trace.use_serial_batch_fields &&
+					!enabled(item.no_discount) &&
+					!enabled(item.retailmind_non_discountable) &&
+					uom === item.stock_uom &&
+					freebies.every(
+						(g) =>
+							g.same_item &&
+							g.item_code === code &&
+							Number.isSafeInteger(g.qty) &&
+							g.qty > 0 &&
+							!Number(g.rate),
+					),
+				"This promotion requires web checkout.",
+			);
+			const extra = sum(freebies, "qty");
+			if (available != null) {
+				requireSale(
+					available >= stock_qty + extra,
+					"Insufficient stock for the free units of " + code,
+				);
+				reservations.push({ item_code: code, stock_qty: extra });
+			}
+			gifts.push({
+				item_code: code,
+				item_name: item.item_name,
+				warehouse: p.warehouse,
+				stock_uom: uom,
+				uom,
+				conversion_factor: 1,
+				qty: extra,
+				stock_qty: extra,
+				price_list_rate: 0,
+				rate: 0,
+				amount: 0,
+				is_free_item: 1,
+			});
+		}
+
+		if (policy?.enabled) {
+			// Only the server-synced buying list is authoritative for this policy.
+			const comparison = {
+				conversion_rate: invoice.conversion_rate,
+				item_code: code,
+				stock_uom: item.stock_uom,
+				uom,
+				conversion_factor: factor,
+				rate,
+				qty,
+				_buying_prices_by_uom: item._buying_prices_by_uom,
+			};
+			requireSale(
+				getItemCostFloor(comparison) ||
+					policy.missing_cost_action === "Allow",
+				"Missing buying price for " + code + ". Refresh the catalog.",
+			);
+			if (
+				getItemLossRisk(comparison, {
+					minimumMarginPercentage: policy.minimum_margin_percentage,
+				})
+			) {
+				requireSale(
+					policy.action === "Warning Only",
+					code +
+						(policy.action === "POS Supervisor Override"
+							? " requires supervisor authorization in web POS."
+							: " is below the profile minimum rate."),
+				);
+				warnings.push(code + " is below the profile minimum rate.");
+			}
+		}
 		return {
 			item_code: code,
+			...(cart.order
+				? { sales_order: cart.order.name, so_detail: line.so_detail }
+				: {}),
+			...trace,
 			item_name: item.item_name,
 			warehouse: p.warehouse,
 			stock_uom: item.stock_uom,
@@ -293,7 +455,7 @@ export function quote(
 		"Invalid invoice total.",
 	);
 	Object.assign(invoice, {
-		items: items.map(
+		items: [...items, ...gifts].map(
 			({
 				available: _available,
 				editable: _editable,
@@ -305,24 +467,22 @@ export function quote(
 		net_total,
 		total_taxes_and_charges: tax,
 		grand_total,
-		total_qty: sum(items, "qty"),
+		total_qty: sum(items, "qty") + sum(gifts, "qty"),
 	});
 	const accounts = catalog.payments[0]?.mapping || {};
-	const modes = p.payments
-		.filter((r: Row) => {
-			const a = accounts[r.mode_of_payment];
-			return (
-				a?.account &&
-				a.account_type === "Cash" &&
-				a.account_currency === p.currency
-			);
-		})
-		.map((r: Row) => r.mode_of_payment);
-	requireSale(
-		modes.length,
-		"A profile cash account in this currency is required.",
+	const options = tenderOptions(
+		p,
+		accounts,
+		settings,
+		cart.customer,
+		invoice.doctype,
 	);
-	return { invoice, items, modes, reservations };
+	const modes = [...options.types.keys()];
+	requireSale(
+		modes.length || options.credit,
+		"A profile cash account or an eligible payment method in this currency is required.",
+	);
+	return { invoice, items, modes, reservations, options, warnings, gifts };
 }
 
 export { createReplay } from "./replay";
@@ -339,6 +499,8 @@ export async function checkout({
 	access,
 	store,
 	command,
+	source,
+	exchange,
 	check,
 	now,
 }: Row) {
@@ -361,6 +523,7 @@ export async function checkout({
 		validateScope(match.receipt, p);
 		return {
 			invoice: match.receipt,
+			exchange: match.exchange,
 			erp: match.journal?.erp,
 			state: match.journal?.state,
 			printFormat: p.print_format,
@@ -372,6 +535,9 @@ export async function checkout({
 		.map((s: Row) => ({
 			id: s.invoice.posa_client_request_id,
 			customer: s.invoice.customer,
+			exchange: s.exchange,
+			returnAgainst: s.invoice.return_against,
+			order: s.invoice.items?.[0]?.sales_order,
 			total: s.invoice.grand_total,
 			currency: s.invoice.currency,
 			date: s.invoice.posting_date,
@@ -422,6 +588,109 @@ export async function checkout({
 		await register.change(draft, request, sale, check);
 		return { saved: sale ? request : undefined };
 	};
+	const settings = meta.bootstrap.checkout;
+	if (cart.exchange && !preview) {
+		const intent = cart.exchange;
+		if (op === "read")
+			return {
+				generation: id,
+				revision,
+				pending,
+				submitted,
+				lines: cart.lines,
+				drafts: [],
+				customer: cart.customer,
+				exchange: {
+					id: intent.id,
+					difference: intent.difference,
+					against: intent.credit.return_against,
+					mode: intent.sale.payments[0]?.mode_of_payment,
+					total: intent.sale.grand_total,
+				},
+			};
+		requireSale(
+			op === "finishExchange" && intent.id === command.id,
+			"Recover this exchange before starting another sale.",
+		);
+		const completed = await exchange(intent);
+		check();
+		requireSale(
+			completed?.client_request_id === intent.id &&
+				completed.reference &&
+				completed.return_invoice &&
+				completed.replacement_invoice,
+			"Review the exchange online.",
+		);
+		const invoice = { ...intent.sale, outstanding_amount: 0 };
+		const result = await commit(null, intent.id, {
+			invoice,
+			data: {},
+			receipt: invoice,
+			scope,
+			reservations: intent.reservations,
+			exchange: {
+				...completed,
+				against: intent.credit.return_against,
+				difference: intent.difference,
+				allocated: intent.sale.outstanding_amount,
+			},
+			journal: {
+				state: "submitted",
+				erp: completed.replacement_invoice,
+				generation: id,
+				created: invoice._posa_offline_created_at,
+			},
+		});
+		return { ...result, completed: completed.reference };
+	}
+	if (op === "return") {
+		requireSale(
+			settings?.returns && !cart.lines.length && !parked.length,
+			"Close the current carts and check the profile return permission.",
+		);
+		const match = sales.find(
+			(sale: Row) =>
+				sale.own &&
+				sale.journal?.state === "submitted" &&
+				sale.invoice.posa_client_request_id === command.id,
+		);
+		const name = match?.journal?.erp;
+		requireSale(
+			name &&
+				!match.exchange &&
+				!sales.some(
+					(sale: Row) =>
+						sale.invoice.return_against === name ||
+						sale.exchange?.against === name,
+				),
+			"Already returned, pending or unavailable.",
+		);
+		validateScope(match.receipt, p);
+		const remote = await source("return", name);
+		check();
+		const { invoice, data } = cashReturn(
+			match.receipt,
+			remote,
+			access.user,
+			new Date(now()),
+			settings.timezone,
+		);
+		const receipt = structuredClone(invoice);
+		invoice._posa_offline_cashier_token = access.token;
+		// A queued refund never increases available stock. Wait for a new server snapshot.
+		return commit(null, invoice.posa_client_request_id, {
+			invoice,
+			data,
+			receipt,
+			scope,
+			returnOf: command.id,
+			reservations: [],
+			journal: {
+				state: "pending",
+				created: invoice._posa_offline_created_at,
+			},
+		});
+	}
 	if (op === "cancel") {
 		requireSale(
 			pending.some((r: Row) => r.id === command.id && r.canCancel),
@@ -455,6 +724,7 @@ export async function checkout({
 			customer: draft.customer,
 			lines: draft.lines,
 			id: draft.id,
+			...(draft.order ? { order: draft.order } : {}),
 		});
 	}
 	if (op === "clearCart") {
@@ -464,7 +734,48 @@ export async function checkout({
 		);
 		return commit(null);
 	}
-	if (op === "customer") {
+	if (cart.order)
+		requireSale(
+			["read", "preview", "pay"].includes(op),
+			"Cancel the linked order before editing this cart.",
+		);
+	if (op === "order") {
+		requireSale(
+			settings?.orders &&
+				!enabled(p.create_pos_invoice_instead_of_sales_invoice) &&
+				!cart.lines.length &&
+				typeof command.name === "string" &&
+				command.name.trim(),
+			"Choose an order with an empty Sales Invoice cart.",
+		);
+		const name = command.name.trim();
+		requireSale(
+			!parked.some((d: Row) => d.order?.name === name) &&
+				!sales.some((sale: Row) =>
+					sale.invoice.items?.some(
+						(r: Row) => r.sales_order === name,
+					),
+				),
+			"This order is already parked or invoiced.",
+		);
+		const order = await source("order", name);
+		check();
+		requireSale(
+			order.items?.length &&
+				new Set(order.items.map((row: Row) => row.item_code)).size ===
+					order.items.length,
+			"Check order lines in web POS.",
+		);
+		cart.order = order;
+		cart.customer = order.customer;
+		cart.lines = order.items.map((row: Row) => ({
+			code: row.item_code,
+			qty: Number(row.qty),
+			uom: row.uom,
+			so_detail: row.so_detail,
+			discount: 0,
+		}));
+	} else if (op === "customer") {
 		requireSale(
 			typeof command.customer === "string" && command.customer.length > 0,
 			"Invalid customer.",
@@ -474,11 +785,28 @@ export async function checkout({
 		const existing = cart.lines.find((r: Row) => r.code === code);
 		const qty = command.qty ?? 1;
 		requireSale(
-			Number.isSafeInteger(qty) && qty > 0,
-			"Use a positive whole quantity.",
+			Number.isFinite(qty) && qty > 0,
+			"Use a positive quantity with up to six decimals.",
 		);
-		if (existing) existing.qty += qty;
-		else cart.lines.push({ code, qty, discount: 0 });
+		if (
+			existing &&
+			(existing.batch ||
+				existing.serials ||
+				command.batch ||
+				command.serials)
+		)
+			throw Error(
+				"Checkout: Remove the tracked row before changing its batch or serials.",
+			);
+		if (existing) existing.qty = round(existing.qty + qty, 6);
+		else
+			cart.lines.push({
+				code,
+				qty,
+				discount: 0,
+				batch: command.batch,
+				serials: command.serials,
+			});
 	} else if (op === "remove")
 		cart.lines = cart.lines.filter((r: Row) => r.code !== code);
 	else if (op === "edit") {
@@ -490,12 +818,26 @@ export async function checkout({
 			uom: command.uom,
 		});
 	} else
-		requireSale(["read", "pay", "preview"].includes(op), "Unknown action.");
+		requireSale(
+			["read", "pay", "preview", "exchange"].includes(op),
+			"Unknown action.",
+		);
 	if (!preview && cart.lines.length && !cart.id)
 		cart.id = generateClientRequestId("inv");
 	if (!cart.lines.length) delete cart.id;
 	if (op === "remove") return commit(cart);
 	const summary = {
+		order: cart.order?.name,
+		allowExchange:
+			!!settings?.exchange &&
+			!!settings?.returns &&
+			!enabled(p.create_pos_invoice_instead_of_sales_invoice),
+		allowOrders:
+			!!settings?.orders &&
+			!enabled(p.create_pos_invoice_instead_of_sales_invoice),
+		allowReturns:
+			!!settings?.returns &&
+			!enabled(p.create_pos_invoice_instead_of_sales_invoice),
 		drafts: parked.map((d: Row) => ({
 			id: d.id,
 			customer: d.customer,
@@ -508,23 +850,29 @@ export async function checkout({
 		pending,
 		submitted,
 		customer: cart.customer,
+		doctype: enabled(p.create_pos_invoice_instead_of_sales_invoice)
+			? "POS Invoice"
+			: "Sales Invoice",
 		lines: cart.lines,
 	};
 	if (!preview && !cart.lines.length) {
 		requireSale(op !== "pay", "Empty cart.");
 		return op === "read" ? summary : commit(cart);
 	}
+	const reservedRows: Row[] = [];
 	const reserved = new Map<string, number>();
 	for (const sale of sales.filter(
 		(s: Row) =>
 			s.journal?.state !== "submitted" || s.journal.generation === id,
 	))
-		for (const r of sale.reservations)
+		for (const r of sale.reservations) {
+			reservedRows.push(r);
 			reserved.set(
 				r.item_code,
 				(reserved.get(r.item_code) || 0) + r.stock_qty,
 			);
-	const catalog: Row = {};
+		}
+	const catalog: Row = { reservedRows };
 	const groups = new Set<string>();
 	const codes = new Set<string>(
 		preview ? command.codes : cart.lines.map((r: Row) => r.code),
@@ -536,6 +884,7 @@ export async function checkout({
 		"stock",
 		"payments",
 		"rules",
+		...(p.currency === meta.companyCurrency ? [] : ["currencies"]),
 	]) {
 		const rows: Row[] = [];
 		for (let i = 0; i < meta.pages[resource]; i++) {
@@ -552,7 +901,8 @@ export async function checkout({
 				if (
 					resource === "customers"
 						? row.name === cart.customer
-						: resource === "payments" ||
+						: resource === "currencies" ||
+							resource === "payments" ||
 							resource === "rules" ||
 							codes.has(row.item_code)
 				)
@@ -565,6 +915,12 @@ export async function checkout({
 	if (preview) {
 		// Quote one stock unit with the same customer, reservation and profile rules as Add.
 		const instant = new Date(now());
+		const previewDate: Row = {};
+		captureOfflineInvoiceTime(
+			previewDate,
+			instant,
+			meta.bootstrap.checkout?.timezone,
+		);
 		const customer = catalog.customers.find(
 			(c: Row) => c.name === cart.customer,
 		);
@@ -575,6 +931,11 @@ export async function checkout({
 			rows: command.codes.map((code: string) => {
 				const item = catalog.items.find(
 					(r: Row) => r.item_code === code,
+				);
+				const tracking = trackingOptions(
+					item,
+					previewDate.posting_date,
+					reservedRows,
 				);
 				const actual_qty = enabled(item?.is_stock_item)
 					? availableStock(catalog, code, reserved)
@@ -599,7 +960,25 @@ export async function checkout({
 						)
 					)
 						throw error;
-					return { blocked: error.message, actual_qty };
+					const amount =
+						customer && item
+							? unitPrice(
+									catalog,
+									item,
+									customer.default_price_list ||
+										p.selling_price_list,
+									customer.name,
+									previewDate.posting_date,
+									p.currency,
+								)(item.stock_uom)?.price_list_rate
+							: undefined;
+					return {
+						blocked: error.message,
+						actual_qty,
+						tracking,
+						listRate:
+							Number(amount) > 0 ? Number(amount) : undefined,
+					};
 				}
 			}),
 		};
@@ -607,6 +986,14 @@ export async function checkout({
 	let result;
 	try {
 		result = quote(meta, catalog, cart, reserved, new Date(now()));
+		if (cart.order) {
+			assertSource(cart.order, result.invoice);
+			if (op === "pay") {
+				const latest = await source("order", cart.order.name);
+				check();
+				assertSource(latest, result.invoice);
+			}
+		}
 	} catch (error) {
 		if (
 			op === "read" &&
@@ -616,8 +1003,16 @@ export async function checkout({
 			return { ...summary, blocked: error.message };
 		throw error;
 	}
-	const { invoice, items, modes, reservations } = result;
+	const { invoice, items, modes, reservations, options, warnings } = result;
 	const display = {
+		gifts: result.gifts,
+		exchangeRate: invoice.conversion_rate,
+		cashModes: modes.filter((m: string) => options.types.get(m) === "Cash"),
+		doctype: invoice.doctype,
+		warnings,
+		credit: options.credit,
+		partial: options.partial,
+		precision: options.precision,
 		items,
 		modes,
 		total: invoice.grand_total,
@@ -627,6 +1022,61 @@ export async function checkout({
 		date: invoice.posting_date,
 	};
 	if (op === "read") return { ...summary, ...display };
+	if (op === "exchange") {
+		requireSale(
+			summary.allowExchange &&
+				!parked.length &&
+				!cart.order &&
+				command.total === display.total &&
+				command.date === display.date &&
+				command.id === cart.id,
+			"Verify your replacement cart and close parked drafts.",
+		);
+		const match = sales.find(
+			(s: Row) =>
+				s.own &&
+				s.journal?.state === "submitted" &&
+				s.invoice.posa_client_request_id === command.original,
+		);
+		const name = match?.journal?.erp;
+		requireSale(
+			name &&
+				!match.exchange &&
+				!sales.some(
+					(s: Row) =>
+						s.invoice.return_against === name ||
+						s.exchange?.against === name,
+				),
+			"Original already returned or unavailable.",
+		);
+		validateScope(match.receipt, p);
+		const remote = await source("return", name);
+		check();
+		const credit = cashReturn(
+			match.receipt,
+			remote,
+			access.user,
+			new Date(now()),
+			settings.timezone,
+		).invoice;
+		invoice.posa_cashier = access.user;
+		const account = display.cashModes.includes(command.mode)
+			? catalog.payments[0].mapping[command.mode].account
+			: null;
+		const intent = exchangeIntent(
+			credit,
+			invoice,
+			command.mode,
+			account,
+			options.precision,
+			reservations,
+		);
+		requireSale(
+			intent.difference === command.difference,
+			"Exchange amount changed.",
+		);
+		return commit({ ...cart, exchange: intent });
+	}
 	if (op !== "pay") return commit(cart);
 	requireSale(
 		command.id === cart.id &&
@@ -635,26 +1085,24 @@ export async function checkout({
 			command.generation === id,
 		"Quote changed. Review again.",
 	);
-	requireSale(
-		modes.includes(command.mode) && command.paid === display.total,
-		"Enter the exact cash payment.",
+	const credit = command.credit === true;
+	const settlement = settle(
+		display.total,
+		command.tenders ?? [{ mode: command.mode, amount: command.paid }],
+		credit,
+		options,
+		catalog.payments[0].mapping,
 	);
-	const data: Row = {};
+	for (const payment of settlement.payments)
+		Object.assign(payment, {
+			base_amount: round(
+				payment.amount * invoice.conversion_rate,
+				options.precision,
+			),
+		});
+	const data: Row = credit ? { is_credit_sale: 1 } : {};
 	ensureInvoiceSubmissionIdentity(invoice, data);
-	const account = catalog.payments[0].mapping[command.mode].account;
-	Object.assign(invoice, {
-		payments: [
-			{
-				mode_of_payment: command.mode,
-				account,
-				amount: display.total,
-				type: "Cash",
-			},
-		],
-		paid_amount: display.total,
-		outstanding_amount: 0,
-		posa_cashier: access.user,
-	});
+	Object.assign(invoice, settlement, { posa_cashier: access.user });
 	const receipt = structuredClone(invoice);
 	invoice._posa_offline_cashier_token = access.token;
 	return commit(null, cart.id, {

@@ -1,24 +1,37 @@
 # Windows offline POS rollout and recovery
 
-## Release decision for 0.7.0
+## Release decision for 0.8.0
 
-**Test site only.** This unsigned build can post real Sales Invoices. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
+**Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
-This release supports the [cash sale subset](evidence/offline-cash-sale.md) and [invoice recovery and printing](evidence/reconnect-print.md). The handover procedure here supersedes their activation instructions. Do not use this pilot for cards, credit, refunds, advanced promotions, batches, serials, complex taxes, foreign currencies or supervisor overrides. Windows uses the system print dialog. Complete opening and closing in the web POS.
+The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep opening, closing, QZ Tray, reports, card processing, supervisor approvals, complex taxes and advanced promotions on web POS. Windows uses system printing.
 
 ## Windows sales screen
 
-Use the same Windows account for upgrades. Close the app and back up its complete data folder before installing. The server revision used by 0.6.0 already supplies the required checkout data. This UI update adds no server migration. Never downgrade with parked drafts. A 0.6.0 client cannot count or preserve them.
+Use the same Windows account for upgrades. Close the app and back up its complete data folder before installing. Resolve pending work and drafts before upgrading. Deploy the matching server revision and restart bench before preparation. Sign in again and prepare a fresh snapshot with checkout version 8. Keep the same user, profile and opening. Do not repeat a completed handover. Never downgrade with pending work.
 
 After preparation, lock the terminal and unlock with a cashier PIN. If the **Billing is disabled** banner appears, check the opening and complete the online handover below. Automatic sync and activation are separate. Do not resume the browser till during a Windows sale.
 
 1. Choose **Customer Details**, search and select a customer. Use **Items** to search by code, barcode or name, filter by group, switch between List and Card and page through the prepared catalog.
-2. Rates preview a single stock unit at the customer's effective price list. A dash indicates that a quote is unavailable. Select an item for details. Enter a whole quantity and add the item. Review the actual quote in the cart. Apply one line edit at a time. **Reload cart** discards unapplied edits.
+2. Rates preview a single stock unit at the customer's effective price list. A dash indicates that a quote is unavailable. Select an item for details. Enter a quantity with up to six decimals where both UOMs permit it and add the item. Review the actual quote in the cart. Apply one line edit at a time. **Reload cart** discards unapplied edits.
 3. **Save & Clear** parks the current sale in the encrypted cashier record. **Drafts** resumes it only into an empty cart for that cashier and opening. A parked draft does not reserve stock. Review prices and availability again on resume. **Cancel Sale** requires confirmation and discards only the active unpaid cart.
-4. Choose **PAY**, verify the net, tax and total, select an eligible cash account and enter exact cash. **Save pending invoice** queues the sale. When automatic sync is enabled the app can submit it immediately. Use the pending and submitted lists for receipts, reconciliation and reprints.
+4. Choose **PAY**, verify the net, tax and total, check each eligible payment account and the balance due. **Save pending invoice** queues the sale. When automatic sync is enabled the app can submit it immediately. Use the pending and submitted lists for receipts, reconciliation and reprints.
 5. Check all cashiers' drafts before release. The device cart count includes parked drafts. Never clear the data folder to reset a count.
 
-The Windows workspace uses the web item table, cards, invoice rows and payment summary. The web POS still handles opening and closing, returns and exchanges, sales orders, advanced payment and promotional flows, QZ Tray and reporting. Keep unsupported transactions on an authorized web opening. The Windows payment flow uses Sales Invoice and the system print dialog.
+## Checks for the 0.8.0 test site
+
+- Compare one known item with web POS, then apply a below-cost discount. A list price alone does not authorize a sale. Verify the configured missing-cost, warning and blocking policies. Never disable the policy to make checkout pass.
+- Compare Sales Invoice and POS Invoice profiles separately. Test fractional stock, whole units, one valid batch per item and matching unique serial numbers. Check expiry, stock reservations and rejection of duplicate serials. Use web POS for split batches, batch price overrides and complex promotions.
+- Split exact payment across eligible cash and bank accounts in the profile currency. Confirm bank settlement separately. Test full or partial credit only on permitted Sales Invoice profiles with a named non-default customer. Verify receivables, tender totals and closing in ERPNext. A local receipt cannot confirm server acceptance.
+- Enable sync before selecting an existing Sales Order. Check customer, warehouse, remaining lines, rates and total. Use web POS for advances, additional order discounts or mismatches.
+- From submitted history test a full simple cash return against an eligible original Windows Sales Invoice in this opening. Verify the credit note online before paying out. Leave partial, tracked, foreign currency and previously adjusted returns to web POS.
+- For exchange, build the replacement for the same customer and select the original in submitted history. Verify the cash difference or remaining customer credit before preparing. Preparation locks the cart. Finish online. On interruption reopen the same cashier session and recover the same request. Verify one credit note, one replacement and the allocation in ERPNext. If rejected, stop and reconcile with an administrator. Never clear the database or create a second request.
+
+### Implementation map
+
+- Shared terminal checkout, settlement, tracking and sources handle quotes, tenders, inventory and source validation. Controller and replay route authenticated requests and check the invoice type. CashSale and PosCatalog expose those operations.
+- Desktop transport restricts ERP endpoints. Vault and snapshots persist scoped return and exchange state in SQLite. Auth selects the submitted document type for printing. Desktop package files identify this build.
+- Offline sync bootstrap provides profile settings. Invoices checks source permissions, writer ownership and exchange recovery. Frontend, host, packaged and Python tests exercise these boundaries.
 
 ## Before enrollment
 

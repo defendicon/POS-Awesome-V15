@@ -144,3 +144,19 @@ describe("native invoice replay", () => {
 		);
 	});
 });
+
+it("matches POS Invoice probes and acknowledgements to the queued type", async () => {
+	const { args, stored, register, call, status } = setup();
+	stored.invoice.doctype = "POS Invoice";
+	status.invoice = invoice;
+	await deliver(args);
+	expect(call).toHaveBeenCalledTimes(1);
+	expect(call).toHaveBeenCalledWith(
+		"probe",
+		expect.objectContaining({ document_type: "POS Invoice" }),
+	);
+	expect(register.finish.mock.calls[0][2].state).toBe("review");
+	status.invoice = { ...invoice, doctype: "POS Invoice" };
+	await deliver(args);
+	expect(register.finish.mock.calls[1][2].state).toBe("submitted");
+});

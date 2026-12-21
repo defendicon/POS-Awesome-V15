@@ -451,6 +451,66 @@ export function terminal({
 					access,
 					store,
 					command: data,
+					exchange: async (intent) => {
+						check();
+						if (!enabled || !session || !replay)
+							throw Error(
+								"Checkout: Enable sync to complete an exchange.",
+							);
+						const currentSession = session;
+						const owner = await currentSession.call("handover");
+						check();
+						if (
+							owner.opening !== meta.opening ||
+							owner.user !== meta.user ||
+							owner.profile !== meta.profile.name ||
+							owner.state !== "Native"
+						)
+							throw Error(
+								"Checkout: Confirm Windows handover online.",
+							);
+						return currentSession.call(
+							"exchange",
+							{
+								terminal: assignment.terminal,
+								client_request_id: intent.id,
+								return_invoice: {
+									...intent.credit,
+									_posa_offline_cashier_token: access.token,
+								},
+								sale_invoice: {
+									...intent.sale,
+									_posa_offline_cashier_token: access.token,
+								},
+							},
+							owner.csrf_token,
+						);
+					},
+					source: async (kind, name) => {
+						check();
+						if (!session || !replay || !enabled)
+							throw Error(
+								"Checkout: Sign in and enable sync to verify the original document.",
+							);
+						const result = await session.call("source", {
+							kind,
+							name,
+							opening: meta.opening,
+							company: meta.profile.company,
+							pos_profile: meta.profile.name,
+						});
+						check();
+						if (
+							!result ||
+							result.kind !== kind ||
+							result.name !== name ||
+							result.user !== meta.user ||
+							result.opening !== meta.opening ||
+							result.currency !== meta.profile.currency
+						)
+							throw Error("Checkout: Source scope mismatch.");
+						return result;
+					},
 					check,
 					now,
 				});

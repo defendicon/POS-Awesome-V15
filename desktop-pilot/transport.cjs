@@ -5,6 +5,8 @@ const paths = new Map(
 		user: "frappe.auth.get_logged_user",
 		handover: api + "terminal_cutover.status",
 		changeWriter: api + "terminal_cutover.change",
+		exchange: sync + "invoices.terminal_exchange",
+		source: sync + "invoices.terminal_source",
 		probe: sync + "invoices.terminal_invoice_status",
 		submit: sync + "invoices.submit_invoice_outbox_entry",
 		opening: api + "shifts.check_opening_shift",
@@ -40,7 +42,10 @@ function transport(origin, fetch) {
 	return async (operation, args = {}, csrf) => {
 		if (!paths.has(operation)) throw Error("Unsupported request");
 		const url = new URL("/api/method/" + paths.get(operation), site);
-		const posting = operation === "submit" || operation === "changeWriter";
+		const posting =
+			operation === "exchange" ||
+			operation === "submit" ||
+			operation === "changeWriter";
 		if (posting && !csrf)
 			throw Error("Invalid ERPNext session. Sign in again.");
 		if (!posting)

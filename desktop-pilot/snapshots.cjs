@@ -194,21 +194,45 @@ function snapshots(file, checkpoint = () => {}) {
 			};
 		},
 		// Revision covers every cashier and reservation in this installation.
-		change(id, scope, warehouse, revision, cart, request, sale) {
+		change(
+			id,
+			scope,
+			warehouse,
+			revision,
+			cart,
+			request,
+			sale,
+			returnOf,
+			completedExchange,
+		) {
 			db.exec("BEGIN IMMEDIATE");
 			try {
 				assert(
 					active().generation === id && versionOfSales() === revision,
 				);
 				if (request && sale) {
-					assert(
-						db
-							.prepare("SELECT 1 FROM carts WHERE scope=?")
-							.get(scope),
-					);
+					if (returnOf) {
+						assert(
+							db
+								.prepare(
+									"SELECT 1 FROM sales s JOIN delivery d ON d.id=s.id WHERE s.id=? AND s.scope=? AND s.warehouse=? AND d.complete=1",
+								)
+								.get(returnOf, scope, warehouse),
+						);
+					} else {
+						assert(
+							db
+								.prepare("SELECT 1 FROM carts WHERE scope=?")
+								.get(scope),
+						);
+					}
 					db.prepare(
 						"INSERT INTO sales(id,scope,warehouse,cipher) VALUES(?,?,?,?)",
 					).run(request, scope, warehouse, sale);
+					if (completedExchange)
+						db.prepare(
+							"INSERT INTO delivery(id,lease,expires,complete) VALUES(?, '', 0, 1)",
+						).run(request);
 					checkpoint("sale");
 				}
 				if (request && !sale) {

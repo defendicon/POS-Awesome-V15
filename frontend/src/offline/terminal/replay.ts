@@ -3,11 +3,11 @@ import { SyncCoordinator } from "../sync/CoordinatorCore";
 import { getSyncResourceDefinitions } from "../sync/resourceRegistry";
 
 type Row = Record<string, any>;
-function validate(result: Row, id: string) {
+function validate(result: Row, id: string, type: string) {
 	if (result?.client_request_id !== id)
 		throw Object.assign(Error("Request mismatch"), { review: true });
 	const invoice = getSubmittedInvoice(result);
-	return invoice?.doctype === "Sales Invoice" &&
+	return invoice?.doctype === type &&
 		typeof invoice.name === "string" &&
 		invoice.name.trim()
 		? invoice.name
@@ -32,12 +32,16 @@ export async function deliver({
 		sale.expires > now()
 	)
 		return;
+	const type = invoice.doctype || "Sales Invoice";
+	if (!["Sales Invoice", "POS Invoice"].includes(type))
+		throw Error("Invalid invoice type.");
 	const client_request_id = id;
 	const status = await call("probe", {
 		client_request_id,
 		company: invoice.company,
 		pos_profile: invoice.pos_profile,
 		opening: meta.opening,
+		document_type: type,
 	});
 	check();
 	if (
@@ -51,14 +55,14 @@ export async function deliver({
 	let failure: any;
 	try {
 		check();
-		erp = validate(status, id);
+		erp = validate(status, id, type);
 		if (!erp && status.missing === true && !status.invoice) {
 			const result = await call(
 				"submit",
 				{ client_request_id, invoice, data },
 				status.csrf_token,
 			);
-			erp = validate(result, id);
+			erp = validate(result, id, type);
 		}
 	} catch (error) {
 		failure = error;

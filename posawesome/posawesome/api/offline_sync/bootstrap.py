@@ -128,6 +128,9 @@ def _checkout_settings(profile):
     """Only include the authorized profile's template for native cash checkout."""
     from frappe.utils import get_system_timezone
 
+    from posawesome.posawesome.api.item_sale_controls import resolve_sale_floor_policy
+    from frappe.utils import cint
+
     template = profile.get("taxes_and_charges")
     taxes = []
     if template:
@@ -137,6 +140,24 @@ def _checkout_settings(profile):
         fields = ("charge_type", "account_head", "description", "rate", "included_in_print_rate", "cost_center")
         taxes = [{key: row.get(key) for key in fields} for row in doc.taxes]
     return {
+        "terminal_version": 8,
+        "floor": resolve_sale_floor_policy(profile.get("name")),
+        "credit": bool(cint(profile.get("posa_allow_credit_sale"))),
+        "returns": bool(cint(profile.get("posa_allow_return"))),
+        "exchange": bool(cint(profile.get("posa_allow_item_exchange"))),
+        "orders": bool(cint(profile.get("custom_allow_select_sales_order")
+                            if profile.get("custom_allow_select_sales_order") is not None
+                            else profile.get("posa_allow_sales_order"))),
+        "partial": bool(cint(profile.get("posa_allow_partial_payment"))),
+        "whole_uoms": frappe.get_all("UOM", filters={"must_be_whole_number": 1}, pluck="name"),
+        "payment_types": {
+            row.name: row.type for row in frappe.get_all(
+                "Mode of Payment", fields=["name", "type"],
+                filters={"enabled": 1, "name": ["in", [
+                    payment.get("mode_of_payment") for payment in profile.get("payments") or []
+                ]]},
+            )
+        },
         "timezone": get_system_timezone(),
         "precision": int(frappe.db.get_single_value("System Settings", "currency_precision") or 2),
         "template": template,

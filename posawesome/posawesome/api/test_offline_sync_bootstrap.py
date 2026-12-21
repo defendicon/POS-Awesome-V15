@@ -101,14 +101,29 @@ class TestOfflineSyncBootstrap(unittest.TestCase):
     def test_checkout_metadata_is_opt_in(self):
         from unittest.mock import patch
 
-        utils = types.SimpleNamespace(get_system_timezone=lambda: "Asia/Karachi")
+        utils = types.SimpleNamespace(get_system_timezone=lambda: "Asia/Karachi", cint=lambda v: int(v or 0))
+        controls = types.SimpleNamespace(resolve_sale_floor_policy=lambda name: {"enabled": True})
+        original = self.module.frappe.get_all
+
+        def get_all(doctype, **kwargs):
+            if doctype == "UOM":
+                return ["Box"]
+            if doctype == "Mode of Payment":
+                return [types.SimpleNamespace(name="Cash", type="Cash")]
+            return original(doctype, **kwargs)
         db = types.SimpleNamespace(get_single_value=lambda *args: "2")
-        with patch.dict(sys.modules, {"frappe.utils": utils}), patch.object(self.module.frappe, "db", db, create=True):
+        with patch.dict(sys.modules, {
+            "frappe.utils": utils, "posawesome.posawesome.api.item_sale_controls": controls
+        }), patch.multiple(self.module.frappe, db=db, get_all=get_all, create=True):
             response = self.module.sync_bootstrap_config(pos_profile="POS-TEST", include_checkout="1")
             checkout = response["changes"][0]["data"]["checkout"]
             self.assertEqual(checkout["timezone"], "Asia/Karachi")
             self.assertEqual(checkout["precision"], 2)
             self.assertEqual(checkout["taxes"], [])
+            self.assertEqual(checkout["terminal_version"], 8)
+            self.assertTrue(checkout["floor"]["enabled"])
+            self.assertEqual(checkout["whole_uoms"], ["Box"])
+            self.assertEqual(checkout["payment_types"], {"Cash": "Cash"})
             regular = self.module.sync_bootstrap_config(pos_profile="POS-TEST")
             self.assertNotIn("checkout", regular["changes"][0]["data"])
 
