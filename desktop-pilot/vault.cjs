@@ -53,6 +53,8 @@ function vault(file, safeStorage) {
 				if (!Array.isArray(cart.lines))
 					throw Error("Invalid saved cart");
 				if (cart.lines.length) drafts++;
+				if (cart.shifts?.active || cart.shifts?.pending?.length)
+					drafts++;
 				if (cart.parked !== undefined) {
 					if (
 						!Array.isArray(cart.parked) ||
@@ -143,6 +145,12 @@ function vault(file, safeStorage) {
 					if (journal.state === "submitted") {
 						updated.invoice = { ...original.invoice };
 						delete updated.invoice._posa_offline_cashier_token;
+						if (original.exchangeRequest) {
+							if (!journal.completed)
+								throw Error("Missing exchange acknowledgement");
+							updated.exchange = journal.completed;
+							delete updated.exchangeRequest;
+						}
 					}
 					const cipher = await seal(
 						[args[2], args[1], request].join("/"),

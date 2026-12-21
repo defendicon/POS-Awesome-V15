@@ -135,7 +135,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										profile_name: "Shop",
 										company: "Store",
 										checkout: {
-											terminal_version: 11,
+											terminal_version: 12,
 											change_date: true,
 											offers: [],
 											payment_types: { Cash: "Cash" },
@@ -286,6 +286,21 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 									},
 								});
 							}
+							if (method === "shift_report") {
+								const { report, opening, terminal } =
+									await request.json();
+								if (
+									!terminal ||
+									opening !== "S1" ||
+									report.count !== 1 ||
+									report.balances[0].expected !== 133.45 ||
+									report.balances[0].difference !== -0.45
+								)
+									throw Error("Shift balance mismatch");
+								return Response.json({
+									message: { id: report.id, opening },
+								});
+							}
 							if (method === "terminal_invoice_status") {
 								const client_request_id =
 									url.searchParams.get("client_request_id");
@@ -414,6 +429,23 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			await page.getByText("Stock 1").click();
 			await page.getByRole("cell", { name: "17", exact: true }).waitFor();
 			if (phase === 1) {
+				await page.getByText("Open Shift", { exact: true }).click();
+				await page.locator(".shift-sheet input").fill("10");
+				await page.getByText("Confirm opening").click();
+				await page.getByText("Close Shift", { exact: true }).waitFor();
+				await page.getByLabel("Invoice item search").fill("321");
+				await page
+					.locator(".catalog")
+					.getByText("Synthetic soap", { exact: true })
+					.waitFor();
+				if (process.env.POS_TEST_SCREENSHOT) {
+					await page.setViewportSize({ width: 1600, height: 900 });
+					await page.screenshot({
+						path: process.env.POS_TEST_SCREENSHOT,
+					});
+					await page.setViewportSize({ width: 1024, height: 720 });
+				}
+
 				await page.getByText("Items 1").click();
 				await page
 					.getByRole("button", { name: "Card", exact: true })
@@ -519,6 +551,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByLabel("Exact cash").fill("123.45");
 				await page.getByText("Save pending invoice").click();
 				await page.getByText(/Saved locally/).waitFor();
+				await page.getByText("Close Shift", { exact: true }).click();
+				await page.locator(".shift-sheet input").fill("133");
+				await page.getByText("Confirm closing").click();
+				await page.getByText(/Shift closed/).waitFor();
 				await page.context().setOffline(false);
 				const modal = app.waitForEvent("window");
 				await page
@@ -586,7 +622,8 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 		);
 		assert.equal(
 			db.prepare("SELECT count(*) n FROM carts").get().n,
-			phase === 1 ? 1 : 0,
+			// Sealed cashier record retains shift state even after the cart is paid.
+			phase >= 1 ? 1 : 0,
 		);
 		assert.equal(db.prepare("SELECT count(*) n FROM pages").get().n, 8);
 		for (const row of db.prepare("SELECT cipher FROM pages").all())

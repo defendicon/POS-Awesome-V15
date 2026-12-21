@@ -153,3 +153,54 @@ def require_web_opening(doc, method=None):
     if opening and frappe.db.exists("DocType", TABLE):
         row = _read(opening, True)
         require(not row or row.state == "Web")
+
+
+@frappe.whitelist(methods=["POST"])
+def shift_report(opening, terminal, report):
+    """Attach a cashier count to the current opening after its invoices have posted."""
+    import math
+    import re
+    from posawesome.posawesome.api.offline_cashier import validate_offline_cashier
+
+    shift = _context()
+    require(shift.name == opening and isinstance(report, dict))
+    assignment = _read(opening, True)
+    require(assignment and assignment.state == "Native" and assignment.terminal_user == shift.user
+            and assignment.pos_profile == shift.pos_profile
+            and secrets.compare_digest(assignment.terminal, _device_id(terminal)))
+    key = report.get("id")
+    require(isinstance(key, str) and re.fullmatch(r"shift-[a-z0-9-]{10,90}", key))
+    cashier = validate_offline_cashier(report.get("openToken"), shift.pos_profile, report.get("opened"))
+    require(cashier and cashier == validate_offline_cashier(
+        report.get("closeToken"), shift.pos_profile, report.get("closed")))
+    require(report["opened"] <= report["closed"])
+    documents = report.get("documents")
+    require(isinstance(documents, list) and len(documents) == report.get("count"))
+    modes = {r.mode_of_payment for r in frappe.get_cached_doc("POS Profile", shift.pos_profile).payments}
+    balances = report.get("balances")
+    require(isinstance(balances, list) and balances and len(balances) <= len(modes))
+    for row in balances:
+        require(isinstance(row, dict) and row.get("mode") in modes)
+        modes.remove(row["mode"])
+        for field in ("opening", "counted", "expected", "difference"):
+            require(type(row.get(field)) in (int, float) and math.isfinite(row[field]))
+        require(min(row["opening"], row["counted"]) >= 0
+                and abs(row["counted"] - row["expected"] - row["difference"]) < 0.000001)
+    for doctype, name in documents:
+        require(doctype in ("Sales Invoice", "POS Invoice") and isinstance(name, str))
+        require(frappe.db.exists(doctype, {"name": name, "docstatus": 1, "posa_pos_opening_shift": opening,
+                                           "pos_profile": shift.pos_profile, "posa_cashier": cashier}))
+    # The opening lock serializes retries. Only retain the declared counts, never PIN grants.
+    summary = {k: report[k] for k in ("opened", "closed", "count", "balances")}
+    summary["cashier"] = cashier
+    text = json.dumps(summary, sort_keys=True, ensure_ascii=False)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    prefix = f"Offline cashier count {key} "
+    existing = frappe.db.get_value("Comment", {"reference_doctype": "POS Opening Shift",
+        "reference_name": opening, "comment_type": "Info", "content": ["like", "%" + prefix + "%"]},
+        "content", for_update=True)
+    if existing:
+        require(prefix + digest in existing)
+    else:
+        frappe.get_doc("POS Opening Shift", opening).add_comment("Info", prefix + digest + " " + escape(text))
+    return {"id": key, "opening": opening}

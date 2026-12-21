@@ -1,3 +1,4 @@
+import { uploadShift } from "./shifts";
 import { getSubmittedInvoice } from "../invoiceAcknowledgement";
 import { SyncCoordinator } from "../sync/CoordinatorCore";
 import { getSyncResourceDefinitions } from "../sync/resourceRegistry";
@@ -36,33 +37,68 @@ export async function deliver({
 	if (!["Sales Invoice", "POS Invoice"].includes(type))
 		throw Error("Invalid invoice type.");
 	const client_request_id = id;
-	const status = await call("probe", {
-		client_request_id,
-		company: invoice.company,
-		pos_profile: invoice.pos_profile,
-		opening: meta.opening,
-		document_type: type,
-	});
+	const pair = sale.exchangeRequest;
+	const status = pair
+		? await call("handover")
+		: await call("probe", {
+				client_request_id,
+				company: invoice.company,
+				pos_profile: invoice.pos_profile,
+				opening: meta.opening,
+				document_type: type,
+			});
 	check();
 	if (
 		status?.user !== meta.user ||
 		!status.csrf_token ||
-		status.client_request_id !== id
+		(pair
+			? status.opening !== meta.opening ||
+				status.profile !== invoice.pos_profile ||
+				status.state !== "Native"
+			: status.client_request_id !== id)
 	)
 		throw Error("Invalid ERPNext session. Sign in again.");
 	if (!(await register.claim(id, attempts, token, now()))) return;
 	let erp: string | null = null;
 	let failure: any;
+	let completed;
 	try {
 		check();
-		erp = validate(status, id, type);
-		if (!erp && status.missing === true && !status.invoice) {
+		if (pair) {
 			const result = await call(
-				"submit",
-				{ client_request_id, invoice, data },
+				"exchange",
+				{
+					client_request_id,
+					return_invoice: {
+						...pair.credit,
+						_posa_offline_cashier_token: pair.token,
+					},
+					sale_invoice: {
+						...pair.sale,
+						_posa_offline_cashier_token: pair.token,
+					},
+				},
 				status.csrf_token,
 			);
-			erp = validate(result, id, type);
+			if (
+				result?.client_request_id === id &&
+				result.reference &&
+				result.return_invoice &&
+				result.replacement_invoice
+			) {
+				completed = { ...sale.exchange, ...result };
+				erp = result.replacement_invoice;
+			}
+		} else {
+			erp = validate(status, id, type);
+			if (!erp && status.missing === true && !status.invoice) {
+				const result = await call(
+					"submit",
+					{ client_request_id, invoice, data },
+					status.csrf_token,
+				);
+				erp = validate(result, id, type);
+			}
 		}
 	} catch (error) {
 		failure = error;
@@ -75,6 +111,7 @@ export async function deliver({
 			: "review";
 	await register.finish(id, token, {
 		...journal,
+		...(completed ? { completed } : {}),
 		state,
 		erp,
 		generation,
@@ -128,6 +165,7 @@ export function createReplay({
 						token: generate(),
 					});
 				}
+				await uploadShift({ read, meta, call, check });
 				problem = "";
 			} catch (error) {
 				problem = /Access denied|Invalid ERPNext session/.test(

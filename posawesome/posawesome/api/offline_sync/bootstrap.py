@@ -133,7 +133,7 @@ def _terminal_promotions(profile, offers):
     fields = ("name", "title", "apply_on", "item", "brand", "item_group", "offer", "coupon_based",
               "min_qty", "max_qty", "min_amt", "max_amt", "valid_from", "valid_upto", "discount_type",
               "discount_amount", "discount_percentage", "given_qty", "apply_type", "apply_item_code",
-              "replace_item", "replace_cheapest_item", "is_recursive", "rate")
+              "replace_item", "replace_cheapest_item", "is_recursive", "rate", "apply_recursion_over", "recurse_for", "round_free_qty")
     for offer in offers:
         if not offer.get("promo_source") and offer.get("offer") in ("Grand Total", "Give Product"):
             rules[offer["name"]] = {key: offer.get(key) for key in fields}
@@ -172,7 +172,7 @@ def _checkout_settings(profile):
     validity, days = _get_return_validity_settings(profile.get("name"))
     promotions = _terminal_promotions(profile, get_offers(profile.get("name")))
     return {
-        "terminal_version": 11,
+        "terminal_version": 12,
         "return_days": days if validity else None,
         "promotions": promotions,
         "offers": [{"name": o["name"], "title": o["title"] or o["name"]}

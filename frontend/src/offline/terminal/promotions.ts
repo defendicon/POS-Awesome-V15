@@ -118,12 +118,20 @@ export async function localOffer(
 			offer.apply_type === "Item Code" &&
 				!Number(offer.replace_item) &&
 				!Number(offer.replace_cheapest_item) &&
-				!Number(offer.is_recursive) &&
 				!Number(offer.rate) &&
 				!Number(offer.discount_amount),
 		);
 		result.gift = offer.apply_item_code || offer.item;
 		result.count = Number(offer.given_qty || 1);
+		if (Number(offer.is_recursive)) {
+			const step = Number(offer.recurse_for || 1);
+			const offset = Number(offer.apply_recursion_over || 0);
+			ensure(step > 0 && offset >= 0);
+			const cycles = Math.max(0, qty - offset) / step;
+			result.count *= Number(offer.round_free_qty)
+				? Math.floor(cycles)
+				: cycles;
+		}
 		ensure(
 			result.gift &&
 				Number.isSafeInteger(result.count) &&
@@ -145,4 +153,72 @@ export async function localOffer(
 		ensure(result.amount > 0 && result.amount < total);
 	}
 	return { offer: result };
+}
+
+// Resolve a quantity bracket once per rule, then let the existing pricing engine
+// handle dates, customer, currency, priority and discount limits on each line.
+export function resolveMixedQuantities(
+	rules: Row[],
+	lines: Row[],
+	version: number,
+) {
+	if (!(version >= 12)) return rules;
+	const totals = new Map<string, number>();
+	return rules.flatMap((rule) => {
+		if (
+			!Number(rule.mixed_conditions) ||
+			!rule.rule_name ||
+			rule.apply_on !== "Item Code" ||
+			rule.target_type !== "item_code" ||
+			rule.uom ||
+			rule.condition ||
+			rule.apply_rule_on_other ||
+			Number(rule.is_cumulative) ||
+			Number(rule.is_recursive) ||
+			rule.free_item ||
+			Number(rule.apply_per_threshold) ||
+			Number(rule.is_free_item_rule) ||
+			(rule.slabs?.length &&
+				(rule.slabs.length !== 1 ||
+					rule.slabs[0].min_qty !== rule.min_qty ||
+					rule.slabs[0].rate_or_discount !==
+						rule.rate_or_discount)) ||
+			Number(rule.min_amt || rule.min_amount) ||
+			Number(rule.max_amt || rule.max_amount) ||
+			!["Discount Percentage", "Discount Amount"].includes(
+				rule.rate_or_discount_type,
+			)
+		)
+			return [rule];
+		if (!totals.has(rule.rule_name)) {
+			const codes = new Set(
+				rules
+					.filter(
+						(r) =>
+							r.rule_name === rule.rule_name &&
+							r.target_type === "item_code",
+					)
+					.map((r) => r.target_value),
+			);
+			totals.set(
+				rule.rule_name,
+				round(
+					lines.reduce(
+						(sum, l) => sum + (codes.has(l.code) ? l.stock_qty : 0),
+						0,
+					),
+					6,
+				),
+			);
+		}
+		const qty = totals.get(rule.rule_name)!;
+		if (
+			qty < Number(rule.min_qty || 0) ||
+			(Number(rule.max_qty) > 0 && qty > Number(rule.max_qty))
+		)
+			return [];
+		return [
+			{ ...rule, slabs: [], mixed_conditions: 0, min_qty: 0, max_qty: 0 },
+		];
+	});
 }

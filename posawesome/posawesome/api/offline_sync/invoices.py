@@ -92,8 +92,15 @@ def _offer_quote(profile, invoice, code, offer_name, lock=False):
     if offer.get("offer") == "Give Product":
         gift = offer.get("apply_item_code") or offer.get("item")
         count = flt(offer.get("given_qty") or 1)
+        if cint(offer.get("is_recursive")):
+            step = flt(offer.get("recurse_for") or 1)
+            offset = flt(offer.get("apply_recursion_over"))
+            if step <= 0 or offset < 0:
+                frappe.throw("Invalid promotion interval")
+            cycles = max(0, qty - offset) / step
+            count *= int(cycles) if cint(offer.get("round_free_qty")) else cycles
         if (not gift or offer.get("apply_type") != "Item Code" or offer.get("replace_item")
-                or offer.get("replace_cheapest_item") or offer.get("is_recursive") or count <= 0
+                or offer.get("replace_cheapest_item") or count <= 0 or int(count) != count
                 or flt(offer.get("rate")) or flt(offer.get("discount_amount"))):
             frappe.throw("Use web POS for this product offer")
         if (lock or gifts) and (len(gifts) != 1 or gifts[0].get("item_code") != gift

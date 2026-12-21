@@ -26,6 +26,33 @@ class TestCutover(unittest.TestCase):
         self.report = dict.fromkeys(self.api.ZERO, 0)
         self.report["hasCart"] = False
 
+    def test_cashier_count_checks_owner_and_deduplicates_after_lost_response(self):
+        from unittest.mock import Mock
+        shift = types.SimpleNamespace(name="O", user="t", pos_profile="P")
+        self.api._context = lambda: shift
+        self.api._read = lambda *_: types.SimpleNamespace(
+            state="Native", terminal_user="t", pos_profile="P", terminal=self.api._device_id(self.key))
+        self.frappe.get_cached_doc = lambda *_: types.SimpleNamespace(
+            payments=[types.SimpleNamespace(mode_of_payment="Till")])
+        add = Mock()
+        self.frappe.get_doc = lambda *_: types.SimpleNamespace(add_comment=add)
+        self.frappe.db.get_value = lambda *_args, **_kw: add.call_args.args[1] if add.called else None
+        report = {"id": "shift-0123456789", "openToken": "private", "closeToken": "private",
+                  "opened": "2026-01-02T12:00:00Z", "closed": "2026-01-02T13:00:00Z",
+                  "count": 1, "documents": [["Sales Invoice", "S1"]],
+                  "balances": [{"mode": "Till", "opening": 5, "expected": 15, "counted": 14, "difference": -1}]}
+        grants = types.SimpleNamespace(validate_offline_cashier=lambda *_: "cashier")
+        with patch.dict(sys.modules, {"posawesome.posawesome.api.offline_cashier": grants}):
+            with self.assertRaises(PermissionError):
+                self.api.shift_report("O", "x" * 36, report)
+            for _ in range(2):
+                self.assertEqual(self.api.shift_report("O", self.key, report)["id"], report["id"])
+            add.assert_called_once()
+            self.assertNotIn("private", add.call_args.args[1])
+            report["balances"][0]["difference"] = 0
+            with self.assertRaises(PermissionError):
+                self.api.shift_report("O", self.key, report)
+
     def test_direct_start_and_recovery_are_explicit(self):
         change = self.api.transition
         self.assertEqual(change(None, "start", self.key, {"web_closed": True}), "Native")

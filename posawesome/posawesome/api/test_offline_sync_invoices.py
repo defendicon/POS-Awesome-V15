@@ -159,6 +159,12 @@ class TestOfflineSyncInvoices(unittest.TestCase):
             offer["discount_percentage"] = 5
             with self.assertRaises(PermissionError):
                 self.module._recheck_terminal_sale(invoice, {"terminal_offer": "Save"})
+            offer.update(offer="Give Product", apply_type="Item Code", apply_item_code="G", given_qty=1,
+                         is_recursive=1, recurse_for=2, round_free_qty=1)
+            quote = self.module.terminal_review(invoice, code="CODE")
+            self.assertEqual(quote["offer"]["count"], 2)
+            offer["apply_recursion_over"] = 1
+            self.assertEqual(self.module.terminal_review(invoice, code="CODE")["offer"]["count"], 1)
             offer["min_qty"] = 5
             with self.assertRaises(PermissionError):
                 self.module.terminal_review(invoice, code="CODE")

@@ -1,3 +1,5 @@
+import { deliver } from "../src/offline/terminal/replay";
+import { uploadShift } from "../src/offline/terminal/shifts";
 import { couponKey } from "../src/offline/terminal/promotions";
 import { describe, expect, it } from "vitest";
 import { checkout } from "../src/offline/terminal/checkout";
@@ -589,6 +591,188 @@ describe("profile-aware register", () => {
 		});
 		expect(disk.sales[1].data.terminal_return).toBe(true);
 		expect(disk.sales[1].invoice.posa_below_cost_override).toBeUndefined();
+	});
+
+	it("locks a closed cashier shift, counts pending tenders and uploads only after reconciliation", async () => {
+		const { cfg, run, pay, disk, meta } = terminal();
+		cfg.terminal_version = 12;
+		meta.profile.customer = "C";
+		await expect(run({ op: "openShift", counts: [1, 2] })).rejects.toThrow(
+			/Clear carts/,
+		);
+		await run({ op: "clearCart", id: "one" });
+		await expect(run({ op: "openShift", counts: [1, -2] })).rejects.toThrow(
+			/valid count/,
+		);
+		await run({ op: "openShift", counts: [50, 0] });
+		await run({ op: "add", code: "01", qty: 1 });
+		await pay({ mode: "Till", paid: 22 });
+		const { shift } = await run({ op: "read" });
+		expect(shift.balances[0].expected).toBe(72);
+		await run({ op: "closeShift", id: shift.id, counts: [71, 0] });
+		expect(disk.cart.shifts.last.balances[0].difference).toBe(-1);
+		await expect(run({ op: "add", code: "01", qty: 1 })).rejects.toThrow(
+			/Open a cashier/,
+		);
+		await expect(
+			run({
+				op: "cancel",
+				id: disk.sales[0].invoice.posa_client_request_id,
+			}),
+		).rejects.toThrow(/unsent/);
+		const calls: string[] = [];
+		const upload = () =>
+			uploadShift({
+				read: () => ({ ...disk, change: () => {} }),
+				check: () => {},
+				meta,
+				call: (method: string) => {
+					calls.push(method);
+					return method === "handover"
+						? { profile: "Shop", state: "Native", csrf_token: "ok" }
+						: { id: shift.id };
+				},
+			});
+		await upload();
+		expect(calls).toEqual([]);
+		disk.sales[0].journal = { state: "submitted", erp: "SI" };
+		await upload();
+		expect(calls).toEqual(["handover", "shiftReport"]);
+		expect(disk.cart.shifts.pending).toEqual([]);
+		await run({ op: "openShift", counts: [0, 0] });
+		expect((await run({ op: "read" })).shift.count).toBe(0);
+	});
+	it("queues the entire exchange offline and replays only via the paired exchange API", async () => {
+		const { cfg, run, pay, disk, meta } = terminal();
+		Object.assign(cfg, {
+			terminal_version: 12,
+			exchange: true,
+			return_days: null,
+		});
+		meta.profile.customer = "C";
+		await pay({ mode: "Till", paid: 158.4 });
+		disk.sales[0].journal = { state: "submitted", erp: "S1" };
+		await run({ op: "add", code: "01", qty: 8 });
+		const state = await run({ op: "read" });
+		await run({
+			op: "exchange",
+			offline: true,
+			id: state.id,
+			original: "one",
+			mode: "Till",
+			total: 176,
+			date: state.date,
+			difference: 17.6,
+		});
+		disk.lost = true;
+		await run({ op: "finishExchange", id: state.id });
+		expect(disk.cart).toBeNull();
+		const sale = disk.sales[1];
+		expect(sale.journal.state).toBe("pending");
+		expect(sale.receipt.paid_amount).toBe(17.6);
+		const calls: string[] = [];
+		const retry = () =>
+			deliver({
+				sale,
+				register: {
+					claim: () => true,
+					finish: (_id: string, _token: string, j: any) =>
+						(sale.journal = j),
+				},
+				check: () => {},
+				now: Date.now,
+				meta,
+				call: (name: string, req: any) => {
+					calls.push(name);
+					if (name === "handover")
+						return {
+							profile: "Shop",
+							state: "Native",
+							csrf_token: "ok",
+						};
+					expect(req.client_request_id).toBe(state.id);
+					expect(req.return_invoice.posa_client_request_id).toBe(
+						state.id + "-return",
+					);
+					if (disk.lost) throw Error("Interrupted");
+					return {
+						client_request_id: state.id,
+						return_invoice: "R1",
+						replacement_invoice: "SI2",
+						reference: "E1",
+					};
+				},
+			});
+		await expect(retry()).rejects.toThrow(/Interrupted/);
+		disk.lost = false;
+		await retry();
+		expect(sale.journal.completed.reference).toBe("E1");
+		expect(calls).toEqual(["handover", "exchange", "handover", "exchange"]);
+	});
+	it("repeats a gift on eligible stock units after an offset and reserves it on payment", async () => {
+		const { cfg, catalog, cart, run, pay, disk } = terminal();
+		cfg.terminal_version = 12;
+		cfg.floor.enabled = false;
+		cart.lines[0].discount = 0;
+		catalog.items.push({
+			item_code: "G",
+			stock_uom: "Each",
+			is_stock_item: 1,
+		});
+		catalog.stock.push({ item_code: "G", actual_qty: 2 });
+		cfg.promotions = {
+			rules: [
+				{
+					name: "Gift",
+					offer: "Give Product",
+					apply_on: "Transaction",
+					apply_type: "Item Code",
+					apply_item_code: "G",
+					given_qty: 1,
+					is_recursive: 1,
+					apply_recursion_over: 1,
+					recurse_for: 3,
+					round_free_qty: 1,
+					coupon_based: 0,
+				},
+			],
+		};
+		cfg.offers = [{ name: "Gift" }];
+		await run({ op: "offer", name: "Gift" });
+		expect((await run({ op: "read" })).gifts[0].qty).toBe(2);
+		await pay({ mode: "Till", paid: 176 });
+		expect(disk.sales[0].invoice.items.at(-1).qty).toBe(2);
+	});
+	it("prices mixed item quantities once across UOMs and restores rates outside the bracket", () => {
+		const { cfg, catalog, quote, cart } = terminal();
+		cfg.terminal_version = 12;
+		cart.lines[0].discount = 0;
+		catalog.items.push({ ...catalog.items[0], item_code: "02" });
+		catalog.stock.push({ item_code: "02", actual_qty: 10 });
+		catalog.prices.push({ ...catalog.prices[1], item_code: "02" });
+		cart.lines.push({ code: "02", uom: "Unit", qty: 2, discount: 0 });
+		for (const code of ["01", "02"]) {
+			catalog.rules.push({
+				name: "Combo",
+				rule_name: "Combo",
+				slabs: [{ min_qty: 10, rate_or_discount: 10 }],
+				apply_on: "Item Code",
+				item_code: code,
+				target_type: "item_code",
+				target_value: code,
+				mixed_conditions: 1,
+				min_qty: 10,
+				max_qty: 11,
+				discount_percentage: 10,
+				rate_or_discount_type: "Discount Percentage",
+				rate_or_discount: 10,
+			});
+		}
+		expect(quote().items.map((r: any) => r.rate)).toEqual([72, 18]);
+		cart.lines[1].qty = 1;
+		expect(quote().items.map((r: any) => r.rate)).toEqual([80, 20]);
+		cart.lines[1].qty = 4;
+		expect(quote().items.map((r: any) => r.rate)).toEqual([80, 20]);
 	});
 	it("pins the exchange request across a lost response and only collects the difference", async () => {
 		const { disk, source, run, pay, cfg, meta } = terminal();

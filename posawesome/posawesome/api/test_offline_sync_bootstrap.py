@@ -122,7 +122,7 @@ class TestOfflineSyncBootstrap(unittest.TestCase):
             self.assertEqual(checkout["timezone"], "Asia/Karachi")
             self.assertEqual(checkout["precision"], 2)
             self.assertEqual(checkout["taxes"], [])
-            self.assertEqual(checkout["terminal_version"], 11)
+            self.assertEqual(checkout["terminal_version"], 12)
             self.assertTrue(checkout["floor"]["enabled"])
             self.assertEqual(checkout["whole_uoms"], ["Box"])
             self.assertEqual(checkout["payment_types"], {"Cash": "Cash"})

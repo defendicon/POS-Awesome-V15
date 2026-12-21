@@ -35,6 +35,31 @@ const exchangeMode = ref(""),
 const orderNumber = ref(""),
 	returnId = ref(""),
 	historySearch = ref("");
+const orderVisible = ref(false);
+const shiftPanel = ref(false),
+	counts = ref<number[]>([]);
+function scanInvoice(event: KeyboardEvent) {
+	const input = event.target as HTMLInputElement;
+	catalog.value?.invoiceSearch(input.value, true);
+	input.select();
+}
+function clearInvoiceSearch(event: KeyboardEvent) {
+	(event.target as HTMLInputElement).value = "";
+	catalog.value?.invoiceSearch("");
+}
+function toggleShift() {
+	shiftPanel.value = !shiftPanel.value;
+	counts.value = state.value.shift.balances.map(() => 0);
+}
+function historyPanel(submitted = false) {
+	const details = document.querySelector<HTMLDetailsElement>(
+		submitted ? ".history .submitted" : ".history .pending",
+	);
+	if (details) {
+		details.open = true;
+		details.scrollIntoView({ block: "nearest" });
+	}
+}
 const catalog = ref<InstanceType<typeof PosCatalog>>();
 const list = ref(props.info?.priceList ?? ""),
 	customerName = ref(""),
@@ -103,7 +128,9 @@ async function sync(resume = false, id?: string) {
 		!connected.value ||
 		sending.value ||
 		busy.value ||
-		(!id && !state.value?.pending.some((row: any) => row.status !== "review"))
+		(!id &&
+			!state.value?.shift?.pending &&
+			!state.value?.pending.some((row: any) => row.status !== "review"))
 	)
 		return;
 	sending.value = true;
@@ -242,6 +269,7 @@ async function send(action: any) {
 		const previousOffer = state.value?.offer;
 		if (action.op !== "read") {
 			const response = await request({ ...action, revision: state.value?.revision });
+			if (["openShift", "closeShift"].includes(action.op)) shiftPanel.value = false;
 			if (response.backup)
 				message.value = "Backup verified · " + response.backup.bytes + " bytes";
 			if (response.completed) message.value = "Exchange submitted · " + response.completed;
@@ -281,7 +309,8 @@ async function send(action: any) {
 		if (/expired|locked|access denied|fresh sync|clock/i.test(message.value)) emit("lock");
 	} finally {
 		busy.value = false;
-		if (!closed && ["pay", "return"].includes(action.op)) void sync();
+		if (!closed && ["pay", "return", "finishExchange", "closeShift"].includes(action.op))
+			void sync();
 	}
 }
 const editedIndex = computed(() => (state.value?.items ? state.value.lines.findIndex(changed) : -1));
@@ -384,7 +413,24 @@ onUnmounted(() => {
 				Sign in and enable automatic sync
 			</button>
 			<span role="status">{{ sending ? "Checking ERPNext…" : syncText }}</span>
-			<button @click="emit('lock')">Lock terminal</button>
+			<button
+				v-if="state?.shift"
+				:disabled="busy || payment || !!state.exchange || !state.enabled"
+				@click="toggleShift"
+			>
+				<v-icon icon="mdi-cash-register" /> {{ state.shift.id ? "Close Shift" : "Open Shift" }}
+				<span v-if="state.shift.pending">· {{ state.shift.pending }} pending</span>
+			</button>
+			<button @click="emit('lock')"><v-icon icon="mdi-lock-outline" /> Lock terminal</button>
+			<details class="terminal-menu">
+				<summary>Menu <v-icon icon="mdi-menu-down" /></summary>
+				<div>
+					<button :disabled="busy" @click="send({ op: 'read' })">Reload cart</button>
+					<button :disabled="busy || !state" @click="send({ op: 'backup' })">
+						Verify and back up
+					</button>
+				</div>
+			</details>
 		</header>
 		<div v-if="info?.stale" role="alert">
 			Cached data is stale. Refresh online before relying on these values.
@@ -393,30 +439,69 @@ onUnmounted(() => {
 			Billing is disabled · Lock terminal, sign in to ERPNext and activate this opening after web
 			handover. You can still review saved invoices.
 		</div>
+		<section class="shift-sheet" v-if="shiftPanel && state?.shift">
+			<header>
+				<strong>{{
+					state.shift.id ? "Reconcile payment methods and close shift" : "Opening balances"
+				}}</strong
+				><button @click="shiftPanel = false">Back</button>
+			</header>
+			<p>
+				{{ info?.cashier }} · {{ info?.currency }} · {{ state.shift.count }} sales and returns.
+				Counts include pending payments on this device. ERPNext opening stays open.
+			</p>
+			<form
+				@submit.prevent="
+					send({
+						op: state.shift.id ? 'closeShift' : 'openShift',
+						id: state.shift.id,
+						counts: [...counts],
+					})
+				"
+			>
+				<label v-for="(r, i) in state.shift.balances" :key="r.mode"
+					>{{ r.mode }} <span v-if="state.shift.id">Expected {{ r.expected }}</span
+					><input required min="0" step="any" type="number" v-model.number="counts[i]"
+				/></label>
+				<button
+					:disabled="busy || !counts.length || !!state.lines.length || !!state.drafts.length"
+				>
+					Confirm {{ state.shift.id ? "closing" : "opening" }}
+				</button>
+			</form>
+			<p v-if="state.lines.length || state.drafts.length">Clear sales and drafts first.</p>
+		</section>
+		<div v-if="state?.shift?.closed" class="closed-banner">
+			Shift closed · {{ state.shift.last.count }} transactions
+			<span v-for="r in state.shift.last.balances" :key="r.mode"
+				>{{ r.mode }} {{ r.counted }} · Difference {{ r.difference }}
+			</span>
+			· Open Shift to resume billing
+		</div>
 		<div class="workspace">
 			<PosCatalog
 				v-if="info"
 				ref="catalog"
 				:host="host"
 				:info="info"
-				:enabled="!!state?.enabled && !payment && !state?.order && !state?.exchange"
+				:price-list="state?.list || list"
+				:enabled="
+					!!state?.enabled &&
+					!state?.shift?.closed &&
+					!payment &&
+					!state?.order &&
+					!state?.exchange
+				"
 				:busy="busy"
 				@lock="emit('lock')"
 				@select="send"
 				@pricing="pricing"
 			/>
 			<section class="invoice">
-				<header>
-					<strong>{{ state?.doctype || "Invoice" }}</strong>
-					<button :disabled="busy" @click="send({ op: 'read' })">Reload cart</button>
-					<button :disabled="busy || !state" @click="send({ op: 'backup' })">
-						Verify and back up
-					</button>
-				</header>
 				<p v-if="message" role="status" class="notice">{{ message }}</p>
 				<fieldset v-if="state" :disabled="busy">
 					<form
-						v-if="state.allowOrders && !state.lines.length && state.enabled"
+						v-if="orderVisible && state.allowOrders && !state.lines.length && state.enabled"
 						@submit.prevent="send({ op: 'order', name: orderNumber })"
 					>
 						<input
@@ -433,7 +518,7 @@ onUnmounted(() => {
 						Linked order {{ state.order }} · Online confirmation required at payment.
 					</p>
 					<div v-if="state.exchange" role="alert">
-						<strong>Online exchange · {{ state.exchange.against }}</strong>
+						<strong>Exchange · {{ state.exchange.against }}</strong>
 						<p>
 							Replacement {{ state.exchange.total }} ·
 							{{
@@ -450,10 +535,14 @@ onUnmounted(() => {
 							same request.
 						</p>
 						<button
-							:disabled="!connected"
+							:disabled="!connected && !state.exchange.local"
 							@click="send({ op: 'finishExchange', id: state.exchange.id })"
 						>
-							Check and submit exchange
+							{{
+								state.exchange.local
+									? "Save offline exchange"
+									: "Check and submit exchange"
+							}}
 						</button>
 					</div>
 					<template v-else
@@ -534,20 +623,25 @@ onUnmounted(() => {
 						<template v-if="!payment">
 							<header>
 								<h3>Invoice Items · {{ state.lines.length }}</h3>
-								<button
-									:disabled="!state.enabled || !state.lines.length || dirty()"
-									@click="send({ op: 'park', id: state.id })"
-								>
-									Save &amp; Clear
-								</button>
-								<button
-									:disabled="!state.drafts?.length"
-									:aria-expanded="showDrafts"
-									@click="showDrafts = !showDrafts"
-								>
-									Drafts · {{ state.drafts?.length || 0 }}
-								</button>
+								<span>{{ state.doctype }}</span>
 							</header>
+							<form class="invoice-search" @submit.prevent>
+								<v-icon icon="mdi-magnify" />
+								<input
+									placeholder="Search items or barcode"
+									aria-label="Invoice item search"
+									type="search"
+									maxlength="140"
+									:disabled="!state.enabled || state.shift?.closed || !!state.order"
+									@input="
+										catalog?.invoiceSearch(
+											($event.target as HTMLInputElement).value,
+										)
+									"
+									@keydown.enter.prevent="scanInvoice"
+									@keydown.esc="clearInvoiceSearch"
+								/>
+							</form>
 							<div v-if="showDrafts" class="draft-list">
 								<p v-if="state.lines.length">
 									Save or cancel your current sale before resuming a draft.
@@ -567,7 +661,7 @@ onUnmounted(() => {
 								<p v-if="!state.lines.length" class="empty">
 									<v-icon size="42" icon="mdi-cart-outline" /><strong
 										>Your cart is empty</strong
-									>Choose a customer and add items from the catalog.
+									>Scan a barcode or select an item to begin.
 								</p>
 								<table v-else-if="state.items">
 									<thead>
@@ -827,29 +921,67 @@ onUnmounted(() => {
 							</button>
 							<button @click="clearRequested = false">Keep cart</button>
 						</div>
-						<div class="summary">
-							<button
-								v-if="!payment && state.lines.length"
-								class="danger"
-								:disabled="dirty() || !state.enabled"
-								@click="clearRequested = true"
-							>
-								Cancel Sale
-							</button>
-							<span>Net {{ state.net ?? 0 }} · Tax {{ state.tax ?? 0 }}</span
-							><strong
-								>Total {{ state.total ?? 0 }}
-								{{ info?.currency || currency || "" }}</strong
-							>
+						<div class="checkout-dock" :class="{ paying: payment }">
+							<div class="summary">
+								<small>Active sale</small
+								><strong
+									>Total {{ state.total ?? 0 }}
+									{{ info?.currency || currency || "" }}</strong
+								>
+								<span>Net {{ state.net ?? 0 }} · Tax {{ state.tax ?? 0 }}</span>
+							</div>
+							<div v-if="!payment" class="quick-actions">
+								<button
+									:disabled="!state.enabled || !state.lines.length || dirty()"
+									@click="send({ op: 'park', id: state.id })"
+								>
+									Save &amp; Clear
+								</button>
+								<button
+									:disabled="!state.drafts?.length"
+									:aria-expanded="showDrafts"
+									@click="showDrafts = !showDrafts"
+								>
+									Drafts · {{ state.drafts?.length || 0 }}
+								</button>
+								<button
+									:disabled="!state.allowOrders || !!state.lines.length"
+									@click="orderVisible = !orderVisible"
+								>
+									Select S.O
+								</button>
+								<button
+									:disabled="!state.pending.length && !state.submitted.length"
+									@click="historyPanel(!!state.submitted.length)"
+								>
+									Invoice Mgmt</button
+								><button
+									v-if="!payment"
+									class="danger"
+									:disabled="!state.lines.length || dirty() || !state.enabled"
+									@click="clearRequested = true"
+								>
+									Cancel Sale
+								</button>
+								<button
+									:disabled="
+										!state.allowReturns ||
+										!state.submitted.length ||
+										!!state.lines.length
+									"
+									@click="historyPanel(true)"
+								>
+									Sales Return
+								</button>
+								<button
+									class="pay"
+									:disabled="!state.enabled || !state.items?.length || dirty()"
+									@click="payment = true"
+								>
+									<v-icon icon="mdi-credit-card" /> PAY
+								</button>
+							</div>
 						</div>
-						<button
-							v-if="!payment"
-							class="pay"
-							:disabled="!state.enabled || !state.items?.length || dirty()"
-							@click="payment = true"
-						>
-							PAY
-						</button>
 					</template>
 					<div class="history">
 						<details v-if="state.tenders?.length">
@@ -877,7 +1009,7 @@ onUnmounted(() => {
 								</tbody>
 							</table>
 						</details>
-						<details v-if="state.pending.length">
+						<details class="pending" v-if="state.pending.length">
 							<summary>Pending on this device · {{ state.pending.length }}</summary>
 							<div v-for="row in state.pending" :key="row.id">
 								<p>
@@ -885,6 +1017,10 @@ onUnmounted(() => {
 									{{ row.total }} {{ row.currency }}<br />{{ row.id }}
 								</p>
 								<strong>{{ row.status }}</strong>
+								<p v-if="row.exchange">
+									Exchange against {{ row.exchange.against }} · Difference
+									{{ row.exchange.difference }} · Awaiting ERPNext confirmation
+								</p>
 								<p v-if="row.returnAgainst">
 									Pending return against {{ row.returnAgainst }} · Wait for submission
 									before refund.
@@ -912,7 +1048,7 @@ onUnmounted(() => {
 								</template>
 							</div>
 						</details>
-						<details v-if="state.submitted.length">
+						<details class="submitted" v-if="state.submitted.length">
 							<summary>Submitted · {{ state.submitted.length }}</summary>
 							<p>Refresh the catalog online to update stock after submission.</p>
 							<input
@@ -956,7 +1092,11 @@ onUnmounted(() => {
 									>
 										<button
 											v-if="exchangeId !== row.id"
-											:disabled="!connected || dirty() || !!state.drafts?.length"
+											:disabled="
+												(!connected && !state.offlineExchange) ||
+												dirty() ||
+												!!state.drafts?.length
+											"
 											@click="
 												exchangeId = row.id;
 												exchangeMode = state.cashModes[0] || '';
@@ -985,18 +1125,19 @@ onUnmounted(() => {
 												</option>
 											</select>
 											<p>
-												Preparing locks this cart until the online exchange
-												completes.
+												Confirm the exchange to release the cart. ERPNext
+												verifies both invoices on sync.
 											</p>
 											<button
 												:disabled="
-													!connected ||
+													(!connected && !state.offlineExchange) ||
 													dirty() ||
 													(difference(row.total) > 0 && !exchangeMode)
 												"
 												@click="
 													send({
 														op: 'exchange',
+														offline: !!state.offlineExchange,
 														original: row.id,
 														id: state.id,
 														total: state.total,
@@ -1129,8 +1270,8 @@ onUnmounted(() => {
 						</p>
 						<p>{{ receipt.invoice.customer_name || receipt.invoice.customer }}</p>
 						<p v-if="receipt.exchange">
-							Exchange {{ receipt.exchange.reference }} · Credit note
-							{{ receipt.exchange.return_invoice }} · Allocated
+							Exchange {{ receipt.exchange.reference || "Pending" }} · Credit note
+							{{ receipt.exchange.return_invoice || "Pending" }} · Allocated
 							{{ receipt.exchange.allocated }} · Customer credit
 							{{ Math.max(0, -receipt.exchange.difference) }}
 						</p>
@@ -1210,7 +1351,7 @@ onUnmounted(() => {
 .workspace {
 	min-width: 0;
 	display: grid;
-	grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+	grid-template-columns: minmax(0, 41fr) minmax(0, 59fr);
 	gap: 12px;
 	flex: 1;
 	min-height: 0;
@@ -1351,6 +1492,9 @@ footer {
 }
 .danger {
 	color: #d54b40;
+}
+.invoice fieldset > :not(.cart-scroll, .payment) {
+	flex-shrink: 0;
 }
 .draft-list {
 	max-height: 130px;
@@ -1495,6 +1639,148 @@ button:disabled {
 form button {
 	background: #14695c;
 	color: white;
+}
+.checkout-dock {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(265px, 42%);
+	gap: 10px;
+	align-items: start;
+	border-top: 1px solid #87999844;
+	padding-top: 8px;
+}
+.checkout-dock.paying {
+	grid-template-columns: 1fr;
+}
+.summary {
+	background: #81929821;
+	border-radius: 9px;
+	padding: 12px;
+	display: grid;
+	gap: 3px;
+}
+.quick-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 6px;
+}
+.quick-actions button {
+	font-size: 13px;
+	color: white;
+	border: 0;
+	padding: 8px;
+	background: #3479bd;
+}
+.quick-actions button:nth-child(2) {
+	background: #bc6926;
+}
+.quick-actions button:nth-child(3) {
+	background: #12877b;
+}
+.quick-actions button:nth-child(4) {
+	background: #8c4bb2;
+}
+.quick-actions button:nth-child(5) {
+	background: #b54e48;
+}
+.quick-actions button:nth-child(6) {
+	background: #237d4e;
+}
+.quick-actions .pay {
+	background: #198359;
+	grid-column: 1/-1;
+	font-size: 16px;
+}
+.shift-sheet,
+.closed-banner {
+	padding: 12px;
+	background: rgb(var(--v-theme-surface));
+	border: 1px solid #81929860;
+	border-radius: 12px;
+	max-height: 40vh;
+	overflow: auto;
+}
+.shift-sheet form {
+	margin-top: 10px;
+}
+.topbar {
+	padding: 9px 16px;
+}
+@media (max-width: 1100px) {
+	.checkout-dock {
+		grid-template-columns: 1fr;
+	}
+	.summary {
+		display: flex;
+	}
+	.quick-actions {
+		grid-template-columns: repeat(3, 1fr);
+	}
+}
+@media (max-width: 500px) {
+	.quick-actions {
+		grid-template-columns: 1fr 1fr;
+	}
+}
+.invoice-search {
+	padding: 3px 12px;
+	border-radius: 9px;
+	background: #81929820;
+}
+.invoice-search input {
+	width: auto;
+	flex: 1;
+	min-width: 80px;
+	border: 0;
+}
+.terminal-menu {
+	position: relative;
+	border: 1px solid #81929870;
+	border-radius: 8px;
+	padding: 7px;
+}
+.terminal-menu summary {
+	list-style: none;
+}
+.terminal-menu > div {
+	position: absolute;
+	inset-inline-end: 0;
+	top: calc(100% + 5px);
+	min-width: 190px;
+	display: grid;
+	gap: 5px;
+	z-index: 30;
+	background: rgb(var(--v-theme-surface));
+	padding: 10px;
+	border: 1px solid #81929870;
+	border-radius: 10px;
+	box-shadow: 0 6px 24px #0002;
+}
+@media (min-width: 801px) and (max-height: 820px) {
+	.register {
+		padding: 6px;
+		gap: 6px;
+	}
+	.invoice,
+	.catalog {
+		padding: 9px;
+	}
+	.invoice fieldset {
+		gap: 6px;
+	}
+	.customer > * {
+		padding: 7px;
+	}
+	.cart-scroll {
+		min-height: 100px;
+	}
+	.topbar {
+		gap: 5px;
+		padding: 6px 10px;
+		font-size: 13px;
+	}
+	.topbar strong {
+		font-size: 16px;
+	}
 }
 </style>
 

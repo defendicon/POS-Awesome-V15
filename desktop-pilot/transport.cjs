@@ -4,6 +4,7 @@ const paths = new Map(
 	Object.entries({
 		user: "frappe.auth.get_logged_user",
 		handover: api + "terminal_cutover.status",
+		shiftReport: api + "terminal_cutover.shift_report",
 		changeWriter: api + "terminal_cutover.change",
 		review: sync + "invoices.terminal_review",
 		exchange: sync + "invoices.terminal_exchange",
@@ -44,6 +45,7 @@ function transport(origin, fetch) {
 		if (!paths.has(operation)) throw Error("Unsupported request");
 		const url = new URL("/api/method/" + paths.get(operation), site);
 		const posting =
+			operation === "shiftReport" ||
 			operation === "review" ||
 			operation === "exchange" ||
 			operation === "submit" ||

@@ -3,7 +3,13 @@ import { ref, onMounted, onUnmounted, nextTick } from "vue";
 import type { TerminalHost, Prepared } from "./terminalHost";
 import ItemsSelectorTable from "../posapp/components/pos/items/ItemsSelectorTable.vue";
 import ItemCard from "../posapp/components/pos/items/ItemCard.vue";
-const props = defineProps<{ host: TerminalHost; info: Prepared; enabled?: boolean; busy?: boolean }>();
+const props = defineProps<{
+	host: TerminalHost;
+	info: Prepared;
+	enabled?: boolean;
+	priceList?: string;
+	busy?: boolean;
+}>();
 const emit = defineEmits<{
 	lock: [];
 	select: [action: Record<string, unknown>];
@@ -173,7 +179,14 @@ onMounted(() => {
 	cards.value = props.info.billing && window.innerWidth < 540;
 	void search();
 });
-defineExpose({ show, refresh: () => search(offset.value) });
+function invoiceSearch(value: string, submit = false) {
+	active.value = "items";
+	group.value = "";
+	query.value = value;
+	if (submit) void search(0, true);
+	else typeSearch();
+}
+defineExpose({ invoiceSearch, show, refresh: () => search(offset.value) });
 </script>
 <template>
 	<section class="catalog">
@@ -187,7 +200,8 @@ defineExpose({ show, refresh: () => search(offset.value) });
 				{{ title }} {{ info.counts[id]?.toLocaleString() }}
 			</button>
 		</nav>
-		<form @submit.prevent="search()">
+		<form class="catalog-search" @submit.prevent="search()">
+			<v-icon icon="mdi-magnify" />
 			<input
 				ref="field"
 				v-model="query"
@@ -287,20 +301,23 @@ defineExpose({ show, refresh: () => search(offset.value) });
 				</tbody>
 			</table>
 		</div>
+		<div v-if="active === 'items' && info.billing" class="catalog-settings">
+			<label v-if="groups.length"
+				>Items Group<select v-model="group" aria-label="Items Group" @change="search()">
+					<option value="">All groups</option>
+					<option v-for="g in groups" :key="g">{{ g }}</option>
+				</select></label
+			>
+			<label
+				>Price List<strong>{{ priceList || info.priceList }}</strong></label
+			>
+		</div>
 		<nav>
 			<template v-if="active === 'items' && info.billing"
 				><button :aria-pressed="!cards" @click="cards = false">List</button
 				><button :aria-pressed="cards" @click="cards = true">Card</button></template
 			>
-			<select
-				v-if="active === 'items' && groups.length"
-				v-model="group"
-				aria-label="Items Group"
-				@change="search()"
-			>
-				<option value="">All groups</option>
-				<option v-for="g in groups" :key="g">{{ g }}</option>
-			</select>
+
 			<span style="flex: 1"></span
 			><button :disabled="!offset || loading" @click="search(offset - 30)">Previous</button>
 			<span>{{ records.length ? offset + 1 : 0 }}–{{ offset + records.length }}</span>
@@ -432,6 +449,49 @@ td {
 	}
 	button {
 		padding: 7px;
+	}
+}
+.catalog-search,
+.catalog-settings label {
+	border-radius: 11px;
+	background: #8192981a;
+	padding: 8px 12px;
+}
+.catalog-settings {
+	display: grid;
+	gap: 6px;
+}
+.catalog-settings label {
+	display: grid;
+	gap: 2px;
+	font-size: 12px;
+}
+.catalog-settings select,
+.catalog-settings strong {
+	max-width: 100%;
+	font-size: 14px;
+}
+.catalog-search input {
+	background: #8192981a;
+	border-color: transparent;
+}
+.results {
+	border: 1px solid #81929844;
+	border-radius: 12px;
+}
+.results :deep(.v-table th) {
+	background: #81929824;
+	font-weight: 700;
+}
+@media (max-height: 800px), (max-width: 800px) {
+	.catalog-settings {
+		grid-template-columns: 1fr 1fr;
+	}
+	.catalog {
+		gap: 6px;
+	}
+	.catalog-settings label {
+		padding: 4px 8px;
 	}
 }
 </style>

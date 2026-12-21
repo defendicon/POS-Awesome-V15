@@ -434,7 +434,9 @@ export function terminal({
 						call: (action, args, csrf) =>
 							source.call(
 								action,
-								action === "submit" &&
+								["submit", "exchange", "shiftReport"].includes(
+									action,
+								) &&
 									assignment?.state === "native" &&
 									assignment.scope === scopeOf(meta)
 									? { ...args, terminal: assignment.terminal }

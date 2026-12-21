@@ -1,3 +1,5 @@
+import { resolveMixedQuantities } from "./promotions";
+import { recordShift, shiftView } from "./shifts";
 import { localOffer } from "./promotions";
 import { tenderSummary, taxTotals } from "./totals";
 import {
@@ -220,7 +222,7 @@ export function quote(
 	const warnings: string[] = [];
 	const approvalItems: string[] = [];
 	const reservations: Row[] = [];
-	const items = cart.lines.map((line: Row) => {
+	const measured = cart.lines.map((line: Row) => {
 		const code = line.code,
 			qty = Number(line.qty);
 		const item = catalog.items.find((i: Row) => i.item_code === code);
@@ -255,223 +257,251 @@ export function quote(
 			qty,
 			conversion_factor: factor,
 		});
-		const whole = (unit: string) =>
-			!Array.isArray(settings.whole_uoms) ||
-			settings.whole_uoms.includes(unit);
-		requireSale(
-			(!whole(uom) || Number.isInteger(qty)) &&
-				(!whole(item.stock_uom) || Number.isInteger(stock_qty)),
-			"This UOM requires whole quantities.",
-		);
-		const trace = trackingFields(
-			item,
-			line,
-			invoice.posting_date,
-			stock_qty,
-			catalog.reservedRows || [],
-		);
-		if (
-			trace.batch_no &&
-			catalog.prices.some(
-				(r: Row) =>
-					r.item_code === code &&
-					r.batch_no === trace.batch_no &&
-					r.price_list === invoice.selling_price_list,
-			)
-		)
-			throw Error(
-				"Checkout: Batch-specific pricing requires web checkout.",
-			);
-		let available;
-		if (!enabled(item.is_stock_item) && Number(item.is_stock_item) !== 0)
-			throw Error("Checkout: Missing stock policy.");
-		if (enabled(item.is_stock_item)) {
-			available = availableStock(catalog, code, reserved);
-			requireSale(
-				Number.isFinite(available) &&
-					!shouldBlockSaleForStock({
-						item,
-						requestedQty: stock_qty,
-						availableQty: available,
-						posProfile: p,
-						stockSettings: {
-							allow_negative_stock: meta.allowNegativeStock,
-						},
-					}),
-				"Insufficient available stock for " + code,
-			);
-			reservations.push({ item_code: code, stock_qty, ...trace });
-		}
-		const list = invoice.selling_price_list;
-		const price = unitPrice(
-			catalog,
-			item,
-			list,
-			customer.name,
-			invoice.posting_date,
-			p.currency,
-		);
-		const exact = price(uom);
-		const base = exact
-			? Number(exact.price_list_rate)
-			: Number(price(item.stock_uom)?.price_list_rate) * factor;
-		requireSale(
-			base > 0 && Number.isFinite(base),
-			"Missing valid selling price for " + code + " in " + list,
-		);
-		const matches = rules.filter(
-			(r) =>
-				r.target_type === "all" ||
-				(["item_code", "item_group", "brand"].includes(r.target_type) &&
-					r.target_value &&
-					item[r.target_type] === r.target_value),
-		);
-		requireSale(
-			!matches.some(
-				(r) =>
-					(enabled(r.is_cumulative) ||
-						r.apply_rule_on_other ||
-						r.mixed_conditions ||
-						r.condition) &&
-					inDateRange(context.date, r.valid_from, r.valid_upto) &&
-					matchParty(
-						r,
-						context.customer,
-						context.customer_group,
-						context.territory,
-					) &&
-					matchPriceListAndCurrency(
-						r,
-						context.price_list,
-						context.currency,
-					),
-			),
-			"Complex pricing rules require web checkout.",
-		);
-		const { pricing, freebies } = evaluatePricingRules({
-			item: { ...item, uom, conversion_factor: factor },
-			qty: stock_qty,
-			docQty: qty,
-			baseRate: base,
-			ctx: context,
-			indexes: { general: matches },
-		});
-		const discount = Number(line.discount ?? 0);
-		requireSale(
-			Number.isFinite(discount) && discount >= 0 && discount < 100,
-			"Invalid discount or promotional item.",
-		);
-		const editable =
-			enabled(p.posa_allow_user_to_edit_item_discount) &&
-			!enabled(item.no_discount) &&
-			!enabled(item.retailmind_non_discountable) &&
-			!pricing.applied.length &&
-			!freebies.length;
-		requireSale(!discount || editable, "Manual discount is disabled.");
-		const rate = round(pricing.rate * (1 - discount / 100)),
-			discount_amount = round(base - rate),
-			discount_percentage = round((discount_amount / base) * 100);
-		requireSale(
-			rate > 0 &&
-				rate <= base &&
-				(!enabled(item.retailmind_non_discountable) || rate === base) &&
-				[item.max_discount, p.posa_max_discount_allowed].every(
-					(limit) =>
-						!(Number(limit) > 0) ||
-						discount_percentage <= Number(limit),
-				),
-			"Rate or discount outside approved limits.",
-		);
-		const policy = settings.floor;
-		if (freebies.length) {
-			requireSale(
-				!trace.use_serial_batch_fields &&
-					!enabled(item.no_discount) &&
-					!enabled(item.retailmind_non_discountable) &&
-					uom === item.stock_uom,
-				"This promotion requires web checkout.",
-			);
-			freebies.forEach(addGift);
-		}
-		checks.push((ratio) => {
-			if (ratio < 1) {
-				const effective = round(100 * (1 - (rate * ratio) / base));
-				requireSale(
-					!enabled(item.no_discount) &&
-						!enabled(item.retailmind_non_discountable) &&
-						[item.max_discount, p.posa_max_discount_allowed].every(
-							(limit) =>
-								!(Number(limit) > 0) ||
-								effective <= Number(limit),
-						),
-					"Transaction discount exceeds item or profile limits.",
-				);
-			}
-			if (policy?.enabled) {
-				// Only the server-synced buying list is authoritative for this policy.
-				const comparison = {
-					conversion_rate: invoice.conversion_rate,
-					item_code: code,
-					stock_uom: item.stock_uom,
-					uom,
-					conversion_factor: factor,
-					rate: rate * ratio,
-					qty,
-					_buying_prices_by_uom: item._buying_prices_by_uom,
-				};
-				requireSale(
-					getItemCostFloor(comparison) ||
-						policy.missing_cost_action === "Allow",
-					"Missing buying price for " +
-						code +
-						". Refresh the catalog.",
-				);
-				if (
-					getItemLossRisk(comparison, {
-						minimumMarginPercentage:
-							policy.minimum_margin_percentage,
-					})
-				) {
-					requireSale(
-						policy.action === "Warning Only" ||
-							(settings.terminal_version >= 10 &&
-								policy.action === "POS Supervisor Override"),
-						code +
-							(policy.action === "POS Supervisor Override"
-								? " requires supervisor authorization in web POS."
-								: " is below the profile minimum rate."),
-					);
-					if (policy.action === "POS Supervisor Override")
-						approvalItems.push(code);
-					warnings.push(code + " is below the profile minimum rate.");
-				}
-			}
-		});
-		return {
-			item_code: code,
-			...(cart.order
-				? { sales_order: cart.order.name, so_detail: line.so_detail }
-				: {}),
-			...trace,
-			item_name: item.item_name,
-			warehouse: p.warehouse,
-			stock_uom: item.stock_uom,
-			uom,
-			conversion_factor: factor,
-			qty,
-			stock_qty,
-			price_list_rate: base,
-			rate,
-			discount_percentage,
-			discount_amount,
-			amount: money(qty * rate),
-			available,
-			editable,
-			units: [
-				...new Set([item.stock_uom, ...units.map((u: Row) => u.uom)]),
-			],
-		};
+		return { line, code, item, qty, uom, units, factor, stock_qty };
 	});
+	const lineRules = resolveMixedQuantities(
+		rules,
+		measured,
+		settings.terminal_version,
+	);
+	const items = measured.map(
+		({ line, code, item, qty, uom, units, factor, stock_qty }: Row) => {
+			const whole = (unit: string) =>
+				!Array.isArray(settings.whole_uoms) ||
+				settings.whole_uoms.includes(unit);
+			requireSale(
+				(!whole(uom) || Number.isInteger(qty)) &&
+					(!whole(item.stock_uom) || Number.isInteger(stock_qty)),
+				"This UOM requires whole quantities.",
+			);
+			const trace = trackingFields(
+				item,
+				line,
+				invoice.posting_date,
+				stock_qty,
+				catalog.reservedRows || [],
+			);
+			if (
+				trace.batch_no &&
+				catalog.prices.some(
+					(r: Row) =>
+						r.item_code === code &&
+						r.batch_no === trace.batch_no &&
+						r.price_list === invoice.selling_price_list,
+				)
+			)
+				throw Error(
+					"Checkout: Batch-specific pricing requires web checkout.",
+				);
+			let available;
+			if (
+				!enabled(item.is_stock_item) &&
+				Number(item.is_stock_item) !== 0
+			)
+				throw Error("Checkout: Missing stock policy.");
+			if (enabled(item.is_stock_item)) {
+				available = availableStock(catalog, code, reserved);
+				requireSale(
+					Number.isFinite(available) &&
+						!shouldBlockSaleForStock({
+							item,
+							requestedQty: stock_qty,
+							availableQty: available,
+							posProfile: p,
+							stockSettings: {
+								allow_negative_stock: meta.allowNegativeStock,
+							},
+						}),
+					"Insufficient available stock for " + code,
+				);
+				reservations.push({ item_code: code, stock_qty, ...trace });
+			}
+			const list = invoice.selling_price_list;
+			const price = unitPrice(
+				catalog,
+				item,
+				list,
+				customer.name,
+				invoice.posting_date,
+				p.currency,
+			);
+			const exact = price(uom);
+			const base = exact
+				? Number(exact.price_list_rate)
+				: Number(price(item.stock_uom)?.price_list_rate) * factor;
+			requireSale(
+				base > 0 && Number.isFinite(base),
+				"Missing valid selling price for " + code + " in " + list,
+			);
+			const matches = lineRules.filter(
+				(r) =>
+					r.target_type === "all" ||
+					(["item_code", "item_group", "brand"].includes(
+						r.target_type,
+					) &&
+						r.target_value &&
+						item[r.target_type] === r.target_value),
+			);
+			requireSale(
+				!matches.some(
+					(r) =>
+						(enabled(r.is_cumulative) ||
+							r.apply_rule_on_other ||
+							r.mixed_conditions ||
+							r.condition) &&
+						inDateRange(context.date, r.valid_from, r.valid_upto) &&
+						matchParty(
+							r,
+							context.customer,
+							context.customer_group,
+							context.territory,
+						) &&
+						matchPriceListAndCurrency(
+							r,
+							context.price_list,
+							context.currency,
+						),
+				),
+				"Complex pricing rules require web checkout.",
+			);
+			const { pricing, freebies } = evaluatePricingRules({
+				item: { ...item, uom, conversion_factor: factor },
+				qty: stock_qty,
+				docQty: qty,
+				baseRate: base,
+				ctx: context,
+				indexes: { general: matches },
+			});
+			const discount = Number(line.discount ?? 0);
+			requireSale(
+				Number.isFinite(discount) && discount >= 0 && discount < 100,
+				"Invalid discount or promotional item.",
+			);
+			const editable =
+				enabled(p.posa_allow_user_to_edit_item_discount) &&
+				!enabled(item.no_discount) &&
+				!enabled(item.retailmind_non_discountable) &&
+				!pricing.applied.length &&
+				!freebies.length;
+			requireSale(!discount || editable, "Manual discount is disabled.");
+			const rate = round(pricing.rate * (1 - discount / 100)),
+				discount_amount = round(base - rate),
+				discount_percentage = round((discount_amount / base) * 100);
+			requireSale(
+				rate > 0 &&
+					rate <= base &&
+					(!enabled(item.retailmind_non_discountable) ||
+						rate === base) &&
+					[item.max_discount, p.posa_max_discount_allowed].every(
+						(limit) =>
+							!(Number(limit) > 0) ||
+							discount_percentage <= Number(limit),
+					),
+				"Rate or discount outside approved limits.",
+			);
+			const policy = settings.floor;
+			if (freebies.length) {
+				requireSale(
+					!trace.use_serial_batch_fields &&
+						!enabled(item.no_discount) &&
+						!enabled(item.retailmind_non_discountable) &&
+						uom === item.stock_uom,
+					"This promotion requires web checkout.",
+				);
+				freebies.forEach(addGift);
+			}
+			checks.push((ratio) => {
+				if (ratio < 1) {
+					const effective = round(100 * (1 - (rate * ratio) / base));
+					requireSale(
+						!enabled(item.no_discount) &&
+							!enabled(item.retailmind_non_discountable) &&
+							[
+								item.max_discount,
+								p.posa_max_discount_allowed,
+							].every(
+								(limit) =>
+									!(Number(limit) > 0) ||
+									effective <= Number(limit),
+							),
+						"Transaction discount exceeds item or profile limits.",
+					);
+				}
+				if (policy?.enabled) {
+					// Only the server-synced buying list is authoritative for this policy.
+					const comparison = {
+						conversion_rate: invoice.conversion_rate,
+						item_code: code,
+						stock_uom: item.stock_uom,
+						uom,
+						conversion_factor: factor,
+						rate: rate * ratio,
+						qty,
+						_buying_prices_by_uom: item._buying_prices_by_uom,
+					};
+					requireSale(
+						getItemCostFloor(comparison) ||
+							policy.missing_cost_action === "Allow",
+						"Missing buying price for " +
+							code +
+							". Refresh the catalog.",
+					);
+					if (
+						getItemLossRisk(comparison, {
+							minimumMarginPercentage:
+								policy.minimum_margin_percentage,
+						})
+					) {
+						requireSale(
+							policy.action === "Warning Only" ||
+								(settings.terminal_version >= 10 &&
+									policy.action ===
+										"POS Supervisor Override"),
+							code +
+								(policy.action === "POS Supervisor Override"
+									? " requires supervisor authorization in web POS."
+									: " is below the profile minimum rate."),
+						);
+						if (policy.action === "POS Supervisor Override")
+							approvalItems.push(code);
+						warnings.push(
+							code + " is below the profile minimum rate.",
+						);
+					}
+				}
+			});
+			return {
+				item_code: code,
+				...(cart.order
+					? {
+							sales_order: cart.order.name,
+							so_detail: line.so_detail,
+						}
+					: {}),
+				...trace,
+				item_name: item.item_name,
+				warehouse: p.warehouse,
+				stock_uom: item.stock_uom,
+				uom,
+				conversion_factor: factor,
+				qty,
+				stock_qty,
+				price_list_rate: base,
+				rate,
+				discount_percentage,
+				discount_amount,
+				amount: money(qty * rate),
+				available,
+				editable,
+				units: [
+					...new Set([
+						item.stock_uom,
+						...units.map((u: Row) => u.uom),
+					]),
+				],
+			};
+		},
+	);
 	const total = money(sum(items, "amount"));
 	const taxes: Row[] = settings.taxes?.map((t: Row) => ({
 		...t,
@@ -672,6 +702,12 @@ export async function checkout({
 	const scope = [...warehouse, meta.user, p.name, meta.opening, access.user];
 	const register = await registerFor(store, current, access);
 	const { revision, sales } = register;
+	const settings = meta.bootstrap.checkout;
+	const book = register.cart?.shifts || { pending: [] };
+	const shift =
+		settings?.terminal_version >= 12 || register.cart?.shifts
+			? shiftView(book, sales, settings, p)
+			: undefined;
 	if (command.op === "receipt") {
 		const match = sales.find(
 			(s: Row) =>
@@ -701,7 +737,10 @@ export async function checkout({
 			currency: s.invoice.currency,
 			date: s.invoice.posting_date,
 			time: s.invoice.posting_time,
-			canCancel: !s.attempts,
+			canCancel:
+				!s.attempts &&
+				!s.exchange &&
+				(!s.shift || s.shift === shift?.id),
 			status:
 				s.journal?.state === "submitted"
 					? "submitted"
@@ -716,7 +755,8 @@ export async function checkout({
 		}));
 	const pending = history.filter((s: Row) => s.status !== "submitted");
 	const submitted = history.filter((s: Row) => s.status === "submitted");
-	if (command.op === "history") return { pending, submitted };
+	if (command.op === "history")
+		return { pending, submitted, shift, revision };
 	const { op, code } = command;
 	const preview = op === "preview";
 	if (preview)
@@ -738,16 +778,35 @@ export async function checkout({
 		lines: [],
 	};
 	const cart: Row = active;
+	delete cart.shifts;
 	const commit = async (draft: Row | null, request?: string, sale?: Row) => {
 		if (parked.length && (!request || sale))
 			draft = {
 				...(draft || { customer: p.customer || "", lines: [] }),
 				parked,
 			};
+		if (book.active || book.last) {
+			draft = {
+				...(draft || { customer: p.customer || "", lines: [] }),
+				shifts: book,
+			};
+			if (sale) sale.shift = book.active?.id;
+		}
 		await register.change(draft, request, sale, check);
 		return { saved: sale ? request : undefined };
 	};
-	const settings = meta.bootstrap.checkout;
+	if (op === "openShift" || op === "closeShift") {
+		requireSale(
+			shift && !parked.length && !cart.lines.length && !cart.exchange,
+			"Clear carts and drafts before changing shift.",
+		);
+		recordShift(book, shift, command, access, now(), settings.precision);
+		return commit(null);
+	}
+	requireSale(
+		!shift?.closed || preview || ["read", "cancel"].includes(op),
+		"Open a cashier shift first.",
+	);
 	if (cart.exchange && !preview) {
 		const intent = cart.exchange;
 		if (op === "read")
@@ -760,6 +819,7 @@ export async function checkout({
 				drafts: [],
 				customer: cart.customer,
 				exchange: {
+					local: intent.local,
 					id: intent.id,
 					difference: intent.difference,
 					against: intent.credit.return_against,
@@ -771,6 +831,30 @@ export async function checkout({
 			op === "finishExchange" && intent.id === command.id,
 			"Recover this exchange before starting another sale.",
 		);
+		if (intent.local) {
+			const invoice = { ...intent.sale, outstanding_amount: 0 };
+			return commit(null, intent.id, {
+				invoice,
+				receipt: invoice,
+				scope,
+				reservations: intent.reservations,
+				exchange: {
+					against: intent.credit.return_against,
+					difference: intent.difference,
+					allocated: intent.sale.outstanding_amount,
+				},
+				exchangeRequest: {
+					credit: intent.credit,
+					sale: intent.sale,
+					token: access.token,
+				},
+				journal: {
+					state: "pending",
+					generation: id,
+					created: invoice._posa_offline_created_at,
+				},
+			});
+		}
 		const completed = await exchange(intent);
 		check();
 		requireSale(
@@ -1069,6 +1153,8 @@ export async function checkout({
 	const clock: Row = {};
 	captureOfflineInvoiceTime(clock, new Date(now()), settings.timezone);
 	const summary = {
+		shift,
+		offlineExchange: settings?.terminal_version >= 12,
 		offlineReturns: settings?.terminal_version >= 11,
 		offer: cart.coupon?.name,
 		offlineOffers: !!settings?.promotions,
@@ -1370,7 +1456,17 @@ export async function checkout({
 			"Original already returned or unavailable.",
 		);
 		validateScope(match.receipt, p);
-		const remote = await source("return", name);
+		const local =
+			settings.terminal_version >= 12 && command.offline === true;
+		const remote = local
+			? localReturnSource(
+					match.receipt,
+					name,
+					sales,
+					settings,
+					new Date(now()),
+				)
+			: await source("return", name);
 		check();
 		const credit = cashReturn(
 			match.receipt,
@@ -1395,7 +1491,7 @@ export async function checkout({
 			intent.difference === command.difference,
 			"Exchange amount changed.",
 		);
-		return commit({ ...cart, exchange: intent });
+		return commit({ ...cart, exchange: { ...intent, local } });
 	}
 	if (op !== "pay") return commit(cart);
 	requireSale(
