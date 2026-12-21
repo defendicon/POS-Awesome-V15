@@ -95,7 +95,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							currency: "PKR",
 							selling_price_list: "Retail",
 							customer: "C1",
-							payments: [{ mode_of_payment: "Cash" }],
+							payments: [
+								{ mode_of_payment: "Cash", default: 1 },
+								{ mode_of_payment: "Wire" },
+							],
 							update_stock: 1,
 							posa_enable_below_cost_guard: 1,
 							posa_allow_user_to_edit_item_discount: 1,
@@ -138,7 +141,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 											terminal_version: 14,
 											change_date: true,
 											offers: [],
-											payment_types: { Cash: "Cash" },
+											payment_types: {
+												Cash: "Cash",
+												Wire: "Bank",
+											},
 											floor: {
 												enabled: true,
 												action: "Block",
@@ -215,6 +221,11 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										company: "Store",
 										pos_profile: "Shop",
 										mapping: {
+											Wire: {
+												account: "Bank - S",
+												account_type: "Bank",
+												account_currency: "PKR",
+											},
 											Cash: {
 												account: "Cash - S",
 												account_type: "Cash",
@@ -522,7 +533,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			await page.getByRole("cell", { name: "17", exact: true }).waitFor();
 			if (phase === 1) {
 				await page.getByText("Open Shift", { exact: true }).click();
-				await page.locator(".shift-sheet input").fill("10");
+				await page.locator(".shift-sheet input").first().fill("10");
 				await page.getByText("Confirm opening").click();
 				await page.getByText("Close Shift", { exact: true }).waitFor();
 				await page.getByLabel("Invoice item search").fill("321");
@@ -587,6 +598,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByRole("button", { name: "Apply", exact: true })
 					.click();
 				await page.getByText("Total 123.45 PKR").waitFor();
+				if (process.env.POS_TEST_CAPTURE)
+					await page.screenshot({
+						path: path.join(os.tmpdir(), "pos15-cart.png"),
+					});
 				await page.getByText("Save & Clear").click();
 				await page.getByText("Drafts · 1").waitFor();
 			}
@@ -597,8 +612,63 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByRole("button", { name: "PAY", exact: true })
 					.click();
-				await page.getByLabel("Exact cash").fill("123.45");
-				await page.getByText("Save pending invoice").click();
+				assert.equal(
+					await page.getByLabel("Cash received").inputValue(),
+					"123.45",
+				);
+				await page.getByText("Split payment", { exact: true }).click();
+				await page.getByLabel("Cash received").fill("100");
+				assert.equal(
+					await page
+						.getByLabel("Amount", { exact: true })
+						.inputValue(),
+					"23.45",
+				);
+				await page
+					.getByRole("button", {
+						name: "Lock Wire amount",
+						exact: true,
+					})
+					.click();
+				await page.getByLabel("Cash received").fill("110");
+				assert.equal(
+					await page
+						.getByLabel("Amount", { exact: true })
+						.inputValue(),
+					"23.45",
+				);
+				await page
+					.locator(".tender")
+					.last()
+					.getByText("Remove")
+					.click();
+				await page.getByText("Clear amounts").click();
+				await page.keyboard.press("Control+1");
+				assert.equal(
+					await page.getByLabel("Cash received").inputValue(),
+					"123.45",
+				);
+				await page
+					.locator(".cash-suggestions")
+					.getByRole("button", { name: "200.00", exact: true })
+					.click();
+				await page.getByText("Return change").waitFor();
+				await page.getByText("PKR 76.55", { exact: true }).waitFor();
+				if (process.env.POS_TEST_CAPTURE)
+					await page.screenshot({
+						path: path.join(os.tmpdir(), "pos15-pay.png"),
+					});
+				await page.evaluate(() => {
+					window.print = () => {
+						document.body.dataset.printed = "yes";
+					};
+				});
+				await page.getByText("Save & print").click();
+				await page.getByText(/Change returned 76.55/).waitFor();
+				await page.waitForFunction(
+					() => document.body.dataset.printed === "yes",
+				);
+				await page.getByText("Close preview").click();
 				await page.getByText(/Saved locally/).waitFor();
 			}
 			if (phase === 3) {
@@ -607,6 +677,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByRole("button", { name: "Receipt", exact: true })
 					.click();
 				await page.getByText(/OFFLINE COPY/).waitFor();
+				await page.getByText(/Change returned 76.55/).waitFor();
 				await page.getByRole("button", { name: "QZ Tray" }).waitFor();
 				const pdf = await app.evaluate(async ({ BrowserWindow }) => {
 					const bytes =
@@ -640,11 +711,17 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByRole("button", { name: "PAY", exact: true })
 					.click();
-				await page.getByLabel("Exact cash").fill("123.45");
+				assert.equal(
+					await page.getByLabel("Cash received").inputValue(),
+					"123.45",
+				);
+				await page.getByLabel("Cash received").fill("200");
+				await page.getByText("Return change").waitFor();
+				await page.getByText("PKR 76.55", { exact: true }).waitFor();
 				await page.getByText("Save pending invoice").click();
 				await page.getByText(/Saved locally/).waitFor();
 				await page.getByText("Close Shift", { exact: true }).click();
-				await page.locator(".shift-sheet input").fill("133");
+				await page.locator(".shift-sheet input").first().fill("133");
 				await page.getByText("Confirm closing").click();
 				await page.getByText(/Shift closed/).waitFor();
 				await page.context().setOffline(false);

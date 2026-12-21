@@ -13,7 +13,7 @@ import {
 	getItemCostFloor,
 	getItemLossRisk,
 } from "../../posapp/utils/lossPrevention";
-import { tenderOptions, settle } from "./settlement";
+import { tenderOptions, settle, cashSettlement } from "./settlement";
 import {
 	inDateRange,
 	matchParty,
@@ -717,6 +717,7 @@ export async function checkout({
 		validateScope(match.receipt, p);
 		return {
 			invoice: match.receipt,
+			cashChange: match.cashChange,
 			exchange: match.exchange,
 			erp: match.journal?.erp,
 			state: match.journal?.state,
@@ -1502,9 +1503,21 @@ export async function checkout({
 		"Quote changed. Review again.",
 	);
 	const credit = command.credit === true;
+	const entered = command.tenders ?? [
+		{ mode: command.mode, amount: command.paid },
+	];
+	const cash =
+		command.cashReceived === true && !credit && Array.isArray(entered)
+			? cashSettlement(
+					display.total,
+					entered,
+					display.cashModes,
+					options.precision,
+				)
+			: null;
 	const settlement = settle(
 		display.total,
-		command.tenders ?? [{ mode: command.mode, amount: command.paid }],
+		cash?.applied ?? entered,
 		credit,
 		options,
 		catalog.payments[0].mapping,
@@ -1602,6 +1615,9 @@ export async function checkout({
 		invoice,
 		data,
 		receipt,
+		...(cash?.change
+			? { cashChange: { received: cash.received, returned: cash.change } }
+			: {}),
 		scope,
 		reservations,
 		journal: {

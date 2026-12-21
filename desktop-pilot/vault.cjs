@@ -44,6 +44,33 @@ function vault(file, safeStorage) {
 			throw Error("Terminal data mismatch. Prepare again.");
 		return payload.data;
 	};
+	let unlocking;
+	async function unlockCatalog() {
+		if (!unlocking)
+			unlocking = (async () => {
+				let cipher = await run("secret");
+				if (!cipher)
+					cipher = await run(
+						"secret",
+						await seal(
+							"catalog-v3",
+							require("node:crypto")
+								.randomBytes(32)
+								.toString("base64"),
+						),
+					);
+				const secret = Buffer.from(
+					await open("catalog-v3", cipher),
+					"base64",
+				);
+				if (secret.length !== 32) throw Error("Invalid catalog key");
+				await run("unlockCatalog", secret);
+			})().catch((error) => {
+				unlocking = null;
+				throw error;
+			});
+		await unlocking;
+	}
 	return {
 		async inventory() {
 			const { pending, carts, revision, record } = await run("inventory");
@@ -84,16 +111,19 @@ function vault(file, safeStorage) {
 		async begin(id) {
 			if (!(await safeStorage.isAsyncEncryptionAvailable()))
 				throw Error("Windows protected storage is unavailable.");
+			await unlockCatalog();
 			await run("begin", id);
 		},
 		async stage(id, page) {
-			const { resource, page: index } = page;
+			const { rows, ...indexData } = page;
+			const { resource, page: index } = indexData;
+			indexData.refs = await run("indexRows", id, resource, rows);
 			await run(
 				"stage",
 				id,
 				resource,
 				index,
-				await seal([id, resource, index].join("/"), page),
+				await seal([id, resource, index].join("/"), indexData),
 			);
 		},
 		async publish(id, meta) {
@@ -112,10 +142,14 @@ function vault(file, safeStorage) {
 			await run("guard", id, await seal(id + "/guard", value));
 		},
 		async page(id, resource, index) {
-			return open(
+			const page = await open(
 				[id, resource, index].join("/"),
 				await run("page", id, resource, index),
 			);
+			if (!page.refs) return page;
+			await unlockCatalog();
+			const { refs, ...metadata } = page;
+			return { ...metadata, rows: await run("readRows", id, refs) };
 		},
 		async register(id, scope, warehouse) {
 			const args = [id, digest(scope), digest(warehouse)];

@@ -82,6 +82,17 @@ def uninstall():
         frappe.db.sql(f"DROP TABLE IF EXISTS {TABLE}")
 
 
+def ensure_installed():
+    """Migration hook. Sites without trigger privileges retain page comparison."""
+    if frappe.conf.get("posa_disable_terminal_journal"):
+        return
+    try:
+        install()
+    except Exception:
+        frappe.log_error(title="POS catalog journal unavailable", message=frappe.get_traceback())
+        print("POS Awesome: journal unavailable. Using catalog page comparison. See Error Log.")
+
+
 def install():
     """Run during site maintenance. A fresh installation invalidates previous checkpoints."""
     if (frappe.conf.get("db_type") or frappe.db.db_type) != "mariadb":

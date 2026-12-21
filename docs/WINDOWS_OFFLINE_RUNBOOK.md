@@ -1,6 +1,6 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.14.0
+## Release decision for 0.15.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
@@ -8,7 +8,7 @@ The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recov
 
 ## Online and offline operation
 
-Use the matching app and ERPNext server revision. The Windows host connects to ERPNext over HTTPS. It never connects to the server database. The Windows SQLite schema is unchanged. The optional MariaDB journal requires one server setup per site.
+Use the matching app and ERPNext server revision. The Windows host connects to ERPNext over HTTPS. It never connects to the server database. Windows migrates terminal.sqlite to schema 3 on first launch. Server install and migrate attempt MariaDB journal setup automatically.
 
 - Sign in once after upgrading and enable automatic sync for the assigned opening. Direct activation also remembers the validated ERPNext session. On lock or restart, use the prepared cashier PIN. Once online the host checks the saved site, user, profile and opening ownership before it resumes posting. Local billing works within the existing PIN and cache limits while offline. No sync runs while locked or closed.
 - Windows protects the session in `pos-session.bin` in the application data folder. The app does not store the ERPNext password. The local copy lasts up to 30 days, subject to earlier cookie expiry, ERPNext logout or revocation. It belongs to the same Windows account and machine. Treat it as sensitive and exclude it from transferable backups. **Menu → Forget ERPNext sign-in and lock** removes the local copy. Release also removes it. Use ERPNext to revoke a lost device's server session.
@@ -17,25 +17,33 @@ Use the matching app and ERPNext server revision. The Windows host connects to E
 - Existing SQLite pages remain usable while the next catalog downloads. Only a complete snapshot for the original user, opening, company and profile may replace them. The footer shows the last successful save time. Failed network refreshes retry after about a minute. Re-prepare if the profile, opening or access changes. A refresh does not extend the unlocked session.
 - Under Items or Customers enter a query and select **Check ERPNext**. A read-only preview shows up to 20 matches, including warehouse stock for items. Server stock can differ from local availability due to pending transactions. Use **Refresh now** before selling a newly added item or using a new customer. Prices, taxes and payment options use the same complete local snapshot for every line.
 - The initial preparation and first refresh after enabling the journal establish a baseline. Later refreshes read a checkpoint and fetch only affected records and their dependencies. **Changes synced · 0 rows downloaded** means the journal path ran without downloading any catalog rows. **Catalog updated** indicates baseline or compatibility mode.
-- The server still checks opening, POS Profile, configuration, promotions and cashier grants. Local staging rebuilds SQLite pages from saved and changed rows. The cursor and staged pages become active together. Payment mapping or currency changes refresh their respective resources. Moving a customer or item back into scope can reload related prices. Changes to hierarchy or price-list scope, a new journal, more than 256 missed batches or over 2,000 related prices in a page require a baseline. Version 13 or missing triggers use page comparison. Earlier servers use full preparation.
+- The server still checks opening, POS Profile, configuration, promotions and cashier grants. Local staging reads the previous catalog and rebuilds encrypted page indexes. Only new or changed record payloads are encrypted and inserted. Publication removes retired rows in the same transaction. The cursor and staged pages become active together. Payment mapping or currency changes refresh their respective resources. Moving a customer or item back into scope can reload related prices. Changes to hierarchy or price-list scope, a new journal, more than 256 missed batches or over 2,000 related prices in a page require a baseline. Version 13 or missing triggers use page comparison. Earlier servers use full preparation.
 
 ### Enable changed-record sync on a disposable MariaDB site
 
-Deploy the matching server code including the new Python modules. Back up the site and use a maintenance window. Run from the bench directory after replacing SITE. The installer needs MariaDB table and trigger privileges. It is opt-in because triggers add a small journal insert to affected ERP writes across the site.
+Deploy the matching server code including the new Python modules. Back up the site and use a maintenance window. Run from the bench directory after replacing SITE. The installer needs MariaDB table and trigger privileges. Existing valid installations keep their journal and checkpoint. On setup failure check Error Log for POS catalog journal unavailable. Native refresh falls back to page comparison.
 
 ```sh
 bench --site SITE migrate
 bench build --app posawesome
-bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.install
 bench restart
 bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.installed
 ```
 
-Check that the last command returns true. Install Windows 0.14.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
+Check that the last command returns true. Install Windows 0.15.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
 
 The site-local `posa_terminal_changes` table holds keys and dependencies, including customer identifiers. Protect it like other site data. Triggers run in the source transaction, including direct Bin updates. An hourly scheduler job drains pending events when tills are idle. Monitor scheduler health and disk space. A missing journal table with triggers still active can block ERP writes. Always remove triggers before dropping the table. Truncation, backup restores and changes outside tracked tables can bypass tracking. After a restore or bulk table replacement, recreate the journal with uninstall then install and refresh each till.
 
-To disable tracking during maintenance, run `bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.uninstall` before rolling back the code. This drops the POS sync triggers and journal only. Keep SQLite, queued invoices and the opening intact. The next refresh uses the compatibility path.
+To prevent automatic setup on future migrations, set the site configuration flag `posa_disable_terminal_journal` to 1. To disable existing tracking during maintenance, run `bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.uninstall` before rolling back the code. This drops the POS sync triggers and journal only. Keep SQLite, queued invoices and the opening intact. The next refresh uses the compatibility path.
+
+### Payment and storage verification for 0.15.0
+
+1. Confirm the default profile method opens with the full total. Enter a partial amount and add another method. Edit either value and verify the remainder follows. Lock one amount and confirm editing another leaves it alone. Test Clear amounts, Exact amount and the cash suggestions.
+2. For a 123.45 sale enter 200 cash. Check the change of 76.55 in payment and on the local receipt, including QZ output. Confirm a single net payment of 123.45 in the outbox, ERPNext, tender reports and shift closing. Bank overpayment must be blocked. Verify credit, partial credit, discounts, taxes and supervisor checks with the actual profile. Keep gateway authorization, M-Pesa, gift cards, loyalty and cross-currency tenders on web POS.
+3. Use Ctrl + 1 through 9 for methods, Ctrl + Enter to save or Ctrl + Shift + Enter to save and print. Escape returns to the cart. A printer failure must be recovered by reprinting the saved receipt.
+4. Check the schema upgrade on a disposable copy with pending work. Compare catalog_rows ciphertext before and after a no-change refresh and a one-item edit. Confirm the other records survive reordering. Interrupt a refresh, restart, and verify prior catalog and invoice availability. Allow disk space for the pre-upgrade backup and temporary staging.
+
+The Windows changes in `snapshots.cjs`, `vault.cjs` and `cutover.cjs` cover transactional record reuse, Windows-protected key storage and backup. `settlement.ts` and `checkout.ts` own the reusable tender calculations and local change receipt. `CashSale.vue`, `PosCatalog.vue` and `LocalPilot.vue` handle checkout, search and visual layout. `hooks.py` and `terminal_journal.py` handle automatic journal setup. Tests live in `terminalFeatures.spec.ts`, `cutover.test.cjs`, `prepared.cjs` and `test_terminal_changes.py`. The Windows package manifests identify this build.
 
 ### Implementation map for 0.14.0
 
@@ -151,7 +159,7 @@ Stop the old device and isolate it from further use. Preserve its data and backu
 
 ## Backups, upgrade and device loss
 
-The current Windows user data folder is normally `%APPDATA%\POS Offline Pilot`. Preserve the entire folder including terminal.sqlite, WAL/SHM files, handover metadata, backups and operating-system key material. The diagnostic pilot.sqlite is separate. The first schema-1 upgrade makes a verified terminal.sqlite.v1 before migrating to schema 2. Earlier 0.5.0 readers reject schema 2. A missing or damaged database with surviving evidence blocks startup. Keep interrupted backup files for investigation.
+The current Windows user data folder is normally `%APPDATA%\POS Offline Pilot`. Preserve the entire folder including terminal.sqlite, WAL/SHM files, handover metadata, backups and operating-system key material. The diagnostic pilot.sqlite is separate. Schema 1 and 2 upgrades keep a verified terminal.sqlite.v1 or terminal.sqlite.v2 before migrating to schema 3. The old encrypted pages remain readable until the first successful refresh. Do not downgrade on the active data folder or restore an older backup over pending invoices. A missing or damaged database with surviving evidence blocks startup. Keep interrupted backup files for investigation.
 
 **Verify and back up** creates a consistent terminal.sqlite.backup using SQLite, checks integrity and compares record counts. It replaces the previous local backup only after verification. Encrypted payloads depend on the original Windows user and machine. This local copy is not disaster recovery. Never run a restored copy as a second writer. Never restore an earlier queue over a newer one.
 

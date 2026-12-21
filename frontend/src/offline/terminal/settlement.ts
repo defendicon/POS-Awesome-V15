@@ -58,6 +58,52 @@ export function paymentBalance(
 	);
 	return { paid, due: round(total - paid, precision) };
 }
+// Keep manually entered portions, filling the other tender from the invoice balance.
+export function fillRemainder(
+	total: number,
+	rows: Tender[],
+	index: number,
+	precision: number,
+) {
+	const target = rows[index];
+	if (!target) return;
+	target.amount = Math.max(
+		0,
+		paymentBalance(
+			total,
+			rows.filter((_, i) => i !== index),
+			precision,
+		).due,
+	);
+}
+
+export function cashSettlement(
+	total: number,
+	rows: Tender[],
+	cashModes: string[],
+	precision: number,
+) {
+	const { paid, due } = paymentBalance(total, rows, precision);
+	const cash = rows.filter((row) => cashModes.includes(row.mode));
+	const valid = rows.every(
+		(row) =>
+			Number.isFinite(row.amount) &&
+			row.amount > 0 &&
+			round(row.amount, precision) === row.amount,
+	);
+	// A single cash portion may include notes to return. Never refund bank overpayment.
+	const change =
+		valid && due < 0 && cash.length === 1 && cash[0]!.amount > -due
+			? -due
+			: 0;
+	const applied = rows.map((row) =>
+		row === cash[0] && change
+			? { ...row, amount: round(row.amount - change, precision) }
+			: row,
+	);
+	return { paid, due, change, applied, received: cash[0]?.amount };
+}
+
 export function settle(
 	total: number,
 	rows: Tender[],

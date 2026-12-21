@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import VueDatePicker from "@vuepic/vue-datepicker";
 import "@vuepic/vue-datepicker/dist/main.css";
-import { computed, ref, onMounted, onUnmounted } from "vue";
-import { paymentBalance, type Tender } from "../offline/terminal/settlement";
+import { computed, nextTick, ref, onMounted, onUnmounted } from "vue";
+import {
+	cashSettlement,
+	fillRemainder,
+	paymentBalance,
+	type Tender,
+} from "../offline/terminal/settlement";
+import { getSmartTenderSuggestions } from "../utils/smartTender";
+import { resolveCounterGridPaymentShortcut } from "../posapp/utils/counterGridPaymentShortcuts";
 import CustomerSearch from "./CustomerSearch.vue";
 import PosCatalog from "./PosCatalog.vue";
 import CartItemRow from "../posapp/components/pos/invoice/CartItemRow.vue";
@@ -17,18 +24,54 @@ const coupon = ref(""),
 function changeDate(value: unknown) {
 	void send({ op: "date", date: value || "" });
 }
+function fill(index: number) {
+	if (index < 0 || tenders.value[index]?.locked) return;
+	fillRemainder(state.value.total, tenders.value, index, state.value.precision);
+}
 function quickTender(mode: string) {
-	const match = tenders.value.find((t) => t.mode === mode);
-	if (match)
-		match.amount = paymentBalance(
-			state.value.total,
-			tenders.value.filter((t) => t !== match),
-			state.value.precision,
-		).due;
+	const index = tenders.value.findIndex((t) => t.mode === mode);
+	if (index >= 0) fill(index);
 	else if (balance.value.due > 0) {
+		const due = balance.value.due;
 		tenders.value = tenders.value.filter((t) => t.amount > 0);
-		tenders.value.push({ mode, amount: balance.value.due });
+		tenders.value.push({ mode, amount: due });
 	} else if (tenders.value.length === 1) tenders.value = [{ mode, amount: state.value.total }];
+}
+function editTender(index: number, value: string) {
+	const rows = tenders.value;
+	rows[index]!.amount = Number(value);
+	if (credit.value || rows.length < 2 || !value || Number(value) < 0) return;
+	for (let i = rows.length - 1; i >= 0; i--) {
+		if (i !== index && !rows[i]?.locked) {
+			fill(i);
+			break;
+		}
+	}
+}
+function removeTender(index: number) {
+	tenders.value.splice(index, 1);
+	if (!credit.value) fill(tenders.value.length - 1);
+}
+function suggestions(index: number) {
+	const s = state.value,
+		row = tenders.value[index];
+	if (!row || credit.value || !s.cashModes.includes(row.mode)) return [];
+	const remaining = paymentBalance(
+		s.total,
+		tenders.value.filter((_, i) => i !== index),
+		s.precision,
+	).due;
+	return getSmartTenderSuggestions(remaining, props.info?.currency).filter(
+		(amount) => amount > remaining,
+	);
+}
+function paymentKey(event: KeyboardEvent) {
+	if (!payment.value || busy.value || receipt.value || event.isComposing) return;
+	const shortcut = resolveCounterGridPaymentShortcut(event, state.value.modes.length);
+	if (!shortcut) return;
+	event.preventDefault();
+	if (shortcut.type === "submit") pay(shortcut.print);
+	else if (!credit.value) quickTender(state.value.modes[shortcut.index]);
 }
 const exchangeMode = ref(""),
 	exchangeId = ref("");
@@ -71,6 +114,11 @@ const columns = [
 	{ key: "price_list_rate", title: "List rate" },
 ];
 const format = (v: number) => String(v);
+const money = (v: number) =>
+	Number(v).toLocaleString("en-US", {
+		minimumFractionDigits: state.value?.precision ?? 2,
+		maximumFractionDigits: state.value?.precision ?? 2,
+	});
 const currencySymbol = (code: string) => code;
 const online = ref(navigator.onLine);
 function network() {
@@ -102,7 +150,7 @@ function pricing(priceList: string, customer: string) {
 const state = ref<any>(),
 	busy = ref(false),
 	message = ref(""),
-	tenders = ref<Tender[]>([]),
+	tenders = ref<(Tender & { locked?: boolean })[]>([]),
 	credit = ref(false),
 	confirm = ref("");
 const refreshed = ref<Prepared>();
@@ -356,7 +404,7 @@ async function request(data: any) {
 	if (result.error || !result.value) throw Error(result.error || "Checkout unavailable.");
 	return result.value as any;
 }
-async function send(action: any) {
+async function send(action: any, printAfterSave = false) {
 	if (busy.value || closed) return;
 	if (
 		state.value?.items &&
@@ -378,6 +426,7 @@ async function send(action: any) {
 	confirm.value = "";
 	clearRequested.value = false;
 	try {
+		let savedId = "";
 		const hadState = !!state.value;
 		const previousOffer = state.value?.offer;
 		if (action.op !== "read") {
@@ -386,7 +435,10 @@ async function send(action: any) {
 			if (response.backup)
 				message.value = "Backup verified · " + response.backup.bytes + " bytes";
 			if (response.completed) message.value = "Exchange submitted · " + response.completed;
-			else if (response.saved) message.value = "Saved locally · " + response.saved;
+			else if (response.saved) {
+				savedId = response.saved;
+				message.value = "Saved locally · " + response.saved;
+			}
 		}
 		payment.value = false;
 		reason.value = "";
@@ -416,6 +468,13 @@ async function send(action: any) {
 			catalog.value?.show("items");
 		} else if (action.op === "date" || action.op === "cancel" || (action.op === "read" && hadState))
 			void catalog.value?.refresh();
+		if (printAfterSave && savedId) {
+			await preview(savedId);
+			if (receipt.value?.invoice?.posa_client_request_id === savedId) {
+				await nextTick();
+				await printCopy();
+			}
+		}
 	} catch (e) {
 		message.value =
 			e instanceof Error ? e.message : "Reload to verify the pending invoice before retrying.";
@@ -438,7 +497,12 @@ function dirty() {
 	return editedIndex.value >= 0;
 }
 const balance = computed(() =>
-	paymentBalance(state.value?.total || 0, tenders.value, state.value?.precision ?? 2),
+	cashSettlement(
+		state.value?.total || 0,
+		tenders.value,
+		state.value?.cashModes ?? [],
+		state.value?.precision ?? 2,
+	),
 );
 const canPay = computed(() => {
 	const s = state.value;
@@ -455,15 +519,17 @@ const canPay = computed(() => {
 		return false;
 	return credit.value
 		? s.credit && balance.value.due > 0 && (!tenders.value.length || s.partial)
-		: balance.value.due === 0;
+		: balance.value.due === 0 || balance.value.change > 0;
 });
 function resetPayments() {
 	tenders.value =
-		credit.value || !state.value?.modes?.length ? [] : [{ mode: state.value.modes[0], amount: 0 }];
+		credit.value || !state.value?.modes?.length
+			? []
+			: [{ mode: state.value.modes[0], amount: state.value.total }];
 }
 function split() {
 	const mode = state.value.modes.find((m: string) => !tenders.value.some((t) => t.mode === m));
-	if (mode) tenders.value.push({ mode, amount: 0 });
+	if (mode) tenders.value.push({ mode, amount: credit.value ? 0 : Math.max(0, balance.value.due) });
 }
 const submitted = computed(() =>
 	state.value?.submitted?.filter((row: any) =>
@@ -478,21 +544,26 @@ function difference(total: number) {
 	return paymentBalance(state.value.total, [{ mode: "credit", amount: total }], state.value.precision)
 		.due;
 }
-function pay() {
+function pay(print = false) {
 	const s = state.value;
 	if (!payment.value || !canPay.value) return;
-	void send({
-		op: "pay",
-		id: s.id,
-		date: s.date,
-		generation: s.generation,
-		total: s.total,
-		credit: credit.value,
-		reason: reason.value,
-		tenders: tenders.value.map(({ mode, amount }) => ({ mode, amount })),
-	});
+	void send(
+		{
+			op: "pay",
+			id: s.id,
+			date: s.date,
+			generation: s.generation,
+			total: s.total,
+			credit: credit.value,
+			cashReceived: true,
+			reason: reason.value,
+			tenders: tenders.value.map(({ mode, amount }) => ({ mode, amount })),
+		},
+		print,
+	);
 }
 onMounted(() => {
+	window.addEventListener("keydown", paymentKey);
 	window.addEventListener("offline", network);
 	window.addEventListener("online", network);
 	void send({ op: "read" }).then(() => {
@@ -510,6 +581,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
 	closed = true;
+	window.removeEventListener("keydown", paymentKey);
 	window.removeEventListener("offline", network);
 	window.removeEventListener("online", network);
 	clearInterval(timer);
@@ -521,8 +593,8 @@ onUnmounted(() => {
 	<section class="register">
 		<header v-if="info" class="topbar">
 			<strong><v-icon icon="mdi-storefront-outline" /> POS {{ info.company }}</strong>
-			<span>{{ info.name }} · {{ info.cashier }}</span>
-			<span
+			<span class="operator">{{ info.name }} · {{ info.cashier }}</span>
+			<span class="connection" :class="{ disconnected: !online }"
 				><v-icon :icon="online ? 'mdi-wifi' : 'mdi-wifi-off'" />
 				{{ online ? "Online" : "Offline" }}</span
 			>
@@ -612,7 +684,39 @@ onUnmounted(() => {
 			· Open Shift to resume billing
 		</div>
 		<div class="workspace">
+			<aside v-if="payment && state" class="order-summary">
+				<header>
+					<h3><v-icon icon="mdi-receipt-text-outline" /> Sale summary</h3>
+					<span
+						>{{ state.items.length }}
+						{{ state.items.length === 1 ? "line" : "lines" }}</span
+					>
+				</header>
+				<div class="order-lines">
+					<div v-for="(item, i) in state.items" :key="i">
+						<div>
+							<strong>{{ item.item_name || item.item_code }}</strong
+							><small>{{ item.qty }} {{ item.uom }} × {{ money(item.rate) }}</small>
+						</div>
+						<b>{{ money(item.amount ?? item.rate * item.qty) }}</b>
+					</div>
+				</div>
+				<div class="breakdown">
+					<p>
+						<span>Net amount</span><b>{{ money(state.net) }}</b>
+					</p>
+					<p>
+						<span>Tax</span><b>{{ money(state.tax) }}</b>
+					</p>
+					<p v-if="state.promotion">Promotion applied · {{ money(state.promotion) }}</p>
+				</div>
+				<div class="summary">
+					<small>Amount due</small
+					><strong>{{ info?.currency || currency }} {{ money(state.total) }}</strong>
+				</div>
+			</aside>
 			<PosCatalog
+				v-show="!payment"
 				v-if="info"
 				ref="catalog"
 				:host="host"
@@ -935,9 +1039,9 @@ onUnmounted(() => {
 								changes.
 							</p>
 						</template>
-						<section v-else class="payment">
+						<section v-else class="payment" @keydown.esc="payment = false">
 							<header>
-								<strong>Payment</strong
+								<strong><v-icon icon="mdi-wallet-outline" /> Payment</strong
 								><button @click="payment = false">Back to cart</button>
 							</header>
 							<PaymentSummary
@@ -945,16 +1049,31 @@ onUnmounted(() => {
 									currency: info?.currency || currency || '',
 									grand_total: state.total,
 								}"
-								:total_payments_display="String(balance.paid)"
-								:diff_payment_display="format(Math.abs(balance.due))"
+								:total_payments_display="money(balance.paid)"
+								:diff_payment_display="money(Math.abs(balance.due))"
 								:diff_label="
-									credit ? 'On credit' : balance.due < 0 ? 'Excess' : 'Remaining'
+									credit
+										? 'On credit'
+										: balance.change
+											? 'Change due'
+											: balance.due < 0
+												? 'Excess'
+												: 'Remaining'
 								"
 								:diff-payment="balance.due"
 								:currency-symbol="currencySymbol"
 								:format-currency="format"
 							/>
-							<form @submit.prevent="pay">
+							<form @submit.prevent="pay()">
+								<div v-if="balance.due < 0" class="settle-banner" aria-live="polite">
+									<span>{{
+										balance.change ? "Return change" : "Check excess payment"
+									}}</span>
+									<strong
+										>{{ info?.currency || currency }}
+										{{ money(Math.abs(balance.due)) }}</strong
+									>
+								</div>
 								<div v-if="state.approvalItems?.length" role="alert">
 									Supervisor required · {{ state.approvalItems.join(", ") }}
 									<label
@@ -975,12 +1094,22 @@ onUnmounted(() => {
 								</div>
 								<div v-if="!credit" class="mode-buttons">
 									<button
-										v-for="m in state.modes"
+										v-for="(m, idx) in state.modes"
+										:title="
+											Number(idx) < 9 ? 'Ctrl + ' + (Number(idx) + 1) : undefined
+										"
 										type="button"
 										:key="m"
 										:aria-pressed="tenders.some((t) => t.mode === m)"
 										@click="quickTender(m)"
 									>
+										<v-icon
+											:icon="
+												state.cashModes.includes(m)
+													? 'mdi-cash'
+													: 'mdi-credit-card-outline'
+											"
+										/>
 										{{ m }}
 									</button>
 								</div>
@@ -1004,13 +1133,15 @@ onUnmounted(() => {
 									>
 									<label
 										>{{
-											tenders.length === 1 &&
-											!credit &&
-											state.cashModes?.includes(r.mode)
-												? "Exact cash"
+											!credit && state.cashModes?.includes(r.mode)
+												? "Cash received"
 												: "Amount"
 										}}<input
-											v-model.number="r.amount"
+											:value="r.amount"
+											@focus="($event.target as HTMLInputElement).select()"
+											@input="
+												editTender(i, ($event.target as HTMLInputElement).value)
+											"
 											type="number"
 											step="any"
 											required
@@ -1018,11 +1149,35 @@ onUnmounted(() => {
 									/></label>
 									<button
 										type="button"
+										v-if="tenders.length > 1 && !credit"
+										:aria-pressed="!!r.locked"
+										:aria-label="
+											(r.locked ? 'Unlock ' : 'Lock ') + r.mode + ' amount'
+										"
+										@click="r.locked = !r.locked"
+									>
+										<v-icon
+											:icon="r.locked ? 'mdi-lock' : 'mdi-lock-open-variant'"
+										/>
+										{{ r.locked ? "Locked" : "Auto" }}
+									</button>
+									<button
+										type="button"
 										v-if="tenders.length > 1 || credit"
-										@click="tenders.splice(i, 1)"
+										@click="removeTender(i)"
 									>
 										Remove
 									</button>
+									<div v-if="suggestions(i).length" class="cash-suggestions">
+										<button
+											type="button"
+											v-for="amount in suggestions(i)"
+											:key="amount"
+											@click="r.amount = amount"
+										>
+											{{ money(amount) }}
+										</button>
+									</div>
 								</div>
 								<button
 									type="button"
@@ -1045,7 +1200,36 @@ onUnmounted(() => {
 									Outstanding {{ balance.due }} {{ info?.currency }} · ERPNext checks
 									the credit limit on sync.
 								</p>
-								<button class="pay" :disabled="!canPay">Save pending invoice</button>
+								<button
+									v-if="tenders.length"
+									type="button"
+									@click="
+										tenders.forEach((t) => {
+											t.amount = 0;
+											t.locked = false;
+										})
+									"
+								>
+									Clear amounts
+								</button>
+								<div class="submit-actions">
+									<button
+										type="submit"
+										class="pay"
+										title="Ctrl + Enter"
+										:disabled="!canPay"
+									>
+										<v-icon icon="mdi-check-circle-outline" /> Save pending invoice
+									</button>
+									<button
+										type="button"
+										title="Ctrl + Shift + Enter"
+										:disabled="!canPay"
+										@click="pay(true)"
+									>
+										<v-icon icon="mdi-printer-outline" /> Save &amp; print
+									</button>
+								</div>
 							</form>
 						</section>
 						<div v-if="clearRequested" role="alert">
@@ -1055,7 +1239,7 @@ onUnmounted(() => {
 							</button>
 							<button @click="clearRequested = false">Keep cart</button>
 						</div>
-						<div class="checkout-dock" :class="{ paying: payment }">
+						<div class="checkout-dock" v-if="!payment">
 							<div class="summary">
 								<small>Active sale</small
 								><strong
@@ -1069,33 +1253,34 @@ onUnmounted(() => {
 									:disabled="!state.enabled || !state.lines.length || dirty()"
 									@click="send({ op: 'park', id: state.id })"
 								>
-									Save &amp; Clear
+									<v-icon icon="mdi-content-save-outline" /> Save &amp; Clear
 								</button>
 								<button
 									:disabled="!state.drafts?.length"
 									:aria-expanded="showDrafts"
 									@click="showDrafts = !showDrafts"
 								>
-									Drafts · {{ state.drafts?.length || 0 }}
+									<v-icon icon="mdi-file-document-outline" /> Drafts ·
+									{{ state.drafts?.length || 0 }}
 								</button>
 								<button
 									:disabled="!state.allowOrders || !!state.lines.length"
 									@click="orderVisible = !orderVisible"
 								>
-									Select S.O
+									<v-icon icon="mdi-clipboard-list-outline" /> Select S.O
 								</button>
 								<button
 									:disabled="!state.pending.length && !state.submitted.length"
 									@click="historyPanel(!!state.submitted.length)"
 								>
-									Invoice Mgmt</button
+									<v-icon icon="mdi-receipt-text-outline" /> Invoice Mgmt</button
 								><button
 									v-if="!payment"
 									class="danger"
 									:disabled="!state.lines.length || dirty() || !state.enabled"
 									@click="clearRequested = true"
 								>
-									Cancel Sale
+									<v-icon icon="mdi-close-circle-outline" /> Cancel Sale
 								</button>
 								<button
 									:disabled="
@@ -1105,7 +1290,7 @@ onUnmounted(() => {
 									"
 									@click="historyPanel(true)"
 								>
-									Sales Return
+									<v-icon icon="mdi-undo-variant" /> Sales Return
 								</button>
 								<button
 									class="pay"
@@ -1117,7 +1302,7 @@ onUnmounted(() => {
 							</div>
 						</div>
 					</template>
-					<div class="history">
+					<div v-show="!payment" class="history">
 						<details v-if="state.tenders?.length">
 							<summary>My payments · This opening</summary>
 							<p>
@@ -1295,7 +1480,7 @@ onUnmounted(() => {
 										"
 										@click="reviewReturn(row.id)"
 									>
-										Sales Return
+										<v-icon icon="mdi-undo-variant" /> Sales Return
 									</button>
 									<div v-else role="alert">
 										<p>
@@ -1413,7 +1598,8 @@ onUnmounted(() => {
 							Offer · {{ o.offer_name }}
 						</p>
 						<p v-if="receipt.invoice.is_return">
-							Sales Return · {{ receipt.invoice.return_against }}
+							<v-icon icon="mdi-undo-variant" /> Sales Return ·
+							{{ receipt.invoice.return_against }}
 						</p>
 						<p v-if="receipt.invoice.items[0]?.sales_order">
 							Sales Order · {{ receipt.invoice.items[0].sales_order }}
@@ -1440,6 +1626,10 @@ onUnmounted(() => {
 							>Total {{ receipt.invoice.grand_total }}
 							{{ receipt.invoice.currency }}</strong
 						>
+						<p v-if="receipt.cashChange">
+							Cash received {{ receipt.cashChange.received }} · Change returned
+							{{ receipt.cashChange.returned }}
+						</p>
 						<p v-if="receipt.invoice.outstanding_amount">
 							Outstanding {{ receipt.invoice.outstanding_amount }}
 							{{ receipt.invoice.currency }}
@@ -1802,27 +1992,27 @@ form button {
 	color: white;
 	border: 0;
 	padding: 8px;
-	background: #3479bd;
+	background: var(--wash);
 }
-.quick-actions button:nth-child(2) {
-	background: #bc6926;
+.quick-actions button:not(.pay) {
+	background: var(--wash);
+	color: inherit;
+	border: 1px solid var(--line);
+	min-height: 36px;
 }
-.quick-actions button:nth-child(3) {
-	background: #12877b;
+.quick-actions .danger:not(.pay) {
+	color: var(--danger);
+	background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
-.quick-actions button:nth-child(4) {
-	background: #8c4bb2;
-}
-.quick-actions button:nth-child(5) {
-	background: #b54e48;
-}
-.quick-actions button:nth-child(6) {
-	background: #237d4e;
-}
-.quick-actions .pay {
-	background: #198359;
+.quick-actions .pay,
+.payment .pay {
 	grid-column: 1/-1;
 	font-size: 16px;
+	background: var(--brand);
+	min-height: 46px;
+	width: 100%;
+	border: none;
+	box-shadow: 0 4px 12px #00756424;
 }
 .shift-sheet,
 .closed-banner {
@@ -1914,6 +2104,361 @@ form button {
 	}
 	.topbar strong {
 		font-size: 16px;
+	}
+}
+.register {
+	--brand: #007765;
+	--line: #dce4eb;
+	--wash: #f3f6fa;
+	--muted: #51657b;
+	--danger: #b33240;
+	--v-theme-surface: 255, 255, 255;
+	color: #192a40;
+	background: #eef2f7;
+	font-family: "Segoe UI", Roboto, sans-serif;
+	font-variant-numeric: tabular-nums;
+}
+:global(html[data-theme="dark"] .register) {
+	--v-theme-surface: 24, 36, 52;
+	--line: #344457;
+	--wash: #202f43;
+	--muted: #aebed2;
+	--danger: #ff9199;
+	color: #edf4ff;
+	background: #0c1523;
+	color-scheme: dark;
+}
+.register :deep(:is(button, input, select, summary):focus-visible) {
+	outline: 3px solid #23b6a2;
+	outline-offset: 2px;
+}
+.register :deep(button) {
+	transition:
+		background-color 0.16s,
+		box-shadow 0.16s;
+	border-radius: 9px;
+}
+.register :deep(button:enabled:hover) {
+	box-shadow:
+		inset 0 0 0 50px #32988922,
+		0 2px 6px #0b263210;
+}
+.register :deep(button:disabled) {
+	opacity: 0.58;
+}
+.invoice,
+.catalog,
+.order-summary {
+	border: 1px solid var(--line);
+	box-shadow: 0 3px 12px #1d314008;
+	background: rgb(var(--v-theme-surface));
+	border-radius: 16px;
+}
+.topbar {
+	background: #11243a;
+	color: #e8f0fc;
+	box-shadow: 0 4px 14px #101e3314;
+	gap: 8px;
+	border: 0;
+	padding: 10px 14px;
+	font-size: 13px;
+	justify-content: flex-start;
+}
+.topbar strong {
+	color: white;
+	letter-spacing: -0.4px;
+	margin-right: 6px;
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+.topbar strong .v-icon {
+	background: #0c8878;
+	border-radius: 10px;
+	width: 38px;
+	height: 38px;
+	font-size: 23px;
+}
+.operator {
+	color: #c7d6e5;
+	max-width: 19vw;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	margin-right: auto;
+}
+.connection {
+	padding: 6px 10px;
+	border-radius: 20px;
+	background: #17423f;
+	color: #82f4ca;
+	font-weight: 600;
+}
+.disconnected {
+	background: #503723;
+	color: #ffd1a4;
+}
+.topbar > [role="status"] {
+	color: #b6cadf;
+	max-width: 240px;
+}
+.topbar > button,
+.terminal-menu {
+	background: #ffffff0d;
+	border: 1px solid #ffffff30;
+	padding: 9px 11px;
+}
+.terminal-menu > div {
+	background: #152b44;
+}
+.customer > * {
+	background: var(--wash);
+	border: 1px solid var(--line);
+	padding: 10px 14px;
+	border-radius: 12px;
+}
+.customer :deep(small),
+.invoice header > span,
+.order-summary header > span,
+.breakdown {
+	color: var(--muted);
+	font-size: 13px;
+	font-weight: 500;
+	opacity: 1;
+}
+.customer :deep(.dp__input) {
+	border: 0;
+	background: transparent;
+	font-size: 15px;
+	font-weight: 600;
+}
+.customer > div:last-child {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+}
+.customer > div:last-child small {
+	width: 100%;
+}
+.customer :deep(.dp__main) {
+	width: 145px;
+	max-width: 100%;
+}
+.customer :deep(.customer-search > button) {
+	font-size: 16px;
+	padding: 6px 0;
+	font-weight: 650;
+}
+.invoice-search {
+	background: var(--wash);
+	border: 1px solid var(--line);
+}
+.empty {
+	color: var(--muted);
+	opacity: 1;
+	font-size: 14px;
+}
+.empty .v-icon {
+	background: #11a38f18;
+	color: #129e8e;
+	border-radius: 24px;
+	width: 82px;
+	height: 82px;
+	margin-bottom: 8px;
+}
+.empty strong {
+	font-size: 19px;
+	letter-spacing: -0.3px;
+}
+.summary {
+	background: linear-gradient(115deg, #102b45, #104e54);
+	color: white;
+	padding: 16px;
+	border-radius: 13px;
+	align-self: stretch;
+	align-content: center;
+}
+.summary strong {
+	font-size: clamp(20px, 1.7vw, 28px);
+	overflow-wrap: anywhere;
+	letter-spacing: -0.6px;
+}
+.summary small {
+	color: #83ead8;
+	letter-spacing: 1.2px;
+	text-transform: uppercase;
+	font-weight: 700;
+	opacity: 1;
+}
+.summary span {
+	font-size: 13px;
+	color: #d2e3e9;
+}
+footer {
+	font-size: 12px;
+	color: var(--muted);
+	padding: 4px 10px;
+	border: none;
+	background: transparent;
+}
+.order-summary {
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	padding: 20px;
+	gap: 16px;
+}
+.order-lines {
+	flex: 1;
+	overflow: auto;
+}
+.order-lines > div,
+.breakdown p,
+.settle-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 14px 0;
+	border-bottom: 1px solid var(--line);
+}
+.order-lines small {
+	color: var(--muted);
+	margin-top: 4px;
+}
+.breakdown p {
+	padding: 6px 0;
+	border: none;
+}
+.payment header {
+	margin: 4px 0 14px;
+	font-size: 16px;
+}
+.payment form {
+	gap: 14px;
+	align-items: center;
+}
+.payment form > div {
+	width: 100%;
+}
+.settle-banner {
+	background: var(--wash);
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	padding: 16px;
+	font-weight: 600;
+}
+.cash-suggestions,
+.submit-actions {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+	width: 100%;
+}
+.submit-actions .pay {
+	flex: 1 1 180px;
+	margin: 0;
+}
+.payment .cash-suggestions button {
+	min-height: 36px;
+	padding: 6px 14px;
+	font-weight: 600;
+}
+.payment .cash-suggestions button:hover {
+	border-color: #0b9483;
+}
+.payment .settle-banner {
+	padding: 10px 14px;
+	background: #119e8615;
+}
+.payment form {
+	gap: 10px;
+}
+.settle-banner strong {
+	font-size: 23px;
+}
+.payment button:not(.pay) {
+	background: var(--wash);
+	color: inherit;
+	border: 1px solid var(--line);
+	min-height: 42px;
+	padding: 9px 14px;
+}
+.payment button[aria-pressed="true"] {
+	background: var(--brand);
+	color: white;
+	border-color: var(--brand);
+}
+.tender label {
+	flex: 1 1 145px;
+	color: var(--muted);
+	font-weight: 600;
+}
+.tender select,
+.tender input {
+	width: 100%;
+	font-size: 18px;
+	min-height: 48px;
+	border-color: var(--line);
+	background: var(--wash);
+	appearance: auto;
+	color: inherit;
+}
+.payment .submit-actions {
+	position: sticky;
+	bottom: 0;
+	padding: 6px 0;
+	background: rgb(var(--v-theme-surface));
+	z-index: 2;
+}
+@media (min-width: 801px) and (max-height: 800px) {
+	.payment header {
+		margin: 0 0 6px;
+	}
+	.payment form {
+		margin: 4px 0 0;
+		gap: 8px;
+	}
+	.payment .settle-banner {
+		padding: 6px 12px;
+	}
+	.payment .cash-suggestions button {
+		min-height: 36px;
+		padding: 5px 12px;
+	}
+	.payment .tender {
+		gap: 8px;
+	}
+	.payment .submit-actions {
+		padding: 2px 0;
+	}
+}
+@media (max-width: 800px) {
+	.order-summary {
+		max-height: 42dvh;
+		padding: 12px;
+		gap: 6px;
+	}
+	.operator {
+		display: none;
+	}
+	.topbar {
+		font-size: 12px;
+	}
+	.topbar strong {
+		flex: 1 1 55%;
+	}
+	.customer {
+		grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+	}
+	.register {
+		overflow: visible;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.register :deep(button) {
+		transition: none;
 	}
 }
 </style>

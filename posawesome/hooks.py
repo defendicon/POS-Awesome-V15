@@ -83,8 +83,12 @@ after_uninstall = "posawesome.uninstall.after_uninstall"
 # destroying any user customization. The three that previously lived only here
 # (add_gift_card_pos_profile_settings, migrate_pos_supervisor_to_role,
 # remove_item_barcode_posa_uom) have been moved into patches.txt.
-after_migrate = ["posawesome.posawesome.settings.storage.backfill_layout"]
+after_migrate = [
+    "posawesome.posawesome.settings.storage.backfill_layout",
+    "posawesome.posawesome.api.offline_sync.terminal_journal.ensure_installed",
+]
 after_sync = [
+    "posawesome.posawesome.api.offline_sync.terminal_journal.ensure_installed",
     "posawesome.patches.ensure_payment_currency_fields.execute",
     "posawesome.patches.ensure_profile_controls.execute",
     "posawesome.patches.ensure_site_controls.execute",

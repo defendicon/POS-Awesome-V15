@@ -172,4 +172,27 @@ legend {
 .pilot :deep(.retail-card__currency) {
 	margin-right: 6px;
 }
+.pilot:not(:has(.register)) > article {
+	background: rgb(var(--v-theme-surface));
+	box-shadow: 0 20px 60px #12274112;
+	border: 1px solid #83949b33;
+}
+.pilot:not(:has(.register)) header strong::before {
+	content: "";
+	display: inline-block;
+	width: 14px;
+	height: 14px;
+	background: #07947e;
+	border-radius: 4px;
+	margin-right: 10px;
+}
+.pilot:not(:has(.register)) :deep(.terminal form) {
+	padding: 18px;
+	background: #658ba610;
+	border-radius: 14px;
+}
+.pilot:not(:has(.register)) :deep(.terminal :is(input, select, button)):not([type="checkbox"]) {
+	min-height: 44px;
+	border-radius: 9px;
+}
 </style>

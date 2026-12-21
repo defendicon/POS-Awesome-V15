@@ -558,4 +558,87 @@ td {
 		padding: 4px 8px;
 	}
 }
+.catalog nav:first-child {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	padding: 4px;
+	background: var(--wash, #81929820);
+	border-radius: 11px;
+	gap: 3px;
+}
+.catalog nav:first-child button {
+	border: 0;
+	padding: 11px 2px;
+	min-height: 42px;
+	line-height: 1.25;
+	font-size: 13px;
+}
+.catalog button[aria-pressed="true"],
+.catalog-search button {
+	background: var(--brand, #007765);
+	color: white;
+}
+.catalog-search {
+	border-radius: 12px;
+	border: 1px solid var(--line, #83949b55);
+	padding: 6px 8px;
+	background: var(--wash, transparent);
+}
+.catalog-search input {
+	border: 0;
+	font-size: 14px;
+	padding: 7px;
+}
+.catalog-search input[type="number"] {
+	border-left: 1px solid var(--line);
+	width: 60px;
+	border-radius: 0;
+}
+.results :deep(.v-table) {
+	background: transparent;
+	color: inherit;
+}
+.results :deep(.v-table th),
+th {
+	background: var(--wash) !important;
+	color: var(--muted) !important;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.2px;
+}
+.results :deep(.v-table td) {
+	border-color: var(--line);
+	font-variant-numeric: tabular-nums;
+}
+.results :deep(tr:hover) {
+	background: #109a8910;
+}
+.results button {
+	padding: 6px 10px;
+	color: inherit;
+	background: #119f8919;
+	border-color: #119f8940;
+}
+.catalog-settings {
+	border-top: 1px solid var(--line);
+	padding-top: 9px;
+	display: flex;
+	gap: 14px;
+	flex-wrap: wrap;
+	justify-content: space-between;
+}
+.catalog-settings label {
+	color: var(--muted);
+}
+.catalog-settings select {
+	padding: 7px;
+	background: var(--wash);
+	border-radius: 6px;
+}
+@media (max-width: 460px) {
+	.catalog nav:first-child button {
+		font-size: 12px;
+		overflow-wrap: anywhere;
+	}
+}
 </style>

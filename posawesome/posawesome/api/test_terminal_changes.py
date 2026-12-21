@@ -62,6 +62,19 @@ class TestJournal(unittest.TestCase):
     def insert(self, identity):
         self.db.execute("INSERT INTO posa_terminal_changes VALUES(?,NULL,'customers','C',NULL)", (identity,))
 
+    def test_migration_is_idempotent_and_reports_missing_privileges(self):
+        self.frappe.conf = {"db_type": "mariadb"}
+        self.frappe.log_error = Mock()
+        self.frappe.get_traceback = Mock(return_value="trigger permission denied")
+        with patch.object(self.journal, "installed", return_value=True), patch.object(
+            self.journal, "uninstall"
+        ) as uninstall:
+            self.journal.ensure_installed()
+            uninstall.assert_not_called()
+        with patch.object(self.journal, "install", side_effect=PermissionError):
+            self.journal.ensure_installed()
+            self.frappe.log_error.assert_called_once()
+
     def test_idle_poll_out_of_order_commit_and_rollback(self):
         self.assertEqual(self.journal.checkpoint_state()["batch"], 0)
         self.insert(9)

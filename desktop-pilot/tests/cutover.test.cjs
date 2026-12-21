@@ -40,7 +40,7 @@ test("migration preserves v1 and creates a verified snapshot including pending w
 	db.close();
 	for (const [suffix, v] of [
 		[".v1", 1],
-		[".backup", 2],
+		[".backup", 3],
 	]) {
 		const copy = new DatabaseSync(file + suffix, { readOnly: true });
 		assert.equal(copy.prepare("PRAGMA user_version").get().user_version, v);
@@ -143,4 +143,100 @@ test("no activation without old origin, retries preserve credentials, rollback b
 	await transfer(args);
 	assert.equal(inventory.assignment.state, "web");
 	assert.equal(inventory.assignment.terminal, "");
+});
+
+test("encrypted catalog reuses rows across pages, rolls back and prunes removed records", async (t) => {
+	let store, read;
+	t.after(async () => {
+		read?.close();
+		await store?.close();
+	});
+	const file = temporary(t);
+	const { vault } = require("../vault.cjs");
+	const storage = {
+		isAsyncEncryptionAvailable: async () => true,
+		encryptStringAsync: async (text) => Buffer.from(text),
+		decryptStringAsync: async (buf) => ({ result: buf.toString() }),
+	};
+	store = vault(file, storage);
+	read = new DatabaseSync(file);
+	const a = { name: "Private A" },
+		b = { name: "Private B" },
+		c = { name: "Private C" };
+	const save = async (id, rows) => {
+		await store.begin(id);
+		for (const [page, row] of rows.entries())
+			await store.stage(id, { resource: "items", page, rows: [row] });
+		await store.publish(id, { pages: { items: rows.length } });
+	};
+	await save("old", [a, b]);
+	const contents = () =>
+		read
+			.prepare(
+				"SELECT hex(cipher) AS blob FROM catalog_rows ORDER BY ref",
+			)
+			.all()
+			.map((r) => r.blob);
+	const first = contents();
+	assert.equal(first.length, 2);
+	assert.ok(
+		first.every((hex) => !Buffer.from(hex, "hex").includes("Private")),
+	);
+	read.exec(
+		"CREATE TABLE audit(op TEXT); CREATE TRIGGER count_insert AFTER INSERT ON catalog_rows BEGIN INSERT INTO audit VALUES('insert'); END; CREATE TRIGGER count_delete AFTER DELETE ON catalog_rows BEGIN INSERT INTO audit VALUES('delete'); END;",
+	);
+	await save("same", [b, a]);
+	assert.deepEqual(contents(), first);
+	assert.equal(read.prepare("SELECT COUNT(*) n FROM audit").get().n, 0);
+	await store.begin("failed");
+	await store.stage("failed", { resource: "items", page: 0, rows: [c] });
+	await assert.rejects(store.publish("failed", { pages: { items: 2 } }));
+	await store.close();
+	store = vault(file, storage);
+	assert.deepEqual((await store.page("same", "items", 1)).rows, [a]);
+	await save("next", [c, a]);
+	assert.equal(contents().filter((x) => first.includes(x)).length, 1);
+	assert.equal(read.prepare("SELECT COUNT(*) n FROM audit").get().n, 2);
+	assert.deepEqual((await store.page("next", "items", 0)).rows, [c]);
+	read.exec("UPDATE catalog_rows SET cipher=zeroblob(50)");
+	await assert.rejects(store.page("next", "items", 0));
+});
+
+test("v2 catalog remains readable before first v3 refresh and gets a verified backup", async (t) => {
+	let store;
+	t.after(async () => {
+		await store?.close();
+	});
+	const file = temporary(t);
+	const original = snapshots(file);
+	original.begin("legacy");
+	const page = {
+		resource: "items",
+		page: 0,
+		rows: [{ name: "legacy item" }],
+	};
+	original.stage(
+		"legacy",
+		"items",
+		0,
+		Buffer.from(JSON.stringify({ tag: "legacy/items/0", data: page })),
+	);
+	original.publish("legacy", Buffer.from("m"), { items: 1 });
+	original.close();
+	const db = new DatabaseSync(file);
+	db.exec(
+		"DROP TABLE catalog_rows;DROP TABLE catalog_secret;PRAGMA user_version=2",
+	);
+	db.close();
+	store = require("../vault.cjs").vault(file, {
+		decryptStringAsync: async (b) => ({ result: b.toString() }),
+	});
+	assert.deepEqual(await store.page("legacy", "items", 0), page);
+	const copy = new DatabaseSync(file + ".v2", { readOnly: true });
+	try {
+		assert.equal(copy.prepare("PRAGMA user_version").get().user_version, 2);
+		assert.equal(copy.prepare("SELECT count(*) n FROM pages").get().n, 1);
+	} finally {
+		copy.close();
+	}
 });

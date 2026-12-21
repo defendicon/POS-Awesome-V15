@@ -1,3 +1,7 @@
+import {
+	fillRemainder,
+	cashSettlement,
+} from "../src/offline/terminal/settlement";
 import { deliver } from "../src/offline/terminal/replay";
 import { uploadShift } from "../src/offline/terminal/shifts";
 import { couponKey } from "../src/offline/terminal/promotions";
@@ -79,6 +83,38 @@ function terminal() {
 	return { ...base, cfg, disk, source, run, pay, quote: base.run };
 }
 describe("profile-aware register", () => {
+	it("fills split balances at currency precision and rejects excess bank payments", async () => {
+		const rows = [
+			{ mode: "Till", amount: 0 },
+			{ mode: "Wire", amount: 68.125 },
+		];
+		fillRemainder(100, rows, 0, 3);
+		expect(rows[0]!.amount).toBe(31.875);
+		expect(cashSettlement(100, rows, ["Till"], 3).due).toBe(0);
+		const { pay } = terminal();
+		await expect(
+			pay({
+				cashReceived: true,
+				tenders: [{ mode: "Wire", amount: 200 }],
+			}),
+		).rejects.toThrow(/exact/);
+	});
+	it("returns physical change once and posts only net cash to ERPNext", async () => {
+		const { pay, disk } = terminal();
+		await pay({
+			cashReceived: true,
+			tenders: [
+				{ mode: "Till", amount: 150 },
+				{ mode: "Wire", amount: 58.4 },
+			],
+		});
+		const sale = disk.sales[0];
+		expect(sale.cashChange).toEqual({ received: 150, returned: 50 });
+		expect(sale.invoice.payments[0].amount).toBe(100);
+		expect(sale.invoice.paid_amount).toBe(158.4);
+		expect(sale.invoice.cashChange).toBeUndefined();
+		expect(sale.receipt.payments).toEqual(sale.invoice.payments);
+	});
 	it("checks floor after discount using batch-independent stock UOM costs", () => {
 		const { catalog, quote, cfg } = terminal();
 		const item = catalog.items[0];

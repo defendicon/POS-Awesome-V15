@@ -1,11 +1,18 @@
 const { DatabaseSync } = require("node:sqlite");
+const {
+	createHmac,
+	createCipheriv,
+	createDecipheriv,
+	randomBytes,
+	hkdfSync,
+} = require("node:crypto");
 function snapshots(file, checkpoint = () => {}) {
 	const db = new DatabaseSync(file);
 	db.exec(
 		"PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL",
 	);
 	const version = db.prepare("PRAGMA user_version").get().user_version;
-	if (version > 2) throw Error("Newer snapshot database");
+	if (version > 3) throw Error("Newer snapshot database");
 	if (!version)
 		db.exec(`BEGIN IMMEDIATE;
  CREATE TABLE pages(generation TEXT,resource TEXT,page INTEGER,cipher BLOB NOT NULL, PRIMARY KEY(generation,resource,page)) STRICT, WITHOUT ROWID;
@@ -22,6 +29,51 @@ function snapshots(file, checkpoint = () => {}) {
 		db.exec(
 			"BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS handover(singleton INTEGER PRIMARY KEY CHECK(singleton=1),cipher BLOB NOT NULL) STRICT; PRAGMA user_version=2; COMMIT;",
 		);
+	if (version < 3)
+		db.exec(`BEGIN IMMEDIATE;
+ CREATE TABLE IF NOT EXISTS catalog_rows(ref TEXT PRIMARY KEY, cipher BLOB NOT NULL) STRICT, WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS catalog_secret(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT;
+ PRAGMA user_version=3; COMMIT;`);
+	// Only encrypted page indexes are generation-specific. A row can cross page
+	// boundaries without changing its authenticated reference or ciphertext.
+	let keys, retained, additions, existing;
+	const findRow = db.prepare("SELECT cipher FROM catalog_rows WHERE ref=?");
+	function encode(resource, row) {
+		const json = JSON.stringify(row);
+		const ref = createHmac("sha256", keys.index)
+			.update(resource)
+			.update("\0")
+			.update(json)
+			.digest("hex");
+		retained.delete(ref);
+		if (!existing.has(ref) && !additions.has(ref)) {
+			const iv = randomBytes(12);
+			const cipher = createCipheriv("aes-256-gcm", keys.data, iv);
+			cipher.setAAD(Buffer.from(ref));
+			const body = Buffer.concat([
+				cipher.update(json, "utf8"),
+				cipher.final(),
+			]);
+			additions.set(ref, Buffer.concat([iv, cipher.getAuthTag(), body]));
+		}
+		return ref;
+	}
+	function decode(ref) {
+		const blob = Buffer.from(findRow.get(ref).cipher);
+		const cipher = createDecipheriv(
+			"aes-256-gcm",
+			keys.data,
+			blob.subarray(0, 12),
+		);
+		cipher.setAAD(Buffer.from(ref));
+		cipher.setAuthTag(blob.subarray(12, 28));
+		return JSON.parse(
+			Buffer.concat([
+				cipher.update(blob.subarray(28)),
+				cipher.final(),
+			]).toString("utf8"),
+		);
+	}
 	const versionOfSales = () =>
 		db
 			.prepare("SELECT revision FROM register_state WHERE singleton=1")
@@ -73,11 +125,41 @@ function snapshots(file, checkpoint = () => {}) {
 		backup() {
 			return require("./cutover.cjs").checkpoint(db, file + ".backup");
 		},
+		secret(candidate) {
+			if (candidate)
+				db.prepare(
+					"INSERT OR IGNORE INTO catalog_secret VALUES(1,?)",
+				).run(candidate);
+			return db
+				.prepare("SELECT cipher FROM catalog_secret WHERE singleton=1")
+				.get()?.cipher;
+		},
+		unlockCatalog(secret) {
+			const derive = (purpose) =>
+				hkdfSync("sha256", secret, "POS catalog v3", purpose, 32);
+			keys = { index: derive("reference"), data: derive("row") };
+		},
+		indexRows(id, resource, rows) {
+			assert(staging === id && keys);
+			return rows.map((row) => encode(resource, row));
+		},
+		readRows(id, refs) {
+			assert(active().generation === id && keys);
+			return refs.map(decode);
+		},
 		begin(id) {
 			assert(id && id !== active().generation);
 			db.exec(
 				"DELETE FROM pages WHERE generation IS NOT (SELECT generation FROM terminal)",
 			);
+			existing = new Set(
+				db
+					.prepare("SELECT ref FROM catalog_rows")
+					.all()
+					.map((row) => row.ref),
+			);
+			retained = new Set(existing);
+			additions = new Map();
 			staging = id;
 		},
 		stage(id, resource, page, cipher) {
@@ -107,12 +189,21 @@ function snapshots(file, checkpoint = () => {}) {
 								r.last === r.n - 1,
 						),
 				);
+				const insert = db.prepare(
+					"INSERT INTO catalog_rows VALUES(?,?)",
+				);
+				for (const [ref, blob] of additions) insert.run(ref, blob);
+				const remove = db.prepare(
+					"DELETE FROM catalog_rows WHERE ref=?",
+				);
+				for (const ref of retained) remove.run(ref);
 				db.prepare(
 					"UPDATE terminal SET generation=?,manifest=?,guard=NULL WHERE singleton=1",
 				).run(id, manifest);
 				db.prepare("DELETE FROM pages WHERE generation<>?").run(id);
 				db.exec("COMMIT");
 				staging = null;
+				existing = retained = additions = null;
 			} catch (error) {
 				if (db.isTransaction) db.exec("ROLLBACK");
 				throw error;
