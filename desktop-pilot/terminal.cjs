@@ -46,6 +46,8 @@ function attachTerminal(win) {
 					"checkout",
 					"connect",
 					"sync",
+					"refresh",
+					"lookup",
 					"official",
 				].includes(action)
 			)

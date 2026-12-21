@@ -47,12 +47,16 @@ function vault(file, safeStorage) {
 	return {
 		async inventory() {
 			const { pending, carts, revision, record } = await run("inventory");
-			let drafts = 0;
+			let drafts = 0,
+				openCarts = 0;
 			for (const row of carts) {
 				const cart = await open("cart/" + row.scope, row.cipher);
 				if (!Array.isArray(cart.lines))
 					throw Error("Invalid saved cart");
-				if (cart.lines.length) drafts++;
+				if (cart.lines.length) {
+					drafts++;
+					openCarts++;
+				}
 				if (cart.shifts?.active || cart.shifts?.pending?.length)
 					drafts++;
 				if (cart.parked !== undefined) {
@@ -67,10 +71,11 @@ function vault(file, safeStorage) {
 					)
 						throw Error("Invalid parked cart");
 					drafts += cart.parked.length;
+					openCarts += cart.parked.length;
 				}
 			}
 			const assignment = record ? await open("handover", record) : null;
-			return { pending, drafts, revision, assignment };
+			return { pending, drafts, openCarts, revision, assignment };
 		},
 		async mark(revision, assignment) {
 			await run("mark", revision, await seal("handover", assignment));

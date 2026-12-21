@@ -8,6 +8,7 @@ const props = defineProps<{
 	info: Prepared;
 	enabled?: boolean;
 	priceList?: string;
+	live?: boolean;
 	busy?: boolean;
 }>();
 const emit = defineEmits<{
@@ -75,10 +76,44 @@ const format = {
 	getItemRateInfo: () => null,
 	showRateInfo: false,
 };
+const liveRows = ref<Record<string, any>[]>([]),
+	liveNotice = ref(""),
+	liveBusy = ref(false);
+async function lookup() {
+	const current = liveTicket;
+	liveBusy.value = true;
+	liveNotice.value = "Checking ERPNext…";
+	liveRows.value = [];
+	try {
+		const { value, error: failure } = await props.host.request("lookup", {
+			resource: active.value,
+			query: query.value,
+		});
+		if (current !== liveTicket) return;
+		if (failure || !Array.isArray(value)) throw Error(failure);
+		liveRows.value = value;
+		liveNotice.value = value.length
+			? "ERPNext preview · Refresh now to update checkout"
+			: "No ERPNext matches";
+	} catch (error) {
+		if (/ownership changed|Terminal locked|Authorization changed/.test(String(error))) emit("lock");
+		if (current === liveTicket)
+			liveNotice.value = "ERPNext unavailable. Saved results remain below.";
+	} finally {
+		liveBusy.value = false;
+	}
+}
+let liveTicket = 0;
+function clearLive() {
+	liveTicket++;
+	liveRows.value = [];
+	liveNotice.value = "";
+}
 let ticket = 0;
 const field = ref<HTMLInputElement>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 function typeSearch() {
+	clearLive();
 	clearTimeout(timer);
 	++ticket;
 	tracked.value = undefined;
@@ -87,6 +122,7 @@ function typeSearch() {
 	timer = setTimeout(() => void search(), 240);
 }
 onUnmounted(() => {
+	clearLive();
 	clearTimeout(timer);
 	++ticket;
 });
@@ -146,6 +182,7 @@ async function search(page = 0, enter = false) {
 	}
 }
 function show(resource: Resource) {
+	clearLive();
 	active.value = resource;
 	void nextTick(() => field.value?.focus());
 	query.value = "";
@@ -180,6 +217,7 @@ onMounted(() => {
 	void search();
 });
 function invoiceSearch(value: string, submit = false) {
+	clearLive();
 	active.value = "items";
 	group.value = "";
 	query.value = value;
@@ -221,7 +259,22 @@ defineExpose({ invoiceSearch, show, refresh: () => search(offset.value) });
 				>QTY <input v-model.number="qty" type="number" min="0.000001" step="any" max="999999"
 			/></label>
 			<button type="submit">Search</button>
+			<button
+				v-if="live && ['items', 'customers'].includes(active) && query.trim()"
+				type="button"
+				:disabled="liveBusy"
+				@click="lookup"
+			>
+				Check ERPNext
+			</button>
 		</form>
+		<section v-if="live && liveNotice" class="live-results" aria-live="polite">
+			<button @click="clearLive">Close</button> {{ liveNotice }}
+			<p v-for="r in liveRows" :key="r.item_code || r.name">
+				{{ r.item_code || r.name }} · {{ r.item_name || r.customer_name }} ·
+				{{ r.customer_group || (r.actual_qty ?? "—") }} {{ r.stock_uom }}
+			</p>
+		</section>
 		<form v-if="tracked && enabled" @submit.prevent="add(tracked)" class="tracking">
 			<strong>{{ tracked.item_name }}</strong>
 			<label v-if="tracked.tracking.hasBatch"
@@ -333,6 +386,17 @@ defineExpose({ invoiceSearch, show, refresh: () => search(offset.value) });
 	gap: 12px;
 	height: 100%;
 	min-height: 320px;
+}
+.live-results {
+	max-height: 145px;
+	overflow: auto;
+	padding: 8px;
+	background: #15938b16;
+	border-radius: 8px;
+}
+.live-results p {
+	padding: 5px;
+	border-top: 1px solid #85939544;
 }
 .tracking {
 	max-height: 150px;

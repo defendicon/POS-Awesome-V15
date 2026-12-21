@@ -67,6 +67,7 @@ async function run(action: TerminalAction) {
 					: {
 							activate: activate.value && !info.value,
 							direct: activate.value && !info.value,
+							hybrid: true,
 						};
 			pin.value = "";
 			const result = await request<

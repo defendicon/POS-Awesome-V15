@@ -1,6 +1,8 @@
 export type TerminalAction =
 	| "connect"
 	| "sync"
+	| "refresh"
+	| "lookup"
 	| "official"
 	| "checkout"
 	| "release"
@@ -37,6 +39,7 @@ export interface TerminalSummary {
 }
 export interface Prepared extends TerminalSummary {
 	billing: boolean;
+	connected?: boolean;
 	prepared: number;
 	expires: number;
 	stale: boolean;

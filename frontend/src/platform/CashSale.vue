@@ -75,6 +75,7 @@ const currencySymbol = (code: string) => code;
 const online = ref(navigator.onLine);
 function network() {
 	online.value = navigator.onLine;
+	if (online.value) nextRefresh = 0;
 }
 let closed = false;
 // The terminal permits a single foreground request. Drop queued work on lock.
@@ -82,6 +83,7 @@ let tail = Promise.resolve();
 const host: TerminalHost = {
 	onProgress: (fn) => props.host.onProgress(fn),
 	request(action, data) {
+		if (action === "lookup") return props.host.request(action, data);
 		const result = tail.then(() => {
 			if (closed) throw Error("Terminal locked.");
 			return props.host.request(action, data);
@@ -103,7 +105,62 @@ const state = ref<any>(),
 	tenders = ref<Tender[]>([]),
 	credit = ref(false),
 	confirm = ref("");
-const connected = ref(false),
+const refreshed = ref<Prepared>();
+const info = computed(() => refreshed.value || props.info);
+const fetching = ref(false),
+	catalogStatus = ref("");
+let nextRefresh = Date.now() + 600000;
+async function refreshCatalog(force = false) {
+	if (
+		!connected.value ||
+		!online.value ||
+		closed ||
+		busy.value ||
+		sending.value ||
+		fetching.value ||
+		!state.value?.enabled
+	)
+		return;
+	if (!force && Date.now() < nextRefresh) return;
+	if (
+		payment.value ||
+		state.value.lines.length ||
+		state.value.drafts?.length ||
+		state.value.pending.length ||
+		shiftPanel.value
+	) {
+		if (force) catalogStatus.value = "Finish sales and sync before refreshing.";
+		return;
+	}
+	fetching.value = true;
+	catalogStatus.value = "Updating catalog…";
+	nextRefresh = Date.now() + 60000;
+	try {
+		const result = await props.host.request("refresh");
+		if (closed) return;
+		if (result.error) throw Error(result.error);
+		const snapshot = result.value as { state: string; info?: Prepared };
+		if (snapshot?.state === "updated" && snapshot.info) {
+			refreshed.value = snapshot.info;
+			nextRefresh = Date.now() + 600000;
+			catalogStatus.value = "Catalog updated";
+			if (!busy.value && !state.value.lines.length && !payment.value) await send({ op: "read" });
+		} else catalogStatus.value = "Catalog refresh deferred";
+	} catch (error) {
+		const text = String(error);
+		if (/ownership changed|Terminal locked|Authorization changed/.test(text)) emit("lock");
+		else if (
+			/Access denied|Invalid ERPNext session|Profile,|opening changed|Open a POS/.test(text)
+		) {
+			connected.value = false;
+			syncText.value = "";
+			catalogStatus.value = "Check your session and prepare again.";
+		} else catalogStatus.value = "Using saved catalog · retry scheduled";
+	} finally {
+		fetching.value = false;
+	}
+}
+const connected = ref(!!props.info?.connected),
 	sending = ref(false),
 	syncText = ref(""),
 	receipt = ref<any>();
@@ -121,21 +178,24 @@ async function connect() {
 	} finally {
 		busy.value = false;
 	}
-	if (connected.value) await sync(true);
+	if (connected.value) {
+		nextRefresh = 0;
+		await sync(true);
+	}
 }
 async function sync(resume = false, id?: string) {
+	if (!online.value || !connected.value || sending.value || busy.value || closed) return;
 	if (
-		!connected.value ||
-		sending.value ||
-		busy.value ||
-		(!id &&
-			!state.value?.shift?.pending &&
-			!state.value?.pending.some((row: any) => row.status !== "review"))
-	)
+		!id &&
+		!state.value?.shift?.pending &&
+		!state.value?.pending.some((row: any) => row.status !== "review")
+	) {
+		await refreshCatalog();
 		return;
+	}
 	sending.value = true;
 	try {
-		const result = await host.request("sync", { resume, id });
+		const result = await props.host.request("sync", { resume, id });
 		if (result.error) throw Error(result.error);
 		const status = (result.value as any)?.state;
 		if (status === "auth") connected.value = false;
@@ -155,6 +215,7 @@ async function sync(resume = false, id?: string) {
 	} finally {
 		sending.value = false;
 	}
+	if (!state.value?.pending.length && !state.value?.shift?.pending) void refreshCatalog();
 }
 function resume() {
 	void sync(true);
@@ -382,7 +443,12 @@ function pay() {
 onMounted(() => {
 	window.addEventListener("offline", network);
 	window.addEventListener("online", network);
-	void send({ op: "read" });
+	void send({ op: "read" }).then(() => {
+		if (connected.value) {
+			syncText.value = "Automatic sync enabled";
+			void sync(true);
+		}
+	});
 	window.addEventListener("online", resume);
 	window.addEventListener("focus", resume);
 	timer = setInterval(() => void sync(), 12000 + Math.random() * 3000);
@@ -412,7 +478,16 @@ onUnmounted(() => {
 			>
 				Sign in and enable automatic sync
 			</button>
-			<span role="status">{{ sending ? "Checking ERPNext…" : syncText }}</span>
+			<span role="status">{{
+				!online ? "Saving locally" : sending ? "Checking ERPNext…" : syncText
+			}}</span>
+			<button
+				v-if="connected"
+				:disabled="!online || fetching || sending || busy"
+				@click="refreshCatalog(true)"
+			>
+				Refresh now
+			</button>
 			<button
 				v-if="state?.shift"
 				:disabled="busy || payment || !!state.exchange || !state.enabled"
@@ -485,6 +560,7 @@ onUnmounted(() => {
 				:host="host"
 				:info="info"
 				:price-list="state?.list || list"
+				:live="connected && online"
 				:enabled="
 					!!state?.enabled &&
 					!state?.shift?.closed &&
@@ -1231,7 +1307,7 @@ onUnmounted(() => {
 		</div>
 		<footer v-if="info">
 			{{ info.warehouse }} · {{ info.priceList }} · {{ info.opening }} · SQLite · Saved
-			{{ new Date(info.prepared).toLocaleString() }}
+			{{ new Date(info.prepared).toLocaleString() }} · {{ catalogStatus }}
 			<span v-if="state">Pending {{ state.devicePending }} · Carts {{ state.deviceCarts }}</span>
 		</footer>
 		<Teleport to="body">

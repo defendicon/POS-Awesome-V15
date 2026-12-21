@@ -4,6 +4,7 @@ const paths = new Map(
 	Object.entries({
 		user: "frappe.auth.get_logged_user",
 		handover: api + "terminal_cutover.status",
+		lookup: api + "terminal_cutover.lookup",
 		shiftReport: api + "terminal_cutover.shift_report",
 		changeWriter: api + "terminal_cutover.change",
 		review: sync + "invoices.terminal_review",
@@ -46,6 +47,7 @@ function transport(origin, fetch) {
 		const url = new URL("/api/method/" + paths.get(operation), site);
 		const posting =
 			operation === "shiftReport" ||
+			operation === "lookup" ||
 			operation === "review" ||
 			operation === "exchange" ||
 			operation === "submit" ||

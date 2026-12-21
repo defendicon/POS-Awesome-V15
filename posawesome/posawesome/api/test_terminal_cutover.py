@@ -53,6 +53,34 @@ class TestCutover(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.api.shift_report("O", self.key, report)
 
+    def test_live_lookup_checks_assignment_profile_and_public_fields(self):
+        from unittest.mock import Mock
+        self.api._context = lambda: types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co")
+        self.api._read = lambda *_: types.SimpleNamespace(
+            state="Native", terminal_user="t", pos_profile="P", terminal=self.api._device_id(self.key))
+        profile = dict(warehouse="WH", selling_price_list="Retail", customer_groups=[{"customer_group": "A"}])
+        items = Mock(return_value=[dict(item_code="ABC", item_name="Soap", stock_uom="Box", buying_rate=999)])
+        customers = Mock(return_value=[dict(name="C1")])
+        self.frappe.get_list = customers
+        modules = {
+            "posawesome.posawesome.api.pos_access": types.SimpleNamespace(get_authorized_pos_profile=lambda *a, **k: profile),
+            "posawesome.posawesome.api.items": types.SimpleNamespace(get_items=items),
+            "posawesome.posawesome.api.item_processing.stock": types.SimpleNamespace(
+                get_bulk_stock_availability=lambda rows: {("ABC", "WH", ""): 7}),
+            "posawesome.posawesome.api.customers": types.SimpleNamespace(get_customer_groups=lambda p: ["A"]),
+            "posawesome.posawesome.api.offline_sync.common": types.SimpleNamespace(_serialize_profile=lambda p: "{}"),
+        }
+        with patch.dict(sys.modules, modules):
+            for opening, terminal in [("Other", self.key), ("O", "y"*36)]:
+                with self.assertRaises(PermissionError):
+                    self.api.lookup(opening, terminal, "items", "ABC")
+            items.assert_not_called()
+            row = self.api.lookup("O", self.key, "items", "ABC")["rows"][0]
+            self.assertEqual(row, dict(item_code="ABC", item_name="Soap", stock_uom="Box", actual_qty=7))
+            self.assertEqual(items.call_args.kwargs["price_list"], "Retail")
+            self.assertEqual(self.api.lookup("O", self.key, "customers", "C1")["rows"], [{"name":"C1"}])
+            self.assertEqual(customers.call_args.kwargs["filters"], {"disabled":0,"customer_group":["in",["A"]]})
+
     def test_direct_start_and_recovery_are_explicit(self):
         change = self.api.transition
         self.assertEqual(change(None, "start", self.key, {"web_closed": True}), "Native")

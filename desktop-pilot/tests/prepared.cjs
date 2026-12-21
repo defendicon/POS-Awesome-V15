@@ -286,6 +286,37 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 									},
 								});
 							}
+							if (
+								method === "sync_customers" &&
+								globalThis.failRefresh
+							) {
+								globalThis.failRefresh = false;
+								return Response.json({}, { status: 503 });
+							}
+							if (method === "lookup") {
+								const args = await request.json();
+								if (
+									!args.terminal ||
+									args.query !== "ABC" ||
+									request.method !== "POST" ||
+									url.search
+								)
+									throw Error("Unexpected live lookup");
+								return Response.json({
+									message: {
+										opening: args.opening,
+										resource: args.resource,
+										rows: [
+											{
+												item_code: "ABC",
+												item_name: "Live soap",
+												stock_uom: "Box",
+												actual_qty: 25,
+											},
+										],
+									},
+								});
+							}
 							if (method === "shift_report") {
 								const { report, opening, terminal } =
 									await request.json();
@@ -394,6 +425,23 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				.locator(".catalog")
 				.getByText("Synthetic soap", { exact: true })
 				.waitFor();
+			if (first) {
+				await page.getByText("Automatic sync enabled").waitFor();
+				await page.getByLabel("Search items").fill("ABC");
+				await page.getByText("Check ERPNext", { exact: true }).click();
+				await page.getByText(/Live soap/).waitFor();
+				await app.evaluate(() => {
+					globalThis.failRefresh = true;
+				});
+				await page.getByText("Refresh now", { exact: true }).click();
+				await page.getByText(/Using saved catalog/).waitFor();
+				await page
+					.locator(".catalog")
+					.getByText("Synthetic soap", { exact: true })
+					.waitFor();
+				await page.getByText("Refresh now", { exact: true }).click();
+				await page.getByText(/Catalog updated/).waitFor();
+			}
 			if (!first) {
 				await page.locator(".customer .dp__input").waitFor();
 				await page.locator(".customer-search > button").click();
@@ -568,6 +616,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.evaluate(() =>
 					window.dispatchEvent(new Event("online")),
 				);
+				await page.getByText(/Catalog updated/).waitFor();
 				await page.getByText("Submitted · 1").click();
 				await page.getByText(/SINV-TEST/).waitFor();
 				const printWindow = app.waitForEvent("window", {

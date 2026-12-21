@@ -204,3 +204,45 @@ def shift_report(opening, terminal, report):
     else:
         frappe.get_doc("POS Opening Shift", opening).add_comment("Info", prefix + digest + " " + escape(text))
     return {"id": key, "opening": opening}
+
+
+@frappe.whitelist(methods=["POST"])
+def lookup(opening, terminal, resource, query):
+    """Read-only live catalog preview. Checkout always uses a complete scoped snapshot."""
+    from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
+
+    shift = _context()
+    require(shift.name == opening and resource in ("items", "customers"))
+    require(isinstance(query, str) and 1 <= len(query.strip()) <= 140)
+    row = _read(opening)
+    require(row and row.state == "Native" and row.terminal_user == shift.user
+            and row.pos_profile == shift.pos_profile and secrets.compare_digest(row.terminal, _device_id(terminal)))
+    profile = get_authorized_pos_profile(shift.pos_profile, company=shift.company)
+    if resource == "customers":
+        from posawesome.posawesome.api.customers import get_customer_groups
+
+        groups = get_customer_groups(profile)
+        filters = {"disabled": 0}
+        if profile.get("customer_groups"):
+            require(groups)
+            filters["customer_group"] = ["in", groups]
+        rows = frappe.get_list("Customer", filters=filters,
+            or_filters={field: ["like", "%" + query.strip() + "%"]
+                        for field in ("name", "customer_name", "mobile_no")},
+            fields=["name", "customer_name", "customer_group"], limit_page_length=20)
+    else:
+        from posawesome.posawesome.api.items import get_items
+        from posawesome.posawesome.api.item_processing.stock import get_bulk_stock_availability
+        from posawesome.posawesome.api.offline_sync.common import _serialize_profile
+
+        warehouse = profile.get("warehouse")
+        require(warehouse)
+        items = get_items(_serialize_profile(profile), price_list=profile.get("selling_price_list"),
+                          customer=profile.get("customer"), search_value=query.strip(), limit=20) or []
+        rows = [{k: r.get(k) for k in ("item_code", "item_name", "stock_uom")}
+                for r in items[:20] if r.get("item_code")]
+        stock = get_bulk_stock_availability([{"item_code": r["item_code"], "warehouse": warehouse}
+                                             for r in rows]) if rows else {}
+        for item in rows:
+            item["actual_qty"] = stock.get((item["item_code"], warehouse, ""))
+    return {"opening": opening, "resource": resource, "rows": rows}

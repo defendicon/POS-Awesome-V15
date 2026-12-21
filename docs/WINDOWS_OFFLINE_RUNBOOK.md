@@ -1,10 +1,25 @@
-# Windows offline POS rollout and recovery
+# Windows hybrid POS rollout and recovery
 
-## Release decision for 0.11.0
+## Release decision for 0.12.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep the official ERPNext opening and closing, accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Online and offline operation
+
+Use the matching app and ERPNext server revision. The Windows host connects to ERPNext over HTTPS. It never connects to the server database. No schema change is needed from 0.11.0.
+
+- After direct activation, unlock with the prepared PIN within two minutes to reuse the setup session for automatic sync. Locking, closing the application or session expiry requires signing in again for server access. A valid offline PIN remains sufficient for local billing within the prepared profile's limits. The timer does not run when the application is closed.
+- With an authenticated session, checkout saves to SQLite first, then tries to send the sale. Pending work retries on reconnect, focus and the periodic timer. A request in review needs reconciliation. The exchange pair keeps its dedicated endpoint and identity.
+- The app checks whether to refresh the catalog every 12–15 seconds. A complete refresh is due every ten minutes, after connecting or on network recovery. Select **Refresh now** for an earlier refresh. Changes to the register during download, active or parked carts and pending invoices defer publication. An active local cashier shift alone does not prevent refresh.
+- Existing SQLite pages remain usable while the next catalog downloads. Only a complete snapshot for the original user, opening, company and profile may replace them. The footer shows the last successful save time. Failed network refreshes retry after about a minute. Re-prepare if the profile, opening or access changes. A refresh does not extend the unlocked session.
+- Under Items or Customers enter a query and select **Check ERPNext**. A read-only preview shows up to 20 matches, including warehouse stock for items. Server stock can differ from local availability due to pending transactions. Use **Refresh now** before selling a newly added item or using a new customer. Prices, taxes and payment options use the same complete local snapshot for every line.
+- For large sites measure server load and transfer time. This release refreshes all prepared pages including prices, stock and profile settings. It does not implement a streaming change feed.
+
+### Test a network interruption
+
+On a disposable site change one item and one permitted customer. Verify direct results and compare the saved catalog before and after refresh. Disconnect during the customer download. Search the last saved catalog, bill once, restart and confirm the pending receipt. Reconnect, sign in if needed and verify a single submitted invoice before checking the refreshed stock. Run another refresh during cart entry and verify the cart and quoted totals are preserved. Verify a retired terminal cannot make a live lookup.
 
 ## Windows sales screen
 
@@ -40,7 +55,7 @@ After activation, use **Unlock offline** with a prepared cashier PIN. Lock first
 - Try a recursive Give Product offer with an offset of one and an interval of three. Eight qualifying stock units with rounding down should grant two gifts for a base gift quantity of one. Fractional gifts, replacements and unsupported combinations require web review.
 - For an offline exchange use an eligible, fully cash-paid Sales Invoice already synced from this cashier and opening. Use the same customer and currency. Test positive difference, even exchange and credit. The original must have no previous return, tracked product, order, free item or header discount. Do not pay cash for excess credit. Check pending receipt and stock reservations, interrupt sync and retry with the same ID. Confirm both invoices and the allocation in ERPNext.
 
-## Checks for the 0.11.0 test site
+## Checks for the 0.12.0 test site
 
 - Compare one known item with web POS, then apply a below-cost discount. A list price alone does not authorize a sale. Verify the configured missing-cost, warning and blocking policies. Never disable the policy to make checkout pass.
 - Compare Sales Invoice and POS Invoice profiles separately. Test fractional stock, whole units, one valid batch per item and matching unique serial numbers. Check expiry, stock reservations and rejection of duplicate serials. Use web POS for split batches, batch price overrides and unsupported promotions.
@@ -53,6 +68,10 @@ After activation, use **Unlock offline** with a prepared cashier PIN. Lock first
 - For exchange, build the replacement for the same customer and select the original in submitted history. Verify the cash difference or remaining customer credit before preparing. Preparation locks the cart. Select **Save offline exchange** to persist both documents together. Sign in for sync when online. On interruption reopen the same cashier session and recover the same request. Verify one credit note, one replacement and the allocation in ERPNext. If rejected, stop and reconcile with an administrator. Never clear the database or create a second request.
 
 ### Implementation map
+
+- The shared terminal controller schedules safe snapshot publication and verifies ownership. TerminalHost declares the operations for desktop and future mobile adapters. TerminalPanel requests the short session handoff. CashSale coordinates retries and PosCatalog separates live previews from local results.
+- Desktop terminal and transport allow only the named host operations and authenticated requests. Vault separates open carts from shift records. The server's terminal_cutover lookup uses the assigned profile, item search, stock service and customer permissions.
+- Packaged tests cover PIN handoff, lookup, interrupted refresh, local billing and reconnect. The backend cutover tests check lookup scope and field filtering.
 
 - CashSale.vue and PosCatalog.vue handle invoice search, customer and pricing panels, shift counts and quick actions. Reload cart and backup are under Menu.
 - shifts.ts records cashier counts and uploads them after reconciliation. terminal_cutover.py verifies the assigned writer, signed grants, invoice scope and duplicate shift reports.

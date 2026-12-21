@@ -60,7 +60,144 @@ export function terminal({
 	now = Date.now,
 	generate = () => crypto.randomUUID(),
 }) {
-	let replay = null;
+	let replay = null,
+		refreshing = false,
+		delivering = false,
+		preparedSession = null;
+	function bind(current, source, assignment, ticket) {
+		const { meta } = current;
+		const check = () => {
+			stillCurrent(ticket);
+			view(current);
+		};
+		const cashier = access;
+		replay = createReplay({
+			read: () => registerFor(store, current, cashier),
+			call: (action, args, csrf) =>
+				source.call(
+					action,
+					["submit", "exchange", "shiftReport"].includes(action) &&
+						assignment?.state === "native" &&
+						assignment.scope === scopeOf(meta)
+						? { ...args, terminal: assignment.terminal }
+						: args,
+					csrf,
+				),
+			meta,
+			generation: current.id,
+			check,
+			now,
+			generate,
+		});
+	}
+	async function remote(current, ticket) {
+		const source = session;
+		const { meta } = current;
+		const { assignment } = await store.inventory();
+		if (
+			!access?.token ||
+			!source ||
+			!replay ||
+			assignment?.state !== "native" ||
+			assignment.scope !== scopeOf(meta)
+		)
+			throw Error("Sign in and enable sync first.");
+		const owner = await source.call("handover");
+		stillCurrent(ticket);
+		if (
+			owner.user !== meta.user ||
+			owner.profile !== meta.profile.name ||
+			owner.opening !== meta.opening ||
+			owner.state !== "Native" ||
+			owner.marker !== assignment.marker ||
+			!owner.csrf_token
+		) {
+			await store.guard(current.id, { revoked: true, last: now() });
+			stillCurrent(ticket);
+			await lock();
+			throw Error("Access denied. Terminal ownership changed.");
+		}
+		return { source, assignment, owner };
+	}
+	async function refresh() {
+		if (refreshing || delivering || busy) return { state: "busy" };
+		refreshing = true;
+		const ticket = revision;
+		try {
+			const current = await store.active();
+			stillCurrent(ticket);
+			if (!current || !access?.token)
+				throw Error("Unlock this terminal first.");
+			view(current);
+			const before = await store.inventory();
+			if (before.pending || (before.openCarts ?? before.drafts))
+				return { state: "deferred" };
+			const { source, assignment } = await remote(current, ticket);
+			const check = () => {
+				stillCurrent(ticket);
+				if (session !== source || !replay)
+					throw Error("Invalid ERPNext session.");
+				view(current);
+			};
+			const expected = await currentContext(source.site, source.call);
+			check();
+			if (
+				Object.keys(expected).some(
+					(k) =>
+						JSON.stringify(expected[k]) !==
+						JSON.stringify(current.meta[k]),
+				)
+			)
+				throw Error("Profile, user or shift changed. Prepare again.");
+			const id = generate();
+			await store.begin(id);
+			const meta = await prepare(
+				expected,
+				async (...args) => {
+					check();
+					return source.call(...args);
+				},
+				async (page) => {
+					check();
+					await store.stage(id, page);
+				},
+			);
+			check();
+			if (
+				!meta.cashiers.some((c) => c.user === access.user) ||
+				current.meta.cashiers.some(
+					(c) => !meta.cashiers.some((next) => next.user === c.user),
+				)
+			)
+				throw Error("Profile, cashier access changed. Prepare again.");
+			await remote(current, ticket);
+			check();
+			if (busy || delivering) return { state: "deferred" };
+			busy = true;
+			try {
+				const after = await store.inventory();
+				check();
+				if (
+					after.revision !== before.revision ||
+					after.pending ||
+					(after.openCarts ?? after.drafts) ||
+					after.assignment?.marker !== assignment.marker
+				)
+					return { state: "deferred" };
+				policy(meta, {}, now(), access.expires);
+				await store.publish(id, meta);
+				stillCurrent(ticket);
+				access.id = id;
+				const published = { id, meta, guard: {} };
+				bind(published, source, assignment, ticket);
+				return { state: "updated", info: view(published) };
+			} finally {
+				busy = false;
+			}
+		} finally {
+			refreshing = false;
+		}
+	}
 	let session = null,
 		context = null,
 		access = null,
@@ -68,6 +205,7 @@ export function terminal({
 		revision = 0;
 	async function lock() {
 		revision++;
+		preparedSession = null;
 		replay = null;
 		access = context = null;
 		const previous = session;
@@ -116,24 +254,107 @@ export function terminal({
 			await lock();
 			return status();
 		}
-		if (action === "sync") {
-			const runner = replay;
-			if (!runner) return { state: "auth" };
-			const result = await runner(
-				data?.id
-					? "user_action"
-					: data?.resume
-						? "online_resume"
-						: "timer",
-				data?.id,
-			);
-			if (result.state === "auth" && runner === replay) {
-				replay = null;
-				const previous = session;
-				session = null;
-				await previous.clear();
+		if (action === "refresh") {
+			const activeSession = session;
+			const ticket = revision;
+			try {
+				return await refresh();
+			} catch (error) {
+				if (
+					activeSession &&
+					activeSession === session &&
+					revision === ticket
+				) {
+					if (
+						/Profile,|opening changed|Open a POS|POS configuration changed|opening shift changed/.test(
+							error.message,
+						)
+					) {
+						const original = await store.active();
+						stillCurrent(ticket);
+						if (original && original.id === access?.id)
+							await store.guard(original.id, {
+								revoked: true,
+								last: now(),
+							});
+						await lock();
+						throw Error(
+							"Terminal locked. Profile or access changed. Prepare online.",
+						);
+					}
+					if (
+						/Access denied|Invalid ERPNext session/.test(
+							error.message,
+						)
+					) {
+						replay = null;
+						session = null;
+						await activeSession.clear();
+					}
+				}
+				throw error;
 			}
-			return result;
+		}
+		if (action === "lookup") {
+			const ticket = revision;
+			const current = await store.active();
+			stillCurrent(ticket);
+			if (!current || !access?.token)
+				throw Error("Unlock this terminal first.");
+			view(current);
+			if (
+				!["items", "customers"].includes(data?.resource) ||
+				typeof data.query !== "string" ||
+				!data.query.trim() ||
+				data.query.length > 140
+			)
+				throw Error("Invalid search.");
+			const { source, owner, assignment } = await remote(current, ticket);
+			const reply = await source.call(
+				"lookup",
+				{
+					opening: owner.opening,
+					terminal: assignment.terminal,
+					query: data.query.trim(),
+					resource: data.resource,
+				},
+				owner.csrf_token,
+			);
+			stillCurrent(ticket);
+			if (
+				session !== source ||
+				reply?.opening !== owner.opening ||
+				reply.resource !== data.resource ||
+				!Array.isArray(reply.rows)
+			)
+				throw Error("Invalid ERPNext lookup.");
+			view(current);
+			return reply.rows;
+		}
+		if (action === "sync") {
+			if (delivering || busy) return { state: "busy" };
+			delivering = true;
+			try {
+				const runner = replay;
+				if (!runner) return { state: "auth" };
+				const result = await runner(
+					data?.id
+						? "user_action"
+						: data?.resume
+							? "online_resume"
+							: "timer",
+					data?.id,
+				);
+				if (result.state === "auth" && runner === replay) {
+					replay = null;
+					const previous = session;
+					session = null;
+					await previous.clear();
+				}
+				return result;
+			} finally {
+				delivering = false;
+			}
 		}
 		if (busy) throw Error("Another terminal operation is running.");
 		busy = true;
@@ -227,6 +448,8 @@ export function terminal({
 			if (action === "prepare") {
 				if (!context || !session)
 					throw Error("Sign in to ERPNext first.");
+				if (refreshing)
+					throw Error("Another terminal operation is running.");
 				const expected = context,
 					source = session;
 				const id = generate();
@@ -293,7 +516,20 @@ export function terminal({
 						data?.direct &&
 						meta.bootstrap?.checkout?.terminal_version >= 11)
 				) {
-					await lock();
+					if (
+						data?.activate &&
+						data?.direct &&
+						data?.hybrid === true
+					) {
+						context = null;
+						preparedSession = { id, until: now() + 120000 };
+						const held = session;
+						const timer = setTimeout(() => {
+							if (session === held && preparedSession?.id === id)
+								void lock();
+						}, 120000);
+						timer.unref?.();
+					} else await lock();
 					return {
 						locked: true,
 						...(await status()),
@@ -362,6 +598,24 @@ export function terminal({
 							meta.user,
 						).supervisor === true,
 				};
+				if (preparedSession && session) {
+					const held = preparedSession;
+					preparedSession = null;
+					if (held.id === id && now() < held.until) {
+						const { assignment } = await store.inventory();
+						stillCurrent(ticket);
+						if (
+							assignment?.state === "native" &&
+							assignment.scope === scopeOf(meta)
+						) {
+							bind(current, session, assignment, ticket);
+							return { ...view(current), connected: true };
+						}
+					}
+					const expired = session;
+					session = null;
+					await expired.clear();
+				}
 				return view(current);
 			}
 			if (action === "connect" || action === "official") {
@@ -428,27 +682,7 @@ export function terminal({
 						}
 					}
 					session = source;
-					const cashier = access;
-					replay = createReplay({
-						read: () => registerFor(store, current, cashier),
-						call: (action, args, csrf) =>
-							source.call(
-								action,
-								["submit", "exchange", "shiftReport"].includes(
-									action,
-								) &&
-									assignment?.state === "native" &&
-									assignment.scope === scopeOf(meta)
-									? { ...args, terminal: assignment.terminal }
-									: args,
-								csrf,
-							),
-						meta,
-						generation: id,
-						check,
-						now,
-						generate,
-					});
+					bind(current, source, assignment, ticket);
 					return { connected: true };
 				} catch (error) {
 					await source.clear();
