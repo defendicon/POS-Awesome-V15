@@ -140,7 +140,8 @@ def _checkout_settings(profile):
         fields = ("charge_type", "account_head", "description", "rate", "included_in_print_rate", "cost_center")
         taxes = [{key: row.get(key) for key in fields} for row in doc.taxes]
     return {
-        "terminal_version": 8,
+        "terminal_version": 9,
+        "printer": profile.get("posa_qz_printer_name") or "",
         "floor": resolve_sale_floor_policy(profile.get("name")),
         "credit": bool(cint(profile.get("posa_allow_credit_sale"))),
         "returns": bool(cint(profile.get("posa_allow_return"))),

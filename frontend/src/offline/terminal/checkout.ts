@@ -1,3 +1,4 @@
+import { tenderSummary, taxTotals } from "./totals";
 import { assertSource, cashReturn, exchangeIntent } from "./sources";
 import { trackingFields, trackingOptions } from "./tracking";
 import {
@@ -5,7 +6,14 @@ import {
 	getItemLossRisk,
 } from "../../posapp/utils/lossPrevention";
 import { tenderOptions, settle } from "./settlement";
-import { evaluatePricingRules, round } from "../../lib/pricingEngine";
+import {
+	inDateRange,
+	matchParty,
+	matchPriceListAndCurrency,
+	evaluateTransactionPricingRules,
+	evaluatePricingRules,
+	round,
+} from "../../lib/pricingEngine";
 import { shouldBlockSaleForStock } from "../../posapp/utils/stock";
 import { selectPrice } from "../itemPriceSelection";
 import { validateScope } from "../receiptScope";
@@ -148,17 +156,46 @@ export function quote(
 		);
 	}
 	const rules: Row[] = enabled(p.ignore_pricing_rule) ? [] : catalog.rules;
-	requireSale(
-		!rules.some(
-			(r) =>
-				r.apply_on === "Transaction" ||
-				r.apply_rule_on_other ||
-				r.mixed_conditions ||
-				r.condition,
-		),
-		"Complex pricing rules require web checkout.",
-	);
 	const gifts: Row[] = [];
+	const promoItems = new Map<string, number>();
+	const checks: ((factor: number) => void)[] = [];
+	const context = {
+		customer: customer.name,
+		customer_group: customer.customer_group,
+		territory: customer.territory,
+		price_list: invoice.selling_price_list,
+		currency: p.currency,
+		date: invoice.posting_date,
+	};
+	function addGift(g: Row) {
+		const target = catalog.items.find(
+			(i: Row) => i.item_code === g.item_code,
+		);
+		requireSale(
+			!settings.floor?.enabled &&
+				settings.terminal_version >= 8 &&
+				!cart.order &&
+				target?.stock_uom &&
+				enabled(target.is_stock_item) &&
+				!target.item_tax_template &&
+				![
+					"disabled",
+					"has_batch_no",
+					"has_serial_no",
+					"has_variants",
+					"has_item_taxes",
+					"retailmind_controlled_item",
+					"retailmind_locked_for_sale",
+					"retailmind_non_discountable",
+					"no_discount",
+				].some((k) => enabled(target[k])) &&
+				Number.isSafeInteger(g.qty) &&
+				g.qty > 0 &&
+				!Number(g.rate),
+			"This promotion requires web checkout.",
+		);
+		promoItems.set(g.item_code, (promoItems.get(g.item_code) || 0) + g.qty);
+	}
 	const warnings: string[] = [];
 	const reservations: Row[] = [];
 	const items = cart.lines.map((line: Row) => {
@@ -267,19 +304,34 @@ export function quote(
 					r.target_value &&
 					item[r.target_type] === r.target_value),
 		);
+		requireSale(
+			!matches.some(
+				(r) =>
+					(enabled(r.is_cumulative) ||
+						r.apply_rule_on_other ||
+						r.mixed_conditions ||
+						r.condition) &&
+					inDateRange(context.date, r.valid_from, r.valid_upto) &&
+					matchParty(
+						r,
+						context.customer,
+						context.customer_group,
+						context.territory,
+					) &&
+					matchPriceListAndCurrency(
+						r,
+						context.price_list,
+						context.currency,
+					),
+			),
+			"Complex pricing rules require web checkout.",
+		);
 		const { pricing, freebies } = evaluatePricingRules({
 			item: { ...item, uom, conversion_factor: factor },
 			qty: stock_qty,
 			docQty: qty,
 			baseRate: base,
-			ctx: {
-				customer: customer.name,
-				customer_group: customer.customer_group,
-				territory: customer.territory,
-				price_list: list,
-				currency: p.currency,
-				date: invoice.posting_date,
-			},
+			ctx: context,
 			indexes: { general: matches },
 		});
 		const discount = Number(line.discount ?? 0);
@@ -311,79 +363,64 @@ export function quote(
 		const policy = settings.floor;
 		if (freebies.length) {
 			requireSale(
-				!policy?.enabled &&
-					settings.terminal_version >= 8 &&
-					!cart.order &&
-					!trace.use_serial_batch_fields &&
+				!trace.use_serial_batch_fields &&
 					!enabled(item.no_discount) &&
 					!enabled(item.retailmind_non_discountable) &&
-					uom === item.stock_uom &&
-					freebies.every(
-						(g) =>
-							g.same_item &&
-							g.item_code === code &&
-							Number.isSafeInteger(g.qty) &&
-							g.qty > 0 &&
-							!Number(g.rate),
-					),
+					uom === item.stock_uom,
 				"This promotion requires web checkout.",
 			);
-			const extra = sum(freebies, "qty");
-			if (available != null) {
-				requireSale(
-					available >= stock_qty + extra,
-					"Insufficient stock for the free units of " + code,
-				);
-				reservations.push({ item_code: code, stock_qty: extra });
-			}
-			gifts.push({
-				item_code: code,
-				item_name: item.item_name,
-				warehouse: p.warehouse,
-				stock_uom: uom,
-				uom,
-				conversion_factor: 1,
-				qty: extra,
-				stock_qty: extra,
-				price_list_rate: 0,
-				rate: 0,
-				amount: 0,
-				is_free_item: 1,
-			});
+			freebies.forEach(addGift);
 		}
-
-		if (policy?.enabled) {
-			// Only the server-synced buying list is authoritative for this policy.
-			const comparison = {
-				conversion_rate: invoice.conversion_rate,
-				item_code: code,
-				stock_uom: item.stock_uom,
-				uom,
-				conversion_factor: factor,
-				rate,
-				qty,
-				_buying_prices_by_uom: item._buying_prices_by_uom,
-			};
-			requireSale(
-				getItemCostFloor(comparison) ||
-					policy.missing_cost_action === "Allow",
-				"Missing buying price for " + code + ". Refresh the catalog.",
-			);
-			if (
-				getItemLossRisk(comparison, {
-					minimumMarginPercentage: policy.minimum_margin_percentage,
-				})
-			) {
+		checks.push((ratio) => {
+			if (ratio < 1) {
+				const effective = round(100 * (1 - (rate * ratio) / base));
 				requireSale(
-					policy.action === "Warning Only",
-					code +
-						(policy.action === "POS Supervisor Override"
-							? " requires supervisor authorization in web POS."
-							: " is below the profile minimum rate."),
+					!enabled(item.no_discount) &&
+						!enabled(item.retailmind_non_discountable) &&
+						[item.max_discount, p.posa_max_discount_allowed].every(
+							(limit) =>
+								!(Number(limit) > 0) ||
+								effective <= Number(limit),
+						),
+					"Transaction discount exceeds item or profile limits.",
 				);
-				warnings.push(code + " is below the profile minimum rate.");
 			}
-		}
+			if (policy?.enabled) {
+				// Only the server-synced buying list is authoritative for this policy.
+				const comparison = {
+					conversion_rate: invoice.conversion_rate,
+					item_code: code,
+					stock_uom: item.stock_uom,
+					uom,
+					conversion_factor: factor,
+					rate: rate * ratio,
+					qty,
+					_buying_prices_by_uom: item._buying_prices_by_uom,
+				};
+				requireSale(
+					getItemCostFloor(comparison) ||
+						policy.missing_cost_action === "Allow",
+					"Missing buying price for " +
+						code +
+						". Refresh the catalog.",
+				);
+				if (
+					getItemLossRisk(comparison, {
+						minimumMarginPercentage:
+							policy.minimum_margin_percentage,
+					})
+				) {
+					requireSale(
+						policy.action === "Warning Only",
+						code +
+							(policy.action === "POS Supervisor Override"
+								? " requires supervisor authorization in web POS."
+								: " is below the profile minimum rate."),
+					);
+					warnings.push(code + " is below the profile minimum rate.");
+				}
+			}
+		});
 		return {
 			item_code: code,
 			...(cart.order
@@ -427,26 +464,60 @@ export function quote(
 			),
 		"This tax template requires web checkout.",
 	);
-	const inclusive = taxes.reduce(
-		(n, t) => n + (enabled(t.included_in_print_rate) ? Number(t.rate) : 0),
-		0,
-	);
-	const net_total = money(total / (1 + inclusive / 100));
-	let remaining = money(total - net_total);
-	const lastIncluded = taxes
-		.map((t) => enabled(t.included_in_print_rate))
-		.lastIndexOf(true);
-	invoice.taxes = taxes.map((t, i) => {
-		const tax_amount =
-			i === lastIncluded
-				? remaining
-				: money((net_total * Number(t.rate)) / 100);
-		if (enabled(t.included_in_print_rate))
-			remaining = money(remaining - tax_amount);
-		return { ...t, tax_amount };
+	const header = evaluateTransactionPricingRules({
+		cartAmount: total,
+		cartQty: sum(items, "qty"),
+		ctx: context,
+		indexes: { general: rules },
 	});
-	const tax = money(sum(invoice.taxes, "tax_amount")),
-		grand_total = money(net_total + tax);
+	let discount = 0;
+	if (header.pricing.applied.length) {
+		discount = money(total - header.pricing.rate);
+		requireSale(
+			!cart.order &&
+				!enabled(meta.bootstrap.tax_inclusive) &&
+				discount >= 0 &&
+				discount < total,
+			"This transaction rule needs web POS.",
+		);
+		invoice.apply_discount_on = "Net Total";
+		invoice.discount_amount = discount;
+	}
+	checks.forEach((check) => check(discount ? (total - discount) / total : 1));
+	header.freebies.forEach(addGift);
+	for (const [code, qty] of promoItems) {
+		const target = catalog.items.find((i: Row) => i.item_code === code);
+		const sold = sum(
+			reservations.filter((r) => r.item_code === code),
+			"stock_qty",
+		);
+		requireSale(
+			availableStock(catalog, code, reserved) >= sold + qty,
+			"Insufficient stock for the free units of " + code,
+		);
+		reservations.push({ item_code: code, stock_qty: qty });
+		gifts.push({
+			item_code: code,
+			item_name: target.item_name,
+			warehouse: p.warehouse,
+			stock_uom: target.stock_uom,
+			uom: target.stock_uom,
+			conversion_factor: 1,
+			qty,
+			stock_qty: qty,
+			price_list_rate: 0,
+			rate: 0,
+			amount: 0,
+			is_free_item: 1,
+		});
+	}
+	const {
+		net_total,
+		tax,
+		grand_total,
+		taxes: calculated,
+	} = taxTotals(money(total - discount), taxes, settings.precision);
+	invoice.taxes = calculated;
 	requireSale(
 		grand_total > 0 &&
 			Number.isSafeInteger(
@@ -527,6 +598,7 @@ export async function checkout({
 			erp: match.journal?.erp,
 			state: match.journal?.state,
 			printFormat: p.print_format,
+			printer: meta.bootstrap.checkout?.printer,
 			letterHead: p.letter_head,
 		};
 	}
@@ -643,7 +715,8 @@ export async function checkout({
 		});
 		return { ...result, completed: completed.reference };
 	}
-	if (op === "return") {
+	if (op === "return" || op === "returnOptions" || op === "quoteReturn") {
+		const partial = op !== "return" || command.quantities !== undefined;
 		requireSale(
 			settings?.returns && !cart.lines.length && !parked.length,
 			"Close the current carts and check the profile return permission.",
@@ -660,21 +733,57 @@ export async function checkout({
 				!match.exchange &&
 				!sales.some(
 					(sale: Row) =>
-						sale.invoice.return_against === name ||
+						(sale.invoice.return_against === name &&
+							(!partial ||
+								sale.journal?.state !== "submitted")) ||
 						sale.exchange?.against === name,
 				),
 			"Already returned, pending or unavailable.",
 		);
 		validateScope(match.receipt, p);
-		const remote = await source("return", name);
+		const remote = await source(partial ? "partial" : "return", name);
 		check();
+		if (partial) {
+			assertSource(remote, match.receipt);
+			requireSale(
+				remote.remaining && remote.refundable > 0,
+				"Refresh return limits online.",
+			);
+			for (const line of match.receipt.items) {
+				const used = sales
+					.filter((x: Row) => x.invoice.return_against === name)
+					.flatMap((x: Row) => x.invoice.items)
+					.filter((r: Row) => r.item_code === line.item_code)
+					.reduce((n: number, r: Row) => n + Math.abs(r.qty), 0);
+				requireSale(
+					(remote.remaining[line.item_code] ?? 0) <=
+						round(line.qty - used, 6),
+					"Server return quantity needs review.",
+				);
+			}
+			if (op === "returnOptions")
+				return {
+					lines: match.receipt.items.map((r: Row) => ({
+						code: r.item_code,
+						uom: r.uom,
+						max: remote.remaining[r.item_code] ?? 0,
+					})),
+				};
+		}
 		const { invoice, data } = cashReturn(
 			match.receipt,
 			remote,
 			access.user,
 			new Date(now()),
 			settings.timezone,
+			partial ? { quantities: command.quantities, settings } : undefined,
 		);
+		if (op === "quoteReturn") return { refund: -invoice.grand_total };
+		if (partial)
+			requireSale(
+				command.refund === -invoice.grand_total,
+				"Confirm the updated refund.",
+			);
 		const receipt = structuredClone(invoice);
 		invoice._posa_offline_cashier_token = access.token;
 		// A queued refund never increases available stock. Wait for a new server snapshot.
@@ -827,6 +936,7 @@ export async function checkout({
 	if (!cart.lines.length) delete cart.id;
 	if (op === "remove") return commit(cart);
 	const summary = {
+		tenders: op === "read" ? tenderSummary(sales, settings?.precision) : [],
 		order: cart.order?.name,
 		allowExchange:
 			!!settings?.exchange &&
@@ -878,12 +988,12 @@ export async function checkout({
 		preview ? command.codes : cart.lines.map((r: Row) => r.code),
 	);
 	for (const resource of [
+		"rules",
 		"items",
 		"customers",
 		"prices",
 		"stock",
 		"payments",
-		"rules",
 		...(p.currency === meta.companyCurrency ? [] : ["currencies"]),
 	]) {
 		const rows: Row[] = [];
@@ -891,6 +1001,8 @@ export async function checkout({
 			check();
 			const page = await store.page(id, resource, i);
 			for (const row of page.rows) {
+				if (resource === "rules" && row.free_item)
+					codes.add(row.free_item);
 				if (
 					preview &&
 					resource === "items" &&
@@ -1006,6 +1118,7 @@ export async function checkout({
 	const { invoice, items, modes, reservations, options, warnings } = result;
 	const display = {
 		gifts: result.gifts,
+		promotion: invoice.discount_amount,
 		exchangeRate: invoice.conversion_rate,
 		cashModes: modes.filter((m: string) => options.types.get(m) === "Cash"),
 		doctype: invoice.doctype,

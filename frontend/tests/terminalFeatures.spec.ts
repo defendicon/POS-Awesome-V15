@@ -240,6 +240,128 @@ describe("profile-aware register", () => {
 			/Already/,
 		);
 	});
+	it("rechecks partial return quantities, cash, whole UOM, and remaining stock on repeat", async () => {
+		const { disk, source, run, pay } = terminal();
+		await pay({ mode: "Till", paid: 158.4 });
+		const original = disk.sales[0];
+		original.journal = { state: "submitted", erp: "S1" };
+		Object.assign(source, {
+			kind: "partial",
+			name: "S1",
+			currency: "PKR",
+			customer: "C",
+			total: 158.4,
+			items: original.invoice.items,
+			remaining: { "01": 2 },
+			refundable: 158.4,
+		});
+		const request = {
+			op: "return",
+			id: "one",
+			quantities: [1],
+			refund: 79.2,
+		};
+		expect(
+			(await run({ ...request, op: "returnOptions" })).lines[0].max,
+		).toBe(2);
+		expect((await run({ ...request, op: "quoteReturn" })).refund).toBe(
+			79.2,
+		);
+		for (const quantities of [[0], [3], [-1], [0.5], []])
+			await expect(run({ ...request, quantities })).rejects.toThrow();
+		await expect(run({ ...request, refund: 80 })).rejects.toThrow(
+			/Confirm/,
+		);
+		await run(request);
+		expect(disk.sales[1].invoice).toMatchObject({
+			grand_total: -79.2,
+			net_total: -72,
+			total_taxes_and_charges: -7.2,
+			items: [{ qty: -1, stock_qty: -4 }],
+			payments: [{ amount: -79.2 }],
+		});
+		await expect(run(request)).rejects.toThrow(/Already/);
+		disk.sales[1].journal = { state: "submitted", erp: "R1" };
+		await expect(run(request)).rejects.toThrow(/review/);
+		source.remaining["01"] = 1;
+		source.refundable = 79.2;
+		await run(request);
+		expect(disk.sales).toHaveLength(3);
+	});
+	it("uses one header discount before VAT with combined limits", () => {
+		const { cart, catalog, quote } = terminal();
+		cart.lines[0].discount = 0;
+		catalog.rules.push({
+			name: "Volume",
+			apply_on: "Transaction",
+			min_amt: 150,
+			discount_percentage: 10,
+			rate_or_discount_type: "Discount Percentage",
+			rate_or_discount: 10,
+		});
+		expect(quote().invoice).toMatchObject({
+			discount_amount: 16,
+			net_total: 144,
+			grand_total: 158.4,
+		});
+		cart.lines[0].discount = 5;
+		catalog.rules[0].rate_or_discount = 15;
+		expect(quote).toThrow(/limits/);
+	});
+	it("reserves separate gift stock and blocks tracked gifts", async () => {
+		const { cart, catalog, cfg, quote, run } = terminal();
+		cfg.floor.enabled = false;
+		Object.assign(cart.lines[0], { discount: 0, qty: 2, uom: "Unit" });
+		catalog.items.push({
+			item_code: "G",
+			stock_uom: "Each",
+			is_stock_item: 1,
+		});
+		catalog.stock.push({ item_code: "G", actual_qty: 1 });
+		catalog.rules.push({
+			target_type: "all",
+			is_free_item_rule: 1,
+			free_item: "G",
+			free_qty: 1,
+			min_qty: 2,
+		});
+		expect((await run({ op: "read" })).gifts[0].item_code).toBe("G");
+		expect(quote().gifts[0].item_code).toBe("G");
+		catalog.items[1].has_serial_no = 1;
+		expect(quote).toThrow(/promotion/);
+	});
+	it("keeps conditional rules scoped to the applicable product", () => {
+		const { catalog, quote } = terminal();
+		catalog.rules.push({
+			target_type: "item_code",
+			target_value: "other",
+			condition: true,
+		});
+		expect(quote().invoice.grand_total).toBe(158.4);
+		catalog.rules[0].target_value = "01";
+		expect(quote).toThrow(/Complex/);
+	});
+	it("separates pending and submitted payments by cashier and currency", async () => {
+		const { pay, disk, run } = terminal();
+		await pay({ mode: "Till", paid: 158.4 });
+		const sale = disk.sales[0];
+		disk.sales.push(
+			{ ...sale, own: false },
+			{
+				...sale,
+				journal: { state: "submitted" },
+				invoice: {
+					...sale.invoice,
+					payments: [{ mode_of_payment: "Till", amount: -10 }],
+				},
+			},
+			{ ...sale, invoice: { ...sale.invoice, currency: "USD" } },
+		);
+		expect((await run({ op: "read" })).tenders).toEqual([
+			{ currency: "PKR", mode: "Till", submitted: -10, pending: 158.4 },
+			{ currency: "USD", mode: "Till", submitted: 0, pending: 158.4 },
+		]);
+	});
 	it("pins the exchange request across a lost response and only collects the difference", async () => {
 		const { disk, source, run, pay, cfg, meta } = terminal();
 		cfg.exchange = true;

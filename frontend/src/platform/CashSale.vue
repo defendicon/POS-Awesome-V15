@@ -109,6 +109,56 @@ async function sync(resume = false, id?: string) {
 function resume() {
 	void sync(true);
 }
+const copy = ref<HTMLElement>(),
+	printers = ref<string[]>([]),
+	printer = ref(""),
+	trayStatus = ref(""),
+	printing = ref(false);
+async function tray(print = false) {
+	if (printing.value) return;
+	printing.value = true;
+	trayStatus.value = "";
+	try {
+		if (print && copy.value && props.host.printOn) {
+			await props.host.printOn(printer.value, copy.value.innerText);
+			trayStatus.value = "Sent to QZ Tray";
+		} else if (props.host.receiptPrinters) {
+			const names = await props.host.receiptPrinters();
+			printers.value = names;
+			printer.value = names.includes(receipt.value?.printer) ? receipt.value.printer : "";
+			if (!names.length) trayStatus.value = "No QZ printers found";
+		}
+	} catch (e) {
+		trayStatus.value = String(e) + " — Check QZ Tray and the print queue before retrying.";
+	} finally {
+		printing.value = false;
+	}
+}
+const returnLines = ref<{ code: string; uom: string; max: number; qty: number }[]>([]),
+	refund = ref(0);
+async function reviewReturn(id: string, quote = false) {
+	if (busy.value) return;
+	busy.value = true;
+	message.value = "";
+	try {
+		const reply = await request({
+			op: quote ? "quoteReturn" : "returnOptions",
+			id,
+			revision: state.value.revision,
+			quantities: returnLines.value.map((l) => l.qty),
+		});
+		if (quote) refund.value = reply.refund;
+		else {
+			returnLines.value = reply.lines.map((l: any) => ({ ...l, qty: l.max }));
+			refund.value = 0;
+			returnId.value = id;
+		}
+	} catch (e) {
+		message.value = String(e);
+	} finally {
+		busy.value = false;
+	}
+}
 async function printCopy() {
 	try {
 		if (props.host.printReceipt) await props.host.printReceipt(receipt.value);
@@ -124,6 +174,9 @@ async function official(id: string) {
 }
 async function preview(id: string) {
 	try {
+		printers.value = [];
+		printer.value = "";
+		trayStatus.value = "";
 		receipt.value = await request({ op: "receipt", id });
 	} catch (e) {
 		message.value = String(e);
@@ -387,6 +440,7 @@ onUnmounted(() => {
 						<p v-if="state.exchangeRate && state.exchangeRate !== 1">
 							Exchange rate {{ state.exchangeRate }}
 						</p>
+						<p v-if="state.promotion">Promotion −{{ state.promotion }}</p>
 						<p v-for="gift in state.gifts" :key="gift.item_code">
 							Free · {{ gift.item_name || gift.item_code }} × {{ gift.qty }}
 							{{ gift.uom }}
@@ -679,6 +733,31 @@ onUnmounted(() => {
 						</button>
 					</template>
 					<div class="history">
+						<details v-if="state.tenders?.length">
+							<summary>My payments · This opening</summary>
+							<p>
+								Local payment entries only. Pending includes uncertain requests. Verify
+								closing totals in ERPNext.
+							</p>
+							<table>
+								<thead>
+									<tr>
+										<th>Mode</th>
+										<th>Currency</th>
+										<th>Submitted</th>
+										<th>Pending</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr v-for="r in state.tenders" :key="r.currency + '-' + r.mode">
+										<td>{{ r.mode }}</td>
+										<td>{{ r.currency }}</td>
+										<td>{{ r.submitted }}</td>
+										<td>{{ r.pending }}</td>
+									</tr>
+								</tbody>
+							</table>
+						</details>
 						<details v-if="state.pending.length">
 							<summary>Pending on this device · {{ state.pending.length }}</summary>
 							<div v-for="row in state.pending" :key="row.id">
@@ -818,17 +897,45 @@ onUnmounted(() => {
 										:disabled="
 											!connected || !!state.lines.length || !!state.drafts?.length
 										"
-										@click="returnId = row.id"
+										@click="reviewReturn(row.id)"
 									>
 										Sales Return
 									</button>
 									<div v-else role="alert">
-										Return the entire cash sale {{ row.erp }} for {{ row.total }}
-										{{ row.currency }}? Wait for ERPNext confirmation before paying
-										out.
-										<button @click="send({ op: 'return', id: row.id })">
-											Confirm full return
+										<p>Return from {{ row.erp }} · Set unwanted lines to zero</p>
+										<label v-for="l in returnLines" :key="l.code"
+											>{{ l.code }} · {{ l.max }} {{ l.uom }} remaining
+											<input
+												type="number"
+												min="0"
+												:max="l.max"
+												step="any"
+												v-model.number="l.qty"
+												:disabled="busy"
+												@input="refund = 0"
+										/></label>
+										<button
+											v-if="!refund"
+											:disabled="busy"
+											@click="reviewReturn(row.id, true)"
+										>
+											Review refund
 										</button>
+										<button
+											v-else
+											:disabled="busy"
+											@click="
+												send({
+													op: 'return',
+													id: row.id,
+													quantities: returnLines.map((l) => l.qty),
+													refund,
+												})
+											"
+										>
+											Confirm return · {{ refund }} {{ row.currency }}
+										</button>
+										<p>Wait for ERPNext confirmation before paying out.</p>
 										<button @click="returnId = ''">Keep sale</button>
 									</div>
 								</template>
@@ -848,57 +955,78 @@ onUnmounted(() => {
 				<article>
 					<header>
 						<button @click="printCopy">Print receipt</button
-						><button @click="receipt = null">Close preview</button>
-					</header>
-					<h3>{{ receipt.invoice.company }}</h3>
-					<strong>{{
-						receipt.erp
-							? "LOCAL COPY · " + receipt.erp
-							: "OFFLINE COPY · PENDING SERVER SYNC"
-					}}</strong>
-					<p>
-						{{ receipt.invoice.posa_client_request_id }}<br />{{
-							receipt.invoice.posting_date
-						}}
-						{{ receipt.invoice.posting_time }}<br />{{ receipt.invoice.pos_profile }} ·
-						{{ receipt.invoice.posa_cashier }}
-					</p>
-					<p>{{ receipt.invoice.customer_name || receipt.invoice.customer }}</p>
-					<p v-if="receipt.exchange">
-						Exchange {{ receipt.exchange.reference }} · Credit note
-						{{ receipt.exchange.return_invoice }} · Allocated
-						{{ receipt.exchange.allocated }} · Customer credit
-						{{ Math.max(0, -receipt.exchange.difference) }}
-					</p>
-					<p v-if="receipt.invoice.is_return">
-						Sales Return · {{ receipt.invoice.return_against }}
-					</p>
-					<p v-if="receipt.invoice.items[0]?.sales_order">
-						Sales Order · {{ receipt.invoice.items[0].sales_order }}
-					</p>
-					<p v-for="line in receipt.invoice.items" :key="line.item_code">
-						{{ line.item_code }} · {{ line.item_name }}<br />{{ line.qty }} {{ line.uom }} ×
-						{{ line.rate }} = {{ line.amount }}
-						<span v-if="line.batch_no"><br />Batch {{ line.batch_no }}</span>
-						<span v-if="line.serial_no"><br />Serial {{ line.serial_no }}</span>
-						<span v-if="line.discount_amount"
-							><br />Discount per unit {{ line.discount_amount }}</span
+						><button v-if="props.host.receiptPrinters" :disabled="printing" @click="tray()">
+							QZ Tray
+						</button>
+						<template v-if="printers.length"
+							><select aria-label="QZ printer" v-model="printer">
+								<option value="">Choose printer</option>
+								<option v-for="name in printers" :key="name">{{ name }}</option>
+							</select>
+							<button :disabled="printing || !printer" @click="tray(true)">
+								Print via QZ
+							</button></template
 						>
-					</p>
-					<p>
-						Net {{ receipt.invoice.net_total }} · Tax
-						{{ receipt.invoice.total_taxes_and_charges }}
-					</p>
-					<strong
-						>Total {{ receipt.invoice.grand_total }} {{ receipt.invoice.currency }}</strong
-					>
-					<p v-if="receipt.invoice.outstanding_amount">
-						Outstanding {{ receipt.invoice.outstanding_amount }}
-						{{ receipt.invoice.currency }}
-					</p>
-					<p v-for="payment in receipt.invoice.payments" :key="payment.mode_of_payment">
-						{{ payment.mode_of_payment }} paid {{ payment.amount }}
-					</p>
+						<span role="status">{{ trayStatus }}</span>
+						<button :disabled="printing" @click="receipt = null">Close preview</button>
+					</header>
+					<div ref="copy">
+						<h3>{{ receipt.invoice.company }}</h3>
+						<strong>{{
+							receipt.erp
+								? "LOCAL COPY · " + receipt.erp
+								: "OFFLINE COPY · PENDING SERVER SYNC"
+						}}</strong>
+						<p>
+							{{ receipt.invoice.posa_client_request_id }}<br />{{
+								receipt.invoice.posting_date
+							}}
+							{{ receipt.invoice.posting_time }}<br />{{ receipt.invoice.pos_profile }} ·
+							{{ receipt.invoice.posa_cashier }}
+						</p>
+						<p>{{ receipt.invoice.customer_name || receipt.invoice.customer }}</p>
+						<p v-if="receipt.exchange">
+							Exchange {{ receipt.exchange.reference }} · Credit note
+							{{ receipt.exchange.return_invoice }} · Allocated
+							{{ receipt.exchange.allocated }} · Customer credit
+							{{ Math.max(0, -receipt.exchange.difference) }}
+						</p>
+						<p v-if="receipt.invoice.is_return">
+							Sales Return · {{ receipt.invoice.return_against }}
+						</p>
+						<p v-if="receipt.invoice.items[0]?.sales_order">
+							Sales Order · {{ receipt.invoice.items[0].sales_order }}
+						</p>
+						<p
+							v-for="line in receipt.invoice.items"
+							:key="line.item_code + String(line.is_free_item)"
+						>
+							{{ line.item_code }} · {{ line.item_name }}<br />{{ line.qty }}
+							{{ line.uom }} × {{ line.rate }} = {{ line.amount }}
+							<span v-if="line.batch_no"><br />Batch {{ line.batch_no }}</span>
+							<span v-if="line.serial_no"><br />Serial {{ line.serial_no }}</span>
+							<span v-if="line.discount_amount"
+								><br />Discount per unit {{ line.discount_amount }}</span
+							>
+						</p>
+						<p>
+							<span v-if="receipt.invoice.discount_amount"
+								>Promotion −{{ receipt.invoice.discount_amount }}<br /></span
+							>Net {{ receipt.invoice.net_total }} · Tax
+							{{ receipt.invoice.total_taxes_and_charges }}
+						</p>
+						<strong
+							>Total {{ receipt.invoice.grand_total }}
+							{{ receipt.invoice.currency }}</strong
+						>
+						<p v-if="receipt.invoice.outstanding_amount">
+							Outstanding {{ receipt.invoice.outstanding_amount }}
+							{{ receipt.invoice.currency }}
+						</p>
+						<p v-for="payment in receipt.invoice.payments" :key="payment.mode_of_payment">
+							{{ payment.mode_of_payment }} paid {{ payment.amount }}
+						</p>
+					</div>
 				</article>
 			</div>
 		</Teleport>

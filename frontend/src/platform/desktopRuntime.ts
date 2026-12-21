@@ -7,5 +7,14 @@ export function desktopRuntime(): DesktopHost {
 	const host = (window as Window & { posPilot?: DesktopHost }).posPilot;
 	if (!host || typeof host.startup !== "function")
 		throw new Error("Missing desktop bridge");
-	return host;
+	return {
+		...host,
+		terminal: {
+			...host.terminal,
+			receiptPrinters: async () =>
+				(await import("./tray")).receiptPrinters(),
+			printOn: async (printer, text) =>
+				(await import("./tray")).printOn(printer, text),
+		},
+	};
 }

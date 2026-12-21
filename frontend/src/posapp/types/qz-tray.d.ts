@@ -2,7 +2,9 @@ declare module "qz-tray" {
 	type QzCertificateResolver = (certificate?: string) => void;
 	type QzSignatureResolver = (signature?: string) => void;
 	type QzCertificatePromiseFactory = (resolve: QzCertificateResolver) => void;
-	type QzSignaturePromiseFactory = (toSign: string) => (resolve: QzSignatureResolver) => void;
+	type QzSignaturePromiseFactory = (
+		toSign: string,
+	) => (resolve: QzSignatureResolver) => void;
 
 	interface QzPrinterConfig {
 		size?: {
@@ -40,7 +42,12 @@ declare module "qz-tray" {
 		};
 		websocket: {
 			isActive(): boolean;
-			connect(): Promise<void>;
+			connect(options?: {
+				host: string[];
+				usingSecure: boolean;
+				port: { secure: number[]; insecure: number[] };
+				retries: number;
+			}): Promise<void>;
 			disconnect(): Promise<void>;
 			setClosedCallbacks(callback: () => void): void;
 		};

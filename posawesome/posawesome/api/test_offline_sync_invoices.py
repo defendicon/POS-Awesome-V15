@@ -95,6 +95,43 @@ class TestOfflineSyncInvoices(unittest.TestCase):
         _install_stubs()
         cls.module = _load_module()
 
+    def test_partial_return_preserves_original_lines_and_separate_limits(self):
+        from unittest.mock import Mock, patch
+
+        class Row(dict):
+            __getattr__ = dict.get
+
+        profile = Row(name="P", company="Co", currency="PKR", warehouse="WH", posa_allow_return=1)
+        doc = Mock(docstatus=1, company="Co", currency="PKR", customer="C", pos_profile="P",
+                   items=[Row(item_code="A", qty=3, rate=10, uom="Unit", warehouse="WH")], grand_total=30)
+        doc.get.side_effect = {}.get
+        result = dict(items=[dict(item_code="A", qty=1)], posa_refundable_amount=10,
+                      is_fully_returned=False, posa_return_expired=False)
+        modules = {
+            "frappe.utils": types.SimpleNamespace(cint=lambda v: int(v or 0), flt=float),
+            "posawesome.posawesome.api.pos_access": types.SimpleNamespace(get_authorized_pos_profile=lambda *_: profile),
+            "posawesome.posawesome.api.invoice_processing": types.SimpleNamespace(creation=Mock()),
+            "posawesome.posawesome.api.invoice_processing.returns": types.SimpleNamespace(
+                get_invoice_for_return=lambda *_: result),
+        }
+        with patch.dict(sys.modules, modules), patch.multiple(
+            self.module.frappe, create=True, get_doc=Mock(return_value=doc), session=Row(user="U"),
+            PermissionError=PermissionError, throw=Mock(side_effect=PermissionError)
+        ):
+            def load(kind):
+                return self.module.terminal_source("Co", "P", "O", kind, "S")
+
+            reply = load("partial")
+            doc.check_permission.assert_called_once_with("read")
+            self.assertEqual(reply["items"][0]["qty"], 3)
+            self.assertEqual(reply["remaining"], {"A": 1})
+            self.assertEqual(reply["refundable"], 10)
+            with self.assertRaises(PermissionError):
+                load("return")
+            result["posa_return_expired"] = True
+            with self.assertRaises(PermissionError):
+                load("partial")
+
     def test_exchange_recovery_checks_both_invoices_before_acknowledgement(self):
         from unittest.mock import Mock, patch
 

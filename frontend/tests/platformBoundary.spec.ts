@@ -10,6 +10,7 @@ describe("shared offline UI", () => {
 			"platform/PosCatalog.vue",
 			"offline/terminal/checkout.ts",
 			"offline/terminal/sources.ts",
+			"offline/terminal/totals.ts",
 			"offline/terminal/settlement.ts",
 			"offline/terminal/tracking.ts",
 			"offline/terminal/replay.ts",

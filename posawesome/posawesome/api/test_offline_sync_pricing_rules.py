@@ -153,6 +153,14 @@ class TestOfflineSyncPricingRules(unittest.TestCase):
         _install_stubs()
         cls.module = _load_module()
 
+    def test_conditional_rule_exposes_only_restriction_flags(self):
+        row = AttrDict(dict(RULE_ROWS[0], condition="private expression", mixed_conditions=1, is_cumulative=1))
+        data = self.module._serialize_rows([row])[0]["data"]
+        self.assertIs(data["condition"], True)
+        self.assertEqual(data["mixed_conditions"], 1)
+        self.assertEqual(data["is_cumulative"], 1)
+        self.assertNotIn("private expression", str(data))
+
     def test_syncs_customer_and_group_rules_without_current_customer_filtering(self):
         response = self.module.sync_pricing_rules(
             pos_profile="POS-TEST",

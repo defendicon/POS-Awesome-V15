@@ -133,7 +133,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										profile_name: "Shop",
 										company: "Store",
 										checkout: {
-											terminal_version: 8,
+											terminal_version: 9,
 											payment_types: { Cash: "Cash" },
 											floor: {
 												enabled: true,
@@ -450,6 +450,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByRole("button", { name: "Receipt", exact: true })
 					.click();
 				await page.getByText(/OFFLINE COPY/).waitFor();
+				await page.getByRole("button", { name: "QZ Tray" }).waitFor();
 				const pdf = await app.evaluate(async ({ BrowserWindow }) => {
 					const bytes =
 						await BrowserWindow.getAllWindows()[0].webContents.printToPDF(

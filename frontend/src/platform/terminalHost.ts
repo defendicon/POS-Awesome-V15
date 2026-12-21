@@ -11,6 +11,8 @@ export type TerminalAction =
 	| "lock"
 	| "unlock";
 export interface TerminalHost {
+	receiptPrinters?(): Promise<string[]>;
+	printOn?(printer: string, text: string): Promise<void>;
 	printReceipt?(receipt: unknown): Promise<void>;
 	request(
 		action: TerminalAction,

@@ -1,3 +1,4 @@
+import { taxTotals } from "./totals";
 import { captureOfflineInvoiceTime } from "../invoiceTimestamp";
 import {
 	ensureInvoiceSubmissionIdentity,
@@ -37,11 +38,13 @@ export function cashReturn(
 	cashier: string,
 	now: Date,
 	timezone: string,
+	selection?: { quantities: number[]; settings: Row },
 ) {
 	assertSource(source, original);
 	if (
 		original.doctype !== "Sales Invoice" ||
 		original.is_return ||
+		original.discount_amount ||
 		original.conversion_rate !== 1 ||
 		original.outstanding_amount ||
 		original.payments?.length !== 1 ||
@@ -54,6 +57,71 @@ export function cashReturn(
 	)
 		throw Error("Checkout: Use web POS for this return.");
 	const invoice = structuredClone(original);
+	if (selection) {
+		const { quantities, settings } = selection;
+		if (
+			!Array.isArray(quantities) ||
+			quantities.length !== invoice.items.length ||
+			!Array.isArray(settings.whole_uoms)
+		)
+			throw Error("Checkout: Select valid return lines.");
+		const money = (n: number) => round(n, settings.precision);
+		invoice.items = invoice.items.filter((line: Row, i: number) => {
+			const qty = quantities[i] ?? NaN;
+			if (qty === 0) return false;
+			const stock = round(qty * line.conversion_factor, 6);
+			if (
+				!Number.isFinite(qty) ||
+				qty <= 0 ||
+				round(qty, 6) !== qty ||
+				!(stock > 0) ||
+				qty > line.qty ||
+				!(qty <= source.remaining[line.item_code]) ||
+				(settings.whole_uoms.includes(line.uom) &&
+					!Number.isInteger(qty)) ||
+				(settings.whole_uoms.includes(line.stock_uom) &&
+					!Number.isInteger(stock))
+			)
+				throw Error(
+					"Checkout: Invalid remaining quantity for " +
+						line.item_code,
+				);
+			Object.assign(line, {
+				qty,
+				stock_qty: stock,
+				amount: money(qty * line.rate),
+			});
+			return true;
+		});
+		const total = money(
+			invoice.items.reduce((n: number, r: Row) => n + r.amount, 0),
+		);
+		const { tax, net_total, grand_total, taxes } = taxTotals(
+			total,
+			invoice.taxes,
+			settings.precision,
+		);
+		if (
+			!(
+				grand_total > 0 &&
+				grand_total <= source.refundable &&
+				grand_total <= original.grand_total
+			)
+		)
+			throw Error("Checkout: Check available refund amount.");
+		Object.assign(invoice, {
+			total,
+			total_qty: invoice.items.reduce(
+				(n: number, r: Row) => n + r.qty,
+				0,
+			),
+			net_total,
+			grand_total,
+			taxes,
+			total_taxes_and_charges: tax,
+			paid_amount: grand_total,
+		});
+	}
 	invoice.is_return = 1;
 	invoice.return_against = source.name;
 	invoice.ignore_pricing_rule = 1;

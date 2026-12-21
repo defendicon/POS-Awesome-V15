@@ -158,7 +158,7 @@ def terminal_source(company, pos_profile, opening, kind, name):
 
     profile = get_authorized_pos_profile(pos_profile, company)
     creation._resolve_current_invoice_opening_shift(profile, opening)
-    if (kind not in ("order", "return") or not isinstance(name, str) or not name or profile.get("company") != company
+    if (kind not in ("order", "return", "partial") or not isinstance(name, str) or not name or profile.get("company") != company
             or profile.get("name") != pos_profile or cint(profile.get("create_pos_invoice_instead_of_sales_invoice"))):
         frappe.throw("Invalid source scope", frappe.PermissionError)
     source = frappe.get_doc("Sales Order" if kind == "order" else "Sales Invoice", name)
@@ -166,6 +166,7 @@ def terminal_source(company, pos_profile, opening, kind, name):
     if (source.docstatus != 1 or source.company != company or source.currency != profile.currency
             or source.get("is_return") or source.get("status") in ("Closed", "On Hold", "Cancelled")):
         frappe.throw("Source document is unavailable", frappe.PermissionError)
+    limits = {}
     if kind == "order":
         from posawesome.posawesome.api.invoices import create_sales_invoice_from_order
 
@@ -185,15 +186,21 @@ def terminal_source(company, pos_profile, opening, kind, name):
         original = get_invoice_for_return(name, pos_profile)
         items = original["items"]
         total = source.grand_total
-        if (original["posa_return_expired"] or original["is_fully_returned"]
-                or flt(original["posa_refundable_amount"]) + 0.000001 < flt(total)
-                or len(items) != len(source.items)
-                or any(flt(row.get("qty")) != flt(old.qty) for row, old in zip(items, source.items))):
+        if original["posa_return_expired"] or original["is_fully_returned"]:
+            frappe.throw("Original invoice needs review in web POS")
+        refundable = flt(original["posa_refundable_amount"])
+        if kind == "partial":
+            if len({row.item_code for row in source.items}) != len(source.items) or refundable <= 0:
+                frappe.throw("Use web POS for this return")
+            limits = {"refundable": refundable, "remaining": {row.get("item_code"): flt(row.get("qty")) for row in items}}
+            items = source.items
+        elif (refundable + 0.000001 < flt(total) or len(items) != len(source.items)
+              or any(flt(row.get("qty")) != flt(old.qty) for row, old in zip(items, source.items))):
             frappe.throw("Original invoice needs review in web POS")
     if not items or any(row.get("warehouse") != profile.warehouse for row in items):
         frappe.throw("Source warehouse mismatch", frappe.PermissionError)
     return {
-        "kind": kind, "name": name, "customer": source.customer, "currency": source.currency,
+        **limits, "kind": kind, "name": name, "customer": source.customer, "currency": source.currency,
         "total": flt(total), "user": frappe.session.user, "opening": opening,
         "items": [{k: row.get(k) for k in ("item_code", "qty", "uom", "rate", "so_detail")} for row in items],
     }

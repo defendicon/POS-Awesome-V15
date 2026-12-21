@@ -56,7 +56,11 @@ async function launch() {
 		callback({
 			cancel:
 				!request.url.startsWith("posa://app/") &&
-				!request.url.startsWith("data:"),
+				!request.url.startsWith("data:") &&
+				!(
+					request.resourceType === "webSocket" &&
+					request.url === "wss://localhost:8181/"
+				),
 		});
 	});
 	protocol.handle("posa", async (request) => {
@@ -70,7 +74,7 @@ async function launch() {
 					"Content-Type": type,
 					"X-Content-Type-Options": "nosniff",
 					"Content-Security-Policy":
-						"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+						"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src wss://localhost:8181; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 				},
 			});
 		} catch {

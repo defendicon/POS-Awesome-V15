@@ -40,6 +40,10 @@ BASE_FIELDS = [
 ]
 
 OPTIONAL_FIELDS = [
+    "condition",
+    "mixed_conditions",
+    "is_cumulative",
+    "coupon_code_based",
     "margin_type",
     "max_qty",
     "min_amt",
@@ -126,6 +130,12 @@ def _serialize_rows(rows):
         for rule in _serialize_rule(normalised, target_field, target_values):
             target_type, target_value = _target_descriptor(rule)
             data = dict(rule)
+            # Do not transfer server expressions or apply conditional discounts unconditionally.
+            if row.get("condition") or row.get("coupon_code_based"):
+                data["condition"] = True
+            for flag in ("mixed_conditions", "is_cumulative"):
+                if row.get(flag):
+                    data[flag] = 1
             data.update(
                 {
                     "key": f"{row.get('name')}::{target_type}::{target_value or ''}",
