@@ -148,6 +148,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 									"item::ABC",
 									{
 										item_code: "ABC",
+										item_group: "Soap",
 										item_name: "Synthetic soap",
 										stock_uom: "Box",
 										is_stock_item: 1,
@@ -344,16 +345,23 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByLabel("Cashier PIN").fill("2468");
 				await page.getByText("Unlock offline").click();
 			}
-			await page.getByText("Synthetic soap", { exact: true }).waitFor();
+			await page
+				.locator(".catalog")
+				.getByText("Synthetic soap", { exact: true })
+				.waitFor();
 			await page.getByLabel("Search items").fill("321");
 			await page
 				.getByRole("button", { name: "Search", exact: true })
 				.click();
-			await page.getByText("Synthetic soap", { exact: true }).waitFor();
+			await page
+				.locator(".catalog")
+				.getByText("Synthetic soap", { exact: true })
+				.waitFor();
 			await page.getByText("Customers 1").click();
-			await page.getByText("Sample customer").waitFor();
+			await page.getByRole("cell", { name: "Sample customer" }).waitFor();
 			await page.getByText("Prices 1").click();
 			await page
+				.locator(".catalog")
 				.getByRole("cell", { name: "123.45", exact: true })
 				.waitFor();
 			await page.getByText("Stock 1").click();
@@ -361,12 +369,64 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			if (phase === 1) {
 				await page.getByText("Items 1").click();
 				await page
+					.getByRole("button", { name: "Card", exact: true })
+					.click();
+				await page.getByTestId("pos-item-card-ABC").waitFor();
+				await page
+					.getByRole("button", { name: "List", exact: true })
+					.click();
+				await page
 					.getByRole("button", { name: "Add", exact: true })
 					.click();
 				await page.getByText("Total 123.45 PKR").waitFor();
+				await page.getByTestId("cart-row-ABC").waitFor();
+				await page
+					.getByLabel("Items Group")
+					.selectOption({ label: "Soap" });
+				await page
+					.locator(".catalog")
+					.getByText("Synthetic soap", { exact: true })
+					.waitFor();
+				await page.setViewportSize({ width: 390, height: 844 });
+				assert.ok(
+					await page.evaluate(
+						() =>
+							document.documentElement.scrollWidth <=
+							document.documentElement.clientWidth,
+					),
+				);
+				await page.setViewportSize({ width: 1024, height: 720 });
+				await page
+					.getByTestId("cart-row-ABC")
+					.getByLabel("Qty")
+					.fill("2");
+				assert.ok(
+					await page
+						.getByRole("button", { name: "PAY", exact: true })
+						.isDisabled(),
+				);
+				await page
+					.getByRole("button", { name: "Apply", exact: true })
+					.click();
+				await page.getByText("Total 246.9 PKR").waitFor();
+				await page
+					.getByTestId("cart-row-ABC")
+					.getByLabel("Qty")
+					.fill("1");
+				await page
+					.getByRole("button", { name: "Apply", exact: true })
+					.click();
+				await page.getByText("Total 123.45 PKR").waitFor();
+				await page.getByText("Save & Clear").click();
+				await page.getByText("Drafts · 1").waitFor();
 			}
 			if (phase === 2) {
+				await page.getByText("Drafts · 1").click();
+				await page.getByText("Resume draft").click();
 				await page.getByText("Total 123.45 PKR").waitFor();
+				await page
+					.getByRole("button", { name: "PAY", exact: true })
+					.click();
 				await page.getByLabel("Exact cash").fill("123.45");
 				await page.getByText("Save pending invoice").click();
 				await page.getByText(/Saved locally/).waitFor();
@@ -406,6 +466,9 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByRole("button", { name: "Add", exact: true })
 					.click();
 				await page.getByText("Total 123.45 PKR").waitFor();
+				await page
+					.getByRole("button", { name: "PAY", exact: true })
+					.click();
 				await page.getByLabel("Exact cash").fill("123.45");
 				await page.getByText("Save pending invoice").click();
 				await page.getByText(/Saved locally/).waitFor();

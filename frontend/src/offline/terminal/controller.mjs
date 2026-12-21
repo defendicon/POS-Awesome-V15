@@ -466,23 +466,34 @@ export function terminal({
 			}
 			if (action === "search") {
 				view(current);
-				const { resource, query } = data || {};
+				const { resource, query, offset = 0, group = "" } = data || {};
 				if (
 					!Object.hasOwn(labels, resource) ||
 					typeof query !== "string" ||
-					query.length > 140
+					query.length > 140 ||
+					!Number.isSafeInteger(offset) ||
+					offset < 0 ||
+					typeof group !== "string" ||
+					group.length > 250
 				)
 					throw Error("Invalid search.");
+				let skipped = 0;
 				const needle = normalize(query),
 					results = [];
 				for (
 					let index = 0;
-					index < meta.pages[resource] && results.length < 30;
+					index < meta.pages[resource] && results.length < 31;
 					index++
 				) {
 					stillCurrent(ticket);
 					const { rows } = await store.page(id, resource, index);
 					for (const row of rows) {
+						if (
+							resource === "items" &&
+							group &&
+							row.item_group !== group
+						)
+							continue;
 						if (
 							needle &&
 							!labels[resource].some(
@@ -494,19 +505,52 @@ export function terminal({
 							)
 						)
 							continue;
+						if (skipped++ < offset) continue;
 						const result = {};
 						for (const key of labels[resource])
 							if (["string", "number"].includes(typeof row[key]))
 								result[key] = String(row[key]).slice(0, 250);
 						results.push(result);
-						if (results.length === 30) break;
+						if (results.length === 31) break;
 					}
 				}
 				stillCurrent(ticket);
+				const more = results.length > 30;
+				if (more) results.pop();
+				let list, customerName, groups;
+				if (
+					resource === "items" &&
+					data.preview &&
+					access.token &&
+					results.length
+				) {
+					const check = () => {
+						stillCurrent(ticket);
+						view(current);
+					};
+					const preview = await checkout({
+						current,
+						access,
+						store,
+						command: {
+							op: "preview",
+							codes: results.map((r) => r.item_code),
+						},
+						check,
+						now,
+					});
+					check();
+					groups = preview.groups;
+					list = preview.list;
+					customerName = preview.customerName;
+					results.forEach((r, i) =>
+						Object.assign(r, preview.rows[i]),
+					);
+				}
 				const info = view(current);
 				await store.guard(id, { ...guard, last: now() });
 				stillCurrent(ticket);
-				return { info, results };
+				return { info, results, more, list, customerName, groups };
 			}
 			throw Error("Unsupported terminal operation.");
 		} catch (error) {

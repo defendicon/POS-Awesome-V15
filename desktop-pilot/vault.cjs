@@ -53,6 +53,19 @@ function vault(file, safeStorage) {
 				if (!Array.isArray(cart.lines))
 					throw Error("Invalid saved cart");
 				if (cart.lines.length) drafts++;
+				if (cart.parked !== undefined) {
+					if (
+						!Array.isArray(cart.parked) ||
+						cart.parked.some(
+							(d) =>
+								!d?.id ||
+								!Array.isArray(d.lines) ||
+								!d.lines.length,
+						)
+					)
+						throw Error("Invalid parked cart");
+					drafts += cart.parked.length;
+				}
 			}
 			const assignment = record ? await open("handover", record) : null;
 			return { pending, drafts, revision, assignment };

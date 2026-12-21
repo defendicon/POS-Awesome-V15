@@ -1,10 +1,24 @@
 # Windows offline POS rollout and recovery
 
-## Release decision for 0.6.0
+## Release decision for 0.7.0
 
 **Test site only.** This unsigned build can post real Sales Invoices. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 This release supports the [cash sale subset](evidence/offline-cash-sale.md) and [invoice recovery and printing](evidence/reconnect-print.md). The handover procedure here supersedes their activation instructions. Do not use this pilot for cards, credit, refunds, advanced promotions, batches, serials, complex taxes, foreign currencies or supervisor overrides. Windows uses the system print dialog. Complete opening and closing in the web POS.
+
+## Windows sales screen
+
+Use the same Windows account for upgrades. Close the app and back up its complete data folder before installing. The server revision used by 0.6.0 already supplies the required checkout data. This UI update adds no server migration. Never downgrade with parked drafts. A 0.6.0 client cannot count or preserve them.
+
+After preparation, lock the terminal and unlock with a cashier PIN. If the **Billing is disabled** banner appears, check the opening and complete the online handover below. Automatic sync and activation are separate. Do not resume the browser till during a Windows sale.
+
+1. Choose **Customer Details**, search and select a customer. Use **Items** to search by code, barcode or name, filter by group, switch between List and Card and page through the prepared catalog.
+2. Rates preview a single stock unit at the customer's effective price list. A dash indicates that a quote is unavailable. Select an item for details. Enter a whole quantity and add the item. Review the actual quote in the cart. Apply one line edit at a time. **Reload cart** discards unapplied edits.
+3. **Save & Clear** parks the current sale in the encrypted cashier record. **Drafts** resumes it only into an empty cart for that cashier and opening. A parked draft does not reserve stock. Review prices and availability again on resume. **Cancel Sale** requires confirmation and discards only the active unpaid cart.
+4. Choose **PAY**, verify the net, tax and total, select an eligible cash account and enter exact cash. **Save pending invoice** queues the sale. When automatic sync is enabled the app can submit it immediately. Use the pending and submitted lists for receipts, reconciliation and reprints.
+5. Check all cashiers' drafts before release. The device cart count includes parked drafts. Never clear the data folder to reset a count.
+
+The Windows workspace uses the web item table, cards, invoice rows and payment summary. The web POS still handles opening and closing, returns and exchanges, sales orders, advanced payment and promotional flows, QZ Tray and reporting. Keep unsupported transactions on an authorized web opening. The Windows payment flow uses Sales Invoice and the system print dialog.
 
 ## Before enrollment
 

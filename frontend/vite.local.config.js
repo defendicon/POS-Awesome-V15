@@ -11,6 +11,15 @@ export default defineConfig({
 	plugins: [
 		vue(),
 		{
+			name: "local-icon-fonts",
+			enforce: "pre",
+			transform(source, id) {
+				// The offline protocol only serves exact manifest paths. Vite hashes these fonts.
+				if (id.replaceAll("\\", "/").endsWith("/@mdi/font/css/materialdesignicons.css"))
+					return source.replace(/(materialdesignicons-webfont\.\w+)\?[^)"']+/g, "$1");
+			},
+		},
+		{
 			name: "local-asset-list",
 			async buildStart() {
 				await bundleCheckout({

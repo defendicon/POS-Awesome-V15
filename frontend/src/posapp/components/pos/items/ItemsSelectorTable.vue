@@ -26,7 +26,7 @@
 				<ColumnOrderHeader :column="slotProps.column" :get-sort-icon="slotProps.getSortIcon" />
 			</template>
 			<template #header.row-reorder="{ column }"><ColumnResizeHandle :column-key="column.key" :width="column.width" :label="__('Row controls')" /></template>
-			<template #item.row-reorder="{ item }"><RowReorderHandle :row-key="String(item.item_code)" :label="item.item_name || item.item_code" /></template>
+			<template #item.row-reorder="{ item }"><slot name="row-control" :item="item"><RowReorderHandle :row-key="String(item.item_code)" :label="item.item_name || item.item_code" /></slot></template>
 			<template v-if="multiSelect" v-slot:item.item-select="{ item }">
 				<v-checkbox-btn
 					:model-value="isItemSelected(item)"
@@ -38,7 +38,8 @@
 				<v-checkbox-btn :model-value="allSelected" @click.stop="emit('select-all', !allSelected)" />
 			</template>
 			<template v-slot:item.rate="{ item }">
-				<div v-if="context !== 'purchase'">
+				<slot v-if="$slots.rate" name="rate" :item="item" />
+                <div v-else-if="context !== 'purchase'">
 					<div class="text-primary rate-cell-primary">
 						<div>
 							{{
@@ -123,7 +124,8 @@
 				</div>
 			</template>
 			<template v-slot:item.actual_qty="{ item }">
-				<span class="golden--text" :class="{ 'negative-number': isNegative(item.actual_qty) }">
+				<slot v-if="$slots.stock" name="stock" :item="item" />
+                <span v-else class="golden--text" :class="{ 'negative-number': isNegative(item.actual_qty) }">
 					{{ formatActualQty(item.actual_qty) }}
 				</span>
 			</template>

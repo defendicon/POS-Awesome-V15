@@ -17,6 +17,15 @@ const enabled = (x: unknown) => Number(x) === 1;
 const sum = (rows: Row[], key: string) =>
 	rows.reduce((total, r) => total + r[key], 0);
 
+function availableStock(
+	catalog: Row,
+	code: string,
+	reserved: Map<string, number>,
+) {
+	const bin = catalog.stock.find((b: Row) => b.item_code === code);
+	return Number(bin?.actual_qty ?? 0) - (reserved.get(code) || 0);
+}
+
 export function quote(
 	meta: Row,
 	catalog: Row,
@@ -124,9 +133,7 @@ export function quote(
 		if (!enabled(item.is_stock_item) && Number(item.is_stock_item) !== 0)
 			throw Error("Checkout: Missing stock policy.");
 		if (enabled(item.is_stock_item)) {
-			const bin = catalog.stock.find((b: Row) => b.item_code === code);
-			available =
-				Number(bin?.actual_qty ?? 0) - (reserved.get(code) || 0);
+			available = availableStock(catalog, code, reserved);
 			requireSale(
 				Number.isFinite(available) &&
 					!shouldBlockSaleForStock({
@@ -386,12 +393,32 @@ export async function checkout({
 	const submitted = history.filter((s: Row) => s.status === "submitted");
 	if (command.op === "history") return { pending, submitted };
 	const { op, code } = command;
-	if (op !== "read")
+	const preview = op === "preview";
+	if (preview)
+		requireSale(
+			Array.isArray(command.codes) &&
+				command.codes.length <= 30 &&
+				command.codes.every((x: unknown) => typeof x === "string"),
+			"Invalid preview.",
+		);
+	if (op !== "read" && !preview)
 		requireSale(
 			command.revision === revision,
 			"Cart changed. Reload before retrying.",
 		);
+	// Keep parked carts in the same sealed cashier/opening record. A payment
+	// replaces only the current cart in the same transaction as the outbox insert.
+	const { parked = [], ...active } = register.cart || {
+		customer: p.customer || "",
+		lines: [],
+	};
+	const cart: Row = active;
 	const commit = async (draft: Row | null, request?: string, sale?: Row) => {
+		if (parked.length && (!request || sale))
+			draft = {
+				...(draft || { customer: p.customer || "", lines: [] }),
+				parked,
+			};
 		await register.change(draft, request, sale, check);
 		return { saved: sale ? request : undefined };
 	};
@@ -408,7 +435,35 @@ export async function checkout({
 			typeof code === "string" && code.length > 0,
 			"Invalid item.",
 		);
-	const cart = register.cart || { customer: p.customer || "", lines: [] };
+	if (op === "park") {
+		requireSale(
+			cart.id && cart.lines.length && cart.id === command.id,
+			"Reload the active sale.",
+		);
+		parked.push({ ...cart, saved: now() });
+		return commit(null);
+	}
+	if (op === "resumeDraft") {
+		requireSale(
+			!cart.lines.length,
+			"Save or cancel the current cart first.",
+		);
+		const index = parked.findIndex((d: Row) => d.id === command.id);
+		requireSale(index >= 0, "Draft no longer available.");
+		const [draft] = parked.splice(index, 1);
+		return commit({
+			customer: draft.customer,
+			lines: draft.lines,
+			id: draft.id,
+		});
+	}
+	if (op === "clearCart") {
+		requireSale(
+			cart.id && cart.id === command.id,
+			"Reload the active sale.",
+		);
+		return commit(null);
+	}
 	if (op === "customer") {
 		requireSale(
 			typeof command.customer === "string" && command.customer.length > 0,
@@ -417,8 +472,13 @@ export async function checkout({
 		cart.customer = command.customer;
 	} else if (op === "add") {
 		const existing = cart.lines.find((r: Row) => r.code === code);
-		if (existing) existing.qty++;
-		else cart.lines.push({ code, qty: 1, discount: 0 });
+		const qty = command.qty ?? 1;
+		requireSale(
+			Number.isSafeInteger(qty) && qty > 0,
+			"Use a positive whole quantity.",
+		);
+		if (existing) existing.qty += qty;
+		else cart.lines.push({ code, qty, discount: 0 });
 	} else if (op === "remove")
 		cart.lines = cart.lines.filter((r: Row) => r.code !== code);
 	else if (op === "edit") {
@@ -429,11 +489,19 @@ export async function checkout({
 			discount: Number(command.discount),
 			uom: command.uom,
 		});
-	} else requireSale(["read", "pay"].includes(op), "Unknown action.");
-	if (cart.lines.length && !cart.id) cart.id = generateClientRequestId("inv");
+	} else
+		requireSale(["read", "pay", "preview"].includes(op), "Unknown action.");
+	if (!preview && cart.lines.length && !cart.id)
+		cart.id = generateClientRequestId("inv");
 	if (!cart.lines.length) delete cart.id;
 	if (op === "remove") return commit(cart);
 	const summary = {
+		drafts: parked.map((d: Row) => ({
+			id: d.id,
+			customer: d.customer,
+			count: d.lines.length,
+			saved: d.saved,
+		})),
 		revision,
 		id: cart.id,
 		generation: id,
@@ -442,7 +510,7 @@ export async function checkout({
 		customer: cart.customer,
 		lines: cart.lines,
 	};
-	if (!cart.lines.length) {
+	if (!preview && !cart.lines.length) {
 		requireSale(op !== "pay", "Empty cart.");
 		return op === "read" ? summary : commit(cart);
 	}
@@ -457,7 +525,10 @@ export async function checkout({
 				(reserved.get(r.item_code) || 0) + r.stock_qty,
 			);
 	const catalog: Row = {};
-	const codes = new Set(cart.lines.map((r: Row) => r.code));
+	const groups = new Set<string>();
+	const codes = new Set<string>(
+		preview ? command.codes : cart.lines.map((r: Row) => r.code),
+	);
 	for (const resource of [
 		"items",
 		"customers",
@@ -470,7 +541,14 @@ export async function checkout({
 		for (let i = 0; i < meta.pages[resource]; i++) {
 			check();
 			const page = await store.page(id, resource, i);
-			for (const row of page.rows)
+			for (const row of page.rows) {
+				if (
+					preview &&
+					resource === "items" &&
+					typeof row.item_group === "string" &&
+					row.item_group
+				)
+					groups.add(row.item_group);
 				if (
 					resource === "customers"
 						? row.name === cart.customer
@@ -479,10 +557,53 @@ export async function checkout({
 							codes.has(row.item_code)
 				)
 					rows.push(row);
+			}
 		}
 		catalog[resource] = rows;
 	}
 	check();
+	if (preview) {
+		// Quote one stock unit with the same customer, reservation and profile rules as Add.
+		const instant = new Date(now());
+		const customer = catalog.customers.find(
+			(c: Row) => c.name === cart.customer,
+		);
+		return {
+			list: customer?.default_price_list || p.selling_price_list,
+			customerName: customer?.customer_name,
+			groups: [...groups].sort(),
+			rows: command.codes.map((code: string) => {
+				const item = catalog.items.find(
+					(r: Row) => r.item_code === code,
+				);
+				const actual_qty = enabled(item?.is_stock_item)
+					? availableStock(catalog, code, reserved)
+					: undefined;
+				try {
+					const { items } = quote(
+						meta,
+						catalog,
+						{
+							customer: cart.customer,
+							lines: [{ code, qty: 1, discount: 0 }],
+						},
+						reserved,
+						instant,
+					);
+					return { rate: items[0].rate, actual_qty };
+				} catch (error) {
+					if (
+						!(
+							error instanceof Error &&
+							error.message.startsWith("Checkout:")
+						)
+					)
+						throw error;
+					return { blocked: error.message, actual_qty };
+				}
+			}),
+		};
+	}
 	let result;
 	try {
 		result = quote(meta, catalog, cart, reserved, new Date(now()));

@@ -7,6 +7,7 @@ describe("shared offline UI", () => {
 			"platform/LocalPilot.vue",
 			"platform/TerminalPanel.vue",
 			"platform/CashSale.vue",
+			"platform/PosCatalog.vue",
 			"offline/terminal/checkout.ts",
 			"offline/terminal/replay.ts",
 			"offline/terminal/handover.mjs",

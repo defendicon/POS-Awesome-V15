@@ -92,6 +92,22 @@ const currency = (code: string) => code;
 </template>
 
 <style scoped>
+.pilot:has(.register) {
+	max-width: none;
+	margin: 0;
+	padding: 0;
+}
+.pilot:has(.register) > header,
+.pilot:has(.register) > footer,
+.pilot:has(.register) > article > :not(.register) {
+	display: none;
+}
+.pilot:has(.register) > article {
+	border: 0;
+	margin: 0;
+	padding: 0;
+}
+
 .pilot {
 	max-width: 860px;
 	margin: clamp(18px, 4vh, 64px) auto;

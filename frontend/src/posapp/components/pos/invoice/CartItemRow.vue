@@ -17,7 +17,7 @@
 			<!-- Item Name Column -->
 			<component :is="presentation === 'retail' ? 'div' : 'td'" v-if="column.key === 'item_name'" v-bind="getCellAttrs('item_name', 'text-start')">
 				<div class="posa-cart-item-row__item-cell">
-					<RowReorderHandle v-if="presentation !== 'retail'" :row-key="String(item.posa_row_id)" :label="item.item_name || item.item_code" />
+					<RowReorderHandle v-if="presentation !== 'retail' && !$slots.controls" :row-key="String(item.posa_row_id)" :label="item.item_name || item.item_code" />
 					<span class="posa-cart-item-row__item-name" :title="item.item_name">{{ item.item_name }}</span>
 					<v-chip v-if="item._missingPriceListRate" color="error" size="x-small" class="ml-1">
 						{{ __("Missing rate") }}
@@ -445,6 +445,7 @@
 			</component>
 		</template>
 
+		<slot name="controls" />
 	</component>
 </template>
 
@@ -461,6 +462,7 @@ defineOptions({
 });
 
 const props = defineProps({
+	controlsKey: String,
 	presentation: { type: String, default: "classic" },
 	item: {
 		type: Object,
@@ -545,6 +547,7 @@ const uomSelect = ref(null);
 
 const memoDeps = computed(() => {
 	return [
+		props.controlsKey,
 		props.item.qty,
 		props.item.rate,
 		props.item._missingPriceListRate,

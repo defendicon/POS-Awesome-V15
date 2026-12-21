@@ -1,0 +1,359 @@
+<script setup lang="ts">
+import { ref, onMounted } from "vue";
+import type { TerminalHost, Prepared } from "./terminalHost";
+import ItemsSelectorTable from "../posapp/components/pos/items/ItemsSelectorTable.vue";
+import ItemCard from "../posapp/components/pos/items/ItemCard.vue";
+const props = defineProps<{ host: TerminalHost; info: Prepared; enabled?: boolean; busy?: boolean }>();
+const emit = defineEmits<{
+	lock: [];
+	select: [action: Record<string, unknown>];
+	pricing: [list: string, name: string];
+}>();
+const sections = { items: "Items", customers: "Customers", prices: "Prices", stock: "Stock" };
+type Resource = keyof typeof sections;
+const fields: Record<Resource, [string, string][]> = {
+	items: [
+		["item_code", "Code"],
+		["item_name", "Item"],
+		["stock_uom", "UOM"],
+	],
+	customers: [
+		["name", "ID"],
+		["customer_name", "Customer"],
+		["default_price_list", "Price list"],
+	],
+	prices: [
+		["item_code", "Item"],
+		["price_list", "Price list"],
+		["price_list_rate", "Rate"],
+		["currency", "Currency"],
+		["uom", "UOM"],
+		["customer", "Customer"],
+		["valid_from", "From"],
+		["valid_upto", "To"],
+	],
+	stock: [
+		["item_code", "Item"],
+		["warehouse", "Warehouse"],
+		["actual_qty", "Quantity"],
+	],
+};
+
+const active = ref<Resource>("items"),
+	query = ref(""),
+	offset = ref(0),
+	more = ref(false),
+	cards = ref(false),
+	qty = ref(1);
+const group = ref(""),
+	groups = ref<string[]>([]);
+const records = ref<Record<string, any>[]>([]),
+	error = ref(""),
+	loading = ref(false);
+const headers = [
+	{ key: "item_name", title: "Name" },
+	{ key: "item_code", title: "Code" },
+	{ key: "rate", title: "Rate" },
+	{ key: "actual_qty", title: "Available QTY" },
+	{ key: "stock_uom", title: "UOM" },
+];
+const number = (v: number) => String(v);
+const format = {
+	formatCurrency: number,
+	formatNumber: number,
+	ratePrecision: () => 2,
+	currencySymbol: (v: string) => v,
+	getItemRateInfo: () => null,
+	showRateInfo: false,
+};
+let ticket = 0;
+async function search(page = 0) {
+	const id = ++ticket;
+	loading.value = true;
+	error.value = "";
+	records.value = [];
+	offset.value = page;
+	more.value = false;
+	try {
+		const { value, error: failure } = await props.host.request("search", {
+			resource: active.value,
+			query: query.value,
+			offset: page,
+			preview: props.info.billing,
+			group: group.value,
+		});
+		if (id !== ticket) return;
+		if (failure || !value) throw Error(failure || "Catalog unavailable.");
+		const data = value as {
+			results: Record<string, any>[];
+			more: boolean;
+			list?: string;
+			customerName?: string;
+			groups?: string[];
+		};
+		records.value = data.results;
+		if (data.groups) groups.value = data.groups;
+		more.value = data.more;
+		if (data.list) emit("pricing", data.list, data.customerName || "");
+	} catch (e) {
+		if (id !== ticket) return;
+		error.value = String(e);
+		if (/expired|locked|access denied|fresh sync|clock/i.test(error.value)) emit("lock");
+	} finally {
+		if (id === ticket) loading.value = false;
+	}
+}
+function show(resource: Resource) {
+	active.value = resource;
+	query.value = "";
+	group.value = "";
+	void search();
+}
+function add(row: Record<string, any>) {
+	if (!props.enabled || props.busy || loading.value) return;
+	if (row.blocked) {
+		error.value = row.blocked;
+		return;
+	}
+	if (!Number.isSafeInteger(qty.value) || qty.value < 1) {
+		error.value = "Use a positive whole quantity.";
+		return;
+	}
+	error.value = "";
+	emit("select", { op: "add", code: row.item_code, qty: qty.value });
+	qty.value = 1;
+}
+onMounted(() => {
+	cards.value = props.info.billing && window.innerWidth < 540;
+	void search();
+});
+defineExpose({ show, refresh: () => search(offset.value) });
+</script>
+<template>
+	<section class="catalog">
+		<nav>
+			<button
+				v-for="(title, id) in sections"
+				:key="id"
+				:aria-pressed="active === id"
+				@click="show(id)"
+			>
+				{{ title }} {{ info.counts[id]?.toLocaleString() }}
+			</button>
+		</nav>
+		<form @submit.prevent="search()">
+			<input
+				v-model="query"
+				:aria-label="'Search ' + sections[active].toLowerCase()"
+				:placeholder="
+					active === 'items'
+						? 'Search name, item code or barcode'
+						: 'Search ' + sections[active].toLowerCase()
+				"
+				maxlength="140"
+				type="search"
+			/>
+			<label v-if="active === 'items' && enabled"
+				>QTY <input v-model.number="qty" type="number" min="1" max="999999"
+			/></label>
+			<button type="submit">Search</button>
+		</form>
+		<p v-if="error" role="alert">{{ error }}</p>
+		<div class="results">
+			<p v-if="loading" role="status">Searching…</p>
+			<p v-else-if="!records.length">No records found.</p>
+			<template v-else-if="active === 'items' && info.billing">
+				<div v-if="cards" class="cards">
+					<div v-for="r in records" :key="r.item_code" :inert="!enabled || busy">
+						<ItemCard
+							v-bind="format"
+							variant="retail"
+							:item="r"
+							:pos-profile="info"
+							:format-currency="() => r.rate ?? '—'"
+							@click="add(r)"
+						/>
+						<small>{{ r.item_code }} · {{ r.stock_uom }}</small>
+					</div>
+				</div>
+				<ItemsSelectorTable
+					v-else
+					v-bind="format"
+					:headers="headers"
+					:displayed-items="records"
+					:pos-profile="info"
+					:preference-user="info.cashier"
+					:is-negative="(v: number) => v < 0"
+					@row-click="(_event: any, data: any) => add(data.item)"
+				>
+					<template #row-control="{ item }: any"
+						><button :disabled="!enabled || busy" @click.stop="add(item)">
+							Add
+						</button></template
+					>
+					<template #rate="{ item }: any"
+						><span :title="item.blocked">{{ item.rate ?? "—" }}</span></template
+					>
+					<template #stock="{ item }: any">{{ item.actual_qty ?? "—" }}</template>
+				</ItemsSelectorTable>
+			</template>
+			<table v-else>
+				<thead>
+					<tr>
+						<th v-if="enabled && active === 'customers'">Cart</th>
+						<th v-for="[key, title] in fields[active]" :key="key">{{ title }}</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr v-for="(row, i) in records" :key="i">
+						<td v-if="enabled && active === 'customers'">
+							<button
+								:disabled="busy"
+								@click="emit('select', { op: 'customer', customer: row.name })"
+							>
+								Select
+							</button>
+						</td>
+						<td v-for="[key] in fields[active]" :key="key">{{ row[key] ?? "—" }}</td>
+					</tr>
+				</tbody>
+			</table>
+		</div>
+		<nav>
+			<template v-if="active === 'items' && info.billing"
+				><button :aria-pressed="!cards" @click="cards = false">List</button
+				><button :aria-pressed="cards" @click="cards = true">Card</button></template
+			>
+			<select
+				v-if="active === 'items' && groups.length"
+				v-model="group"
+				aria-label="Items Group"
+				@change="search()"
+			>
+				<option value="">All groups</option>
+				<option v-for="g in groups" :key="g">{{ g }}</option>
+			</select>
+			<span style="flex: 1"></span
+			><button :disabled="!offset || loading" @click="search(offset - 30)">Previous</button>
+			<span>{{ records.length ? offset + 1 : 0 }}–{{ offset + records.length }}</span>
+			<button :disabled="!more || loading" @click="search(offset + 30)">Next</button>
+		</nav>
+	</section>
+</template>
+<style scoped>
+.catalog {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: 12px;
+	height: 100%;
+	min-height: 320px;
+}
+.results {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+}
+.results :deep(.v-data-table),
+.results :deep(.v-table__wrapper) {
+	height: 100% !important;
+	max-height: 100% !important;
+}
+.results :deep(.v-table td),
+.results :deep(.v-table th) {
+	padding: 6px;
+	font-size: 13px;
+}
+nav,
+form,
+label {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	font-size: 13px;
+}
+select {
+	max-width: 135px;
+	appearance: auto;
+	color: inherit;
+}
+input,
+button {
+	border: 1px solid #83949b66;
+	border-radius: 8px;
+	padding: 9px;
+	color: inherit;
+	font: inherit;
+}
+button {
+	cursor: pointer;
+	font-weight: 600;
+}
+button[aria-pressed="true"],
+form button,
+.results button {
+	background: #14695c;
+	color: white;
+}
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+input[type="search"] {
+	flex: 1;
+	min-width: 120px;
+}
+input[type="number"] {
+	width: 70px;
+}
+table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 14px;
+	text-align: start;
+}
+th,
+td {
+	padding: 10px;
+	text-align: start;
+	border-bottom: 1px solid #85939555;
+}
+.cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+	gap: 10px;
+}
+.cards > div {
+	padding: 10px;
+	border: 1px solid #81929860;
+	border-radius: 12px;
+}
+.cards :deep(.retail-card) {
+	margin: 0;
+	border: 0;
+	padding: 4px;
+}
+.cards :deep(.retail-card__meta) {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	color: rgb(var(--v-theme-primary));
+}
+@media (max-width: 540px) {
+	.results :deep(.v-table td),
+	.results :deep(.v-table th) {
+		font-size: 12px;
+		padding: 3px;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	nav,
+	form {
+		gap: 4px;
+	}
+	button {
+		padding: 7px;
+	}
+}
+</style>

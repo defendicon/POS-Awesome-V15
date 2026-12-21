@@ -2,6 +2,100 @@ import { describe, it, expect } from "vitest";
 import { checkout } from "../src/offline/terminal/checkout";
 import { fixture } from "./fixtures/terminalSale";
 describe("cash sale", () => {
+	it("previews SQLite stock units at the customer rate without editing the open cart", async () => {
+		const { meta, catalog, cart, date } = fixture();
+		meta.pages = Object.fromEntries(
+			Object.keys(catalog).map((k) => [k, 1]),
+		);
+		const preview = (codes: string[]) =>
+			checkout({
+				current: { id: "g", meta },
+				access: { user: "U", token: "grant" },
+				store: {
+					register: () => ({
+						cart,
+						sales: [
+							{
+								own: false,
+								reservations: [
+									{ item_code: "01", stock_qty: 2 },
+								],
+							},
+						],
+						revision: 1,
+					}),
+					page: (_: any, k: string) => ({ rows: catalog[k] }),
+				},
+				command: { op: "preview", codes },
+				check: () => {},
+				now: () => date.getTime(),
+			});
+		const before = JSON.stringify(cart);
+		const result = await preview(["01", "missing"]);
+		expect(result.list).toBe("Retail");
+		expect(result.rows[0]).toEqual({ rate: 20, actual_qty: 7 });
+		expect(result.rows[1].blocked).toMatch(/unavailable/);
+		expect(JSON.stringify(cart)).toBe(before);
+		await expect(preview(Array(31).fill("01"))).rejects.toThrow(
+			/Invalid preview/,
+		);
+	});
+
+	it("keeps a parked draft through another sale and rejects stale or conflicting restores", async () => {
+		const { meta, catalog, cart, date } = fixture();
+		meta.pages = Object.fromEntries(
+			Object.keys(catalog).map((k) => [k, 1]),
+		);
+		meta.profile.customer = "C";
+		let current: any = cart,
+			revision = 1;
+		const run = (command: any) =>
+			checkout({
+				current: { id: "g", meta },
+				access: { user: "U", token: "grant" },
+				store: {
+					register: () => ({
+						cart: structuredClone(current),
+						sales: [],
+						revision,
+						change: (next: any) => {
+							current = next;
+							revision++;
+						},
+					}),
+					page: (_: any, k: string) => ({ rows: catalog[k] }),
+				},
+				command: { revision, ...command },
+				check: () => {},
+				now: () => date.getTime(),
+			});
+		await run({ op: "park", id: "one" });
+		expect(current.lines).toEqual([]);
+		await run({ op: "add", code: "01", qty: 2 });
+		await expect(run({ op: "resumeDraft", id: "one" })).rejects.toThrow(
+			/current cart/,
+		);
+		const sale = await run({ op: "read" });
+		expect(sale.items[0].qty).toBe(2);
+		expect(sale.id).not.toBe("one");
+		await run({
+			op: "pay",
+			date: sale.date,
+			id: sale.id,
+			generation: "g",
+			total: sale.total,
+			paid: sale.total,
+			mode: "Till",
+		});
+		expect(current.parked[0].id).toBe("one");
+		await expect(
+			run({ op: "resumeDraft", revision: 1, id: "one" }),
+		).rejects.toThrow(/Cart changed/);
+		await run({ op: "resumeDraft", id: "one" });
+		expect(current).toEqual(cart);
+		await run({ op: "clearCart", id: "one" });
+		expect(current).toBeNull();
+	});
 	it("uses the shared line rule and blocks stacking or locked items", () => {
 		const { run, catalog, cart } = fixture();
 		catalog.rules.push({
