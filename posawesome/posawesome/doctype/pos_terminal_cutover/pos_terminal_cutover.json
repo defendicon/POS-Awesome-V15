@@ -1,0 +1,77 @@
+{
+ "doctype": "DocType",
+ "name": "POS Terminal Cutover",
+ "module": "POSAwesome",
+ "autoname": "field:opening",
+ "engine": "InnoDB",
+ "creation": "2026-12-21 10:00:00",
+ "modified": "2026-12-21 10:00:00",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "field_order": [
+  "opening",
+  "terminal_user",
+  "pos_profile",
+  "state",
+  "marker",
+  "terminal",
+  "preflight"
+ ],
+ "fields": [
+  {
+   "fieldname": "opening",
+   "fieldtype": "Data",
+   "label": "Opening",
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "terminal_user",
+   "fieldtype": "Data",
+   "label": "Terminal User",
+   "unique": 0,
+   "read_only": 1
+  },
+  {
+   "fieldname": "pos_profile",
+   "fieldtype": "Data",
+   "label": "Pos Profile",
+   "unique": 0,
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Data",
+   "label": "State",
+   "unique": 0,
+   "read_only": 1
+  },
+  {
+   "fieldname": "marker",
+   "fieldtype": "Data",
+   "label": "Marker",
+   "unique": 0,
+   "read_only": 1
+  },
+  {
+   "fieldname": "terminal",
+   "fieldtype": "Data",
+   "label": "Terminal",
+   "unique": 0,
+   "read_only": 1
+  },
+  {
+   "fieldname": "preflight",
+   "fieldtype": "Long Text",
+   "label": "Preflight",
+   "unique": 0,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}

@@ -170,7 +170,7 @@ const props = defineProps({
 
 defineEmits(["show-paid-amount", "show-diff-payment", "show-paid-change", "update-credit-change"]);
 
-const frappe = window.frappe;
+const frappe = window.frappe ?? { _: (label) => label };
 
 const invoiceTotal = computed(() =>
 	Math.abs(Number(props.invoice_doc?.rounded_total || props.invoice_doc?.grand_total || 0)),

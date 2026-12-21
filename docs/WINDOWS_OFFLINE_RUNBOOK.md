@@ -1,0 +1,46 @@
+# Windows offline POS rollout and recovery
+
+## Release decision for 0.6.0
+
+**Test site only.** This unsigned build can post real Sales Invoices. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
+
+This release supports the [cash sale subset](evidence/offline-cash-sale.md) and [invoice recovery and printing](evidence/reconnect-print.md). The handover procedure here supersedes their activation instructions. Do not use this pilot for cards, credit, refunds, advanced promotions, batches, serials, complex taxes, foreign currencies or supervisor overrides. Windows uses the system print dialog. Complete opening and closing in the web POS.
+
+## Before enrollment
+
+1. Back up the ERP test site. Deploy this revision of both the backend and web frontend. Run the normal bench migration on the test site to install POS Terminal Cutover, rebuild POS Awesome assets and restart the services. Confirm the site has the invoice submission ledger, working cashier PIN grants and HTTPS. Never test against live credentials.
+2. Use the original till, browser profile and authenticated site with an open shift. A new till also needs its first opening in the web POS. Finish all exchanges, invoices, payments, cash movements, customer writes and pending sync. Review uncertain requests and drafts by request ID. Resolve every saved cart and submission journal in its original runtime, including other users and tabs. Cancel only verified unsent training entries.
+3. For an existing Windows pilot, preserve the entire original Windows user data folder while the application is closed. Resolve pending work in its original opening before changing sites or profiles. The new version opens existing sales in recovery mode until activated. Avoid creating pending work in both runtimes.
+4. Compare the site, company, profile, opening, warehouse, customer list, currency, price list, taxes and cash account. Compare a sample sale, discounts, UOM, stock, payment totals and a printed receipt on a test till. Verify scanner, keyboard, printer, screen scale and language. No browser database, cookies, PIN grants, passwords or preferences are imported. Reapply any display preferences manually. An inaccessible former installation requires recovery before transfer.
+
+## Move one opening to Windows
+
+1. Close other POS tabs and copies, including remote shells on other machines. Same-origin Web Locks can detect cooperating tabs only. A disconnected legacy application can still accumulate unsent work. Keep it shut. The server checks the writer for invoices linked to this opening.
+2. On the original web till open **Safe Refresh**. The normal refresh remains available. When all counts are zero choose **Transfer to Windows** and **Pause and hand over**. Safe Refresh runs again, flushes writes and examines recovery data. Do not clear the cache. The web till saves a pause marker and requests a server reservation. Keep the original browser profile available. If a request is interrupted, check ownership online before continuing.
+3. Within 15 minutes, sign into the Windows app as the same terminal user and confirm the displayed scope and counts. Select **Activate Windows billing after preparation** and choose **Prepare this profile**. Activation requires fresh online preparation and verified local backup. Without activation the app still supports catalog access and recovery. If the reservation expired, check and resume on the web till and run preflight again.
+4. Lock, then unlock using the prepared cashier PIN. Confirm the recovery-only warning is gone. Review existing pending sales before enabling automatic sync. Sign in to enable delivery for that unlocked session. Submit a disposable test sale offline, restart, reconnect and verify exactly one ERP invoice, expected ledger and stock effects and the official print format. Compare cash and closing totals before any wider rollout.
+5. The assignment belongs to one opening. **Release it before closing that shift.** Do not bypass the close guard or start another opening while unresolved work exists.
+
+## Stop or roll back
+
+- Before activation, **Check and resume web till** cancels a ready reservation. If Windows reports an interrupted activation, retry with the same installation. Do not activate a second machine.
+- After activation, stop entering sales. Resolve device-wide carts and pending invoices, including other cashiers. Check server invoice names, receipts, stock and payments. Use **Verify and back up** while unlocked. A pending or uncertain submission blocks release. Never delete the database, clear old queues or downgrade to make a count disappear.
+- Lock Windows, sign in online again to the original opening, check the counts, select **Stop Windows billing** and **Release opening**. The app verifies a new backup and disables selling locally before it asks ERPNext to release the writer. Retry interrupted release from the same installation. When confirmed, choose **Check and resume web till** in the original profile. Verify the original till before closing or switching.
+- If offline, if a grant expires, or if storage cannot be read, preserve all files and use a compatible recovery build. A server administrator must reconcile any lost terminal separately. There is no forced takeover or automatic deletion.
+
+## Backups, upgrade and device loss
+
+The current Windows user data folder is normally `%APPDATA%\POS Offline Pilot`. Preserve the entire folder including terminal.sqlite, WAL/SHM files, handover metadata, backups and operating-system key material. The diagnostic pilot.sqlite is separate. The first schema-1 upgrade makes a verified terminal.sqlite.v1 before migrating to schema 2. Earlier 0.5.0 readers reject schema 2. A missing or damaged database with surviving evidence blocks startup. Keep interrupted backup files for investigation.
+
+**Verify and back up** creates a consistent terminal.sqlite.backup using SQLite, checks integrity and compares record counts. It replaces the previous local backup only after verification. Encrypted payloads depend on the original Windows user and machine. This local copy is not disaster recovery. Never run a restored copy as a second writer. Never restore an earlier queue over a newer one.
+
+Before rollout agree a maximum loss window, encrypted off-device copy schedule, retention and named restore operators. Test recovery with the actual Windows identity and keys. Stop writes for each upgrade, reconcile and archive the latest state, verify the signed installer and backup, install without removing user data, then smoke test and resume. The installer is configured to retain user data. Test uninstall and reinstall on a clean VM first. After final reconciliation and release, follow the organization's retention and secure device removal procedure. The only unsynced copy lost with a physical disk cannot be reconstructed by ERPNext.
+
+## Release gates
+
+- Install locked dependencies in the repository, frontend and desktop-pilot. Use Node 24. Run web build, lint, tests and artifact verification. Run `npm run build:pilot`, `npm run windows:verify` and `npm run test:sqlite-packaged` for local validation. For distribution configure the authorized signing identity in protected CI and use `npm run windows:release`. It requires code signing and valid Authenticode status on the executable and installer. Do not distribute the unsigned pilot.
+- Test clean Windows installation, upgrade from a real previous version, uninstall retention, disk exhaustion, power interruption, backup recovery, cold boot without network, printer failures and scanner latency. Set POS_PILOT_EXE to the installed executable and run `npm run test:installed-pos`. Automated tests use temporary storage and fixture sites.
+- On disposable Frappe v15 and v16 benches run site migration, app tests and the authenticated multi-terminal Playwright scenario. Compare web, remote Electron and native invoice fields at ERP precision, payment ledger, taxes, printed totals, inventory and closing report. Test conflicting tills and simultaneous reconnect. Run one full non-production shift and obtain operational approval before a supervised live trial.
+- Shared logic has a simulated mobile host test. Physical Android/iOS SQLite, lifecycle, touch and printer checks remain separate release gates.
+
+See [file map and local verification](evidence/windows-cutover.md).

@@ -1,0 +1,102 @@
+import importlib.util
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+
+def deny(*args):
+    raise PermissionError()
+
+
+class TestCutover(unittest.TestCase):
+    def setUp(self):
+        self.frappe = types.SimpleNamespace(
+            throw=deny, PermissionError=PermissionError,
+            whitelist=lambda **kwargs: lambda fn: fn,
+            session=types.SimpleNamespace(user="t"), flags=types.SimpleNamespace(),
+            db=types.SimpleNamespace(exists=lambda *args: True),
+        )
+        spec = importlib.util.spec_from_file_location("cutover", Path(__file__).with_name("terminal_cutover.py"))
+        self.api = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"frappe": self.frappe}):
+            spec.loader.exec_module(self.api)
+        self.key = "k" * 36
+        self.report = dict.fromkeys(self.api.ZERO, 0)
+        self.report["hasCart"] = False
+
+    def test_fresh_report_required(self):
+        transition = self.api.transition
+        self.assertEqual(transition(None, "freeze", "", self.report), "Ready")
+        for field in self.report:
+            with self.assertRaises(PermissionError):
+                transition(None, "freeze", "", {**self.report, field: 1})
+        for value in (None, {}, {"hasCart": False}):
+            with self.assertRaises(PermissionError):
+                transition(None, "freeze", "", value)
+
+    def test_api_sequence_and_expired_preflight(self):
+        from unittest.mock import Mock
+
+        class Row(dict):
+            __getattr__ = dict.get
+
+        shift = Row(name="OPEN", user="t", pos_profile="Shop", status="Open", docstatus=1)
+        row = Row()
+        self.api._context = lambda: shift
+        self.api._read = lambda *_: row or None
+        self.frappe.db.get_value = lambda table, *_args, **_kw: shift if table == "POS Opening Shift" else 0
+        self.frappe.db.set_value = lambda table, opening, fields: row.update(fields)
+        self.frappe.get_doc = lambda fields: types.SimpleNamespace(insert=lambda **kwargs: row.update(fields))
+        elapsed = Mock(return_value=901)
+        utils = types.SimpleNamespace(now_datetime=lambda: 1, time_diff_in_seconds=elapsed)
+        with patch.dict(sys.modules, {"frappe.utils": utils}):
+            frozen = self.api.change("freeze", "OPEN", report=self.report)
+            self.assertEqual(frozen["state"], "Ready")
+            with self.assertRaises(PermissionError):
+                self.api.change("activate", "OPEN", frozen["marker"], self.key)
+            elapsed.return_value = 10
+            result = self.api.change("activate", "OPEN", frozen["marker"], self.key)
+            self.assertEqual(result["state"], "Native")
+            self.assertNotIn("terminal", result)
+            self.assertNotEqual(row.terminal, self.key)
+            result = self.api.change("release", "OPEN", frozen["marker"], self.key)
+            self.assertEqual(result["state"], "Web")
+            shift.status = "Closed"
+            with self.assertRaises(PermissionError):
+                self.api.change("freeze", "OPEN", report=self.report)
+
+    def test_one_writer_and_idempotent_recovery(self):
+        transition = self.api.transition
+        ready = {"state": "Ready"}
+        native = {"state": "Native", "terminal": self.api._device_id(self.key)}
+        self.assertEqual(transition(ready, "activate", self.key, None), "Native")
+        self.assertEqual(transition(native, "activate", self.key, None), "Native")
+        for action in ("activate", "release", "freeze", "cancel"):
+            with self.assertRaises(PermissionError):
+                transition(native, action, "other" * 8, self.report)
+        self.assertEqual(transition(native, "release", self.key, None), "Web")
+        self.assertEqual(transition(ready, "cancel", "", None), "Web")
+
+    def test_submission_and_closing_obey_ownership(self):
+        doc = dict(posa_pos_opening_shift="S", pos_opening_shift="S", pos_profile="P")
+        row = types.SimpleNamespace(state="Native", terminal_user="t", pos_profile="P",
+                                    terminal=self.api._device_id(self.key))
+        self.api._read = lambda *_: row
+        with self.assertRaises(PermissionError):
+            self.api.check_writer(doc)
+        with self.assertRaises(PermissionError):
+            self.api.require_web_opening(doc)
+        self.frappe.flags.pos_writer = self.key
+        self.api.check_writer(doc)
+        self.frappe.session.user = "another"
+        with self.assertRaises(PermissionError):
+            self.api.check_writer(doc)
+        row.state = "Web"
+        self.api.check_writer(doc)
+        self.api.require_web_opening(doc)
+
+
+if __name__ == "__main__":
+    unittest.main()

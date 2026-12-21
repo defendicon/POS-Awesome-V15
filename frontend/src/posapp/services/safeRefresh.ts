@@ -1,3 +1,4 @@
+import { webQueries } from "../../offline/storage/webQueries";
 export const SAFE_REFRESH_REQUEST = "posa:request-safe-refresh";
 export const SAFE_REFRESH_PREPARE = "posa:prepare-safe-refresh";
 export interface RefreshPreparation {
@@ -52,9 +53,9 @@ export async function prepareSafeRefresh(isBusy: () => boolean) {
 	await ensureOfflineQueueReady();
 	await flushPersistQueue();
 	const [writes, outbox, syncStates, pendingInvoices] = await Promise.all([
-		db.table("write_queue").toArray(),
-		db.table("invoice_outbox").toArray(),
-		db.table("sync_state").toArray(),
+		webQueries(db).list("write_queue"),
+		webQueries(db).list("invoice_outbox"),
+		webQueries(db).list("sync_state"),
 		getPendingInvoiceRecoveryCount(),
 	]);
 	const activeLease = (row: any) => {

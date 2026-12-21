@@ -1,3 +1,4 @@
+import { browserRecovery } from "../../../../offline/storage/browserRecovery";
 import { watch, nextTick } from "vue";
 import { ensureInvoiceClientRequestId } from "../../../../offline/idempotency";
 import {
@@ -60,7 +61,7 @@ export function startCartRecovery(context: any) {
 		return Boolean(
 			queued ||
 				outbox ||
-				localStorage.getItem(
+				browserRecovery.device.getItem(
 					`posa_invoice_intent_${encodeURIComponent(id)}`,
 				),
 		);
@@ -135,11 +136,11 @@ export function startCartRecovery(context: any) {
 			saveCartRecovery(
 				next,
 				record.invoice,
-				localStorage,
-				sessionStorage,
+				browserRecovery.device,
+				browserRecovery.tab,
 				true,
 			);
-			localStorage.removeItem(key);
+			browserRecovery.device.removeItem(key);
 			context.cartRecoveryError = "";
 			context.cartRecoveryMessage = recoveredMessage;
 			await nextTick();
@@ -190,8 +191,8 @@ export function startCartRecovery(context: any) {
 			saveCartRecovery(
 				active,
 				doc,
-				localStorage,
-				sessionStorage,
+				browserRecovery.device,
+				browserRecovery.tab,
 				Boolean(releaseOwnership),
 			);
 			context.cartRecoveryError = "";
@@ -243,9 +244,9 @@ export function startCartRecovery(context: any) {
 						getCartRecoveryKey(next),
 					);
 					if (!release) {
-						// Duplicating a tab can clone sessionStorage. Give the new tab
+						// Duplicating a tab can clone browserRecovery.tab. Give the new tab
 						// its own slot instead of overwriting the original live cart.
-						sessionStorage.setItem(
+						browserRecovery.tab.setItem(
 							"posa_cart_tab_id",
 							crypto.randomUUID(),
 						);

@@ -98,6 +98,20 @@ class TestOfflineSyncBootstrap(unittest.TestCase):
         _install_stubs()
         cls.module = _load_module()
 
+    def test_checkout_metadata_is_opt_in(self):
+        from unittest.mock import patch
+
+        utils = types.SimpleNamespace(get_system_timezone=lambda: "Asia/Karachi")
+        db = types.SimpleNamespace(get_single_value=lambda *args: "2")
+        with patch.dict(sys.modules, {"frappe.utils": utils}), patch.object(self.module.frappe, "db", db, create=True):
+            response = self.module.sync_bootstrap_config(pos_profile="POS-TEST", include_checkout="1")
+            checkout = response["changes"][0]["data"]["checkout"]
+            self.assertEqual(checkout["timezone"], "Asia/Karachi")
+            self.assertEqual(checkout["precision"], 2)
+            self.assertEqual(checkout["taxes"], [])
+            regular = self.module.sync_bootstrap_config(pos_profile="POS-TEST")
+            self.assertNotIn("checkout", regular["changes"][0]["data"])
+
     def test_sync_bootstrap_config_returns_bootstrap_and_price_list_meta_changes(self):
         response = self.module.sync_bootstrap_config(
             pos_profile="POS-TEST",

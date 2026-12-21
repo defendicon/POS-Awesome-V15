@@ -1,4 +1,4 @@
-import { createApp } from "vue";
+import { createPosApp } from "./mountPos";
 // @ts-ignore
 import vuetify from "./plugins/vuetify";
 import "@mdi/font/css/materialdesignicons.css";
@@ -259,7 +259,7 @@ class PosAppController {
 	async initializeApp() {
 		const phase = startStartupPhase("frappe.vue_app_mount");
 		// Vuetify instance is now imported from plugins/vuetify.ts
-		this.app = createApp(App);
+		this.app = createPosApp(App);
 		const { router, history } = createPosAppRouter();
 		this.router = router;
 		this.routerHistory = history;

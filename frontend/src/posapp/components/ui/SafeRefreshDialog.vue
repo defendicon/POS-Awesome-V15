@@ -7,7 +7,14 @@
 				<v-alert v-if="navigationNotice" type="info" variant="tonal" role="status">{{
 					navigationNotice
 				}}</v-alert>
-				<div v-if="summary">
+				<p v-if="paused">
+					{{
+						__(
+							"Web till paused for Windows. Keep this opening open. Resume only after Windows releases it.",
+						)
+					}}
+				</p>
+				<div v-if="summary && !paused">
 					<p>
 						{{
 							summary.hasCart
@@ -34,8 +41,36 @@
 						}}
 					</p>
 				</div>
+				<details
+					v-if="
+						!paused &&
+						summary &&
+						!request.action &&
+						!request.update &&
+						!summary.hasCart &&
+						!summary.pendingInvoices &&
+						!summary.pendingOtherWrites &&
+						!summary.savedCarts &&
+						!summary.submissionIntents
+					"
+				>
+					<summary>{{ __("Transfer to Windows") }}</summary>
+					<p>
+						{{
+							__(
+								"Close other POS windows. This pauses this web till until Windows releases the opening.",
+							)
+						}}
+					</p>
+					<v-btn :disabled="running || checking" @click="handover">{{
+						__("Pause and hand over")
+					}}</v-btn>
+				</details>
 			</v-card-text>
-			<v-card-actions>
+			<v-card-actions v-if="paused">
+				<v-btn :disabled="running" @click="handover">{{ __("Check and resume web till") }}</v-btn>
+			</v-card-actions>
+			<v-card-actions v-else>
 				<v-btn :disabled="running" @click="cancel">{{ __("Cancel") }}</v-btn>
 				<v-btn
 					:loading="checking || running"
@@ -64,6 +99,33 @@ import {
 	prepareSafeRefresh,
 	type RefreshRequest,
 } from "../../services/safeRefresh";
+import { observeTill, stopped, freezeTill, resumeTill } from "../../services/terminalHandover";
+const paused = ref(false);
+let untrack: (() => void) | undefined;
+function inspectPause() {
+	try {
+		if (stopped()) {
+			paused.value = true;
+			visible.value = true;
+		}
+	} catch {
+		error.value = "Browser storage unavailable. Windows transfer disabled.";
+	}
+}
+async function handover() {
+	if (running.value || checking.value) return;
+	running.value = true;
+	error.value = "";
+	try {
+		if (paused.value) await resumeTill();
+		else navigationNotice.value = "Ready for Windows: " + (await freezeTill(busy));
+	} catch (e) {
+		error.value = String(e);
+	} finally {
+		inspectPause();
+		running.value = false;
+	}
+}
 const __ = window.__ || ((text: string) => text);
 const ui = useUIStore(),
 	update = useUpdateStore();
@@ -176,11 +238,14 @@ watch(
 	},
 );
 onMounted(() => {
+	untrack = observeTill(inspectPause);
+	inspectPause();
 	window.addEventListener(SAFE_REFRESH_REQUEST, open);
 	window.addEventListener("pagehide", onPageHide);
 	window.addEventListener("keydown", shortcut, true);
 });
 onUnmounted(() => {
+	untrack?.();
 	generation++;
 	clearTimeout(navigationTimer);
 	window.removeEventListener(SAFE_REFRESH_REQUEST, open);

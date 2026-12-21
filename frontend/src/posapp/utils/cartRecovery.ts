@@ -1,3 +1,4 @@
+import { browserRecovery } from "../../offline/storage/browserRecovery";
 export interface CartRecoveryScope {
 	user: string;
 	cashier: string;
@@ -46,7 +47,7 @@ export const cartScopeIsComplete = (scope: CartRecoveryScope) =>
 
 export function getCartRecoveryKey(
 	scope: CartRecoveryScope,
-	storage: Storage = sessionStorage,
+	storage: Storage = browserRecovery.tab,
 ) {
 	let tab = storage.getItem("posa_cart_tab_id");
 	if (!tab) {
@@ -59,8 +60,8 @@ export function getCartRecoveryKey(
 export function saveCartRecovery(
 	scope: CartRecoveryScope,
 	invoice: Record<string, any>,
-	storage: Storage = localStorage,
-	tabStorage: Storage = sessionStorage,
+	storage: Storage = browserRecovery.device,
+	tabStorage: Storage = browserRecovery.tab,
 	restartRecoverable = false,
 ) {
 	if (!cartScopeIsComplete(scope)) return;
@@ -85,8 +86,8 @@ export function saveCartRecovery(
 
 export function readCartRecovery(
 	scope: CartRecoveryScope,
-	storage: Storage = localStorage,
-	tabStorage: Storage = sessionStorage,
+	storage: Storage = browserRecovery.device,
+	tabStorage: Storage = browserRecovery.tab,
 ): CartRecoverySnapshot | null {
 	if (!cartScopeIsComplete(scope)) return null;
 	return readCartRecoveryAtKey(
@@ -99,7 +100,7 @@ export function readCartRecovery(
 export function readCartRecoveryAtKey(
 	scope: CartRecoveryScope,
 	key: string,
-	storage: Storage = localStorage,
+	storage: Storage = browserRecovery.device,
 ): CartRecoverySnapshot | null {
 	if (
 		!cartScopeIsComplete(scope) ||
@@ -161,8 +162,8 @@ export async function listRestartCartRecoveries(scope: CartRecoveryScope) {
 		(await navigator.locks.query()).held?.map((lock) => lock.name),
 	);
 	const prefix = PREFIX + encodeURIComponent(scopeKey(scope)) + ":";
-	for (let i = 0; i < localStorage.length; i++) {
-		const key = localStorage.key(i);
+	for (let i = 0; i < browserRecovery.device.length; i++) {
+		const key = browserRecovery.device.key(i);
 		if (!key?.startsWith(prefix) || held.has(lockName(key))) continue;
 		try {
 			const record = readCartRecoveryAtKey(scope, key);
@@ -192,5 +193,5 @@ export async function listRestartCartRecoveries(scope: CartRecoveryScope) {
 }
 
 export function clearCartRecovery(scope: CartRecoveryScope) {
-	localStorage.removeItem(getCartRecoveryKey(scope));
+	browserRecovery.device.removeItem(getCartRecoveryKey(scope));
 }

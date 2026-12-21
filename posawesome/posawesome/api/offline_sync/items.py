@@ -1,5 +1,3 @@
-import json
-
 import frappe
 
 from posawesome.posawesome.api.items import get_delta_items, get_items
@@ -8,6 +6,7 @@ from posawesome.posawesome.api.offline_sync.common import (
     _max_timestamp,
     _normalize_timestamp,
     _resolve_profile,
+    _serialize_profile,
 )
 from posawesome.posawesome.api.utils import (
     expand_item_groups,
@@ -92,6 +91,7 @@ def sync_items(
     offset=None,
     limit=200,
     schema_version=None,
+    include_checkout=False,
 ):
     if schema_version and schema_version != SYNC_SCHEMA_VERSION:
         return _build_response(full_resync_required=True)
@@ -102,7 +102,7 @@ def sync_items(
 
     resolved_limit = _coerce_limit(limit)
     fetch_limit = resolved_limit + 1
-    serialized_profile = json.dumps(profile)
+    serialized_profile = _serialize_profile(profile)
     effective_price_list = price_list or profile.get("selling_price_list")
 
     if watermark:
@@ -137,6 +137,17 @@ def sync_items(
 
     has_more = len(rows) > resolved_limit
     rows = rows[:resolved_limit]
+    if rows and include_checkout in (1, "1", True):
+        codes = [row.get("item_code") for row in rows if row.get("item_code")]
+        filters = {"parenttype": "Item", "parent": ["in", codes]}
+        units = {}
+        for unit in frappe.get_all("UOM Conversion Detail", filters=filters, fields=["parent", "uom", "conversion_factor"]):
+            units.setdefault(unit.parent, []).append({"uom": unit.uom, "conversion_factor": unit.conversion_factor})
+        taxed = set(frappe.get_all("Item Tax", filters=filters, pluck="parent"))
+        rows = [
+            {**row, "item_uoms": units.get(row.get("item_code"), []), "has_item_taxes": row.get("item_code") in taxed}
+            for row in rows
+        ]
 
     changes = [
         {

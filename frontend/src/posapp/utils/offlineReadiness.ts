@@ -1,3 +1,4 @@
+import { agePolicy } from "../../offline/terminal/access.mjs";
 import {
 	validateBootstrapSnapshot,
 	type BootstrapSnapshot,
@@ -12,11 +13,7 @@ export function evaluateOfflineReadiness(
 	now = Date.now(),
 	extraResources: string[][] = [],
 ) {
-	const maxHours =
-		Number(profile?.posa_offline_cache_max_age_hours) > 0
-			? Number(profile.posa_offline_cache_max_age_hours)
-			: 24;
-	const strict = profile?.posa_offline_stale_cache_action === "Block";
+	const {maxHours, strict} = agePolicy(profile);
 	const validation = validateBootstrapSnapshot(snapshot, {
 		profileName: profile?.name,
 		profileModified: profile?.modified || null,

@@ -123,17 +123,8 @@ export function setStockCacheReady(ready: boolean) {
 	});
 }
 
-export function getInvoiceStockQuantity(item: AnyRecord): number {
-	const quantity = Number(
-		item.stock_qty ??
-			Number(item.qty || 0) * Number(item.conversion_factor || 1),
-	);
-	if (!Number.isFinite(quantity))
-		throw new Error(
-			"Invalid stock quantity for " + (item.item_code || "item"),
-		);
-	return quantity;
-}
+export { getInvoiceStockQuantity } from "./stockQuantity";
+import { getInvoiceStockQuantity } from "./stockQuantity";
 
 export function updateLocalStock(items: AnyRecord[]) {
 	try {

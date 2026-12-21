@@ -1,4 +1,5 @@
 import importlib.util
+from datetime import datetime
 import pathlib
 import sys
 import types
@@ -36,7 +37,7 @@ def _install_stubs():
             "company": "Test Co",
             "warehouse": "Stores - TC",
             "selling_price_list": "Retail",
-            "modified": "2026-04-09T10:05:00",
+            "modified": datetime(2026, 4, 9, 10, 5),
         }
     )
 
@@ -190,6 +191,22 @@ class TestOfflineSyncItems(unittest.TestCase):
         self.assertEqual(response["schema_version"], self.module.SYNC_SCHEMA_VERSION)
         self.assertIn("next_watermark", response)
         self.assertIn("has_more", response)
+
+    def test_native_page_adds_uoms_and_flags_item_tax(self):
+        from unittest.mock import patch
+
+        def children(doctype, **kwargs):
+            if doctype == "Item Tax":
+                return ["ITEM-003"]
+            if doctype == "UOM Conversion Detail":
+                return [types.SimpleNamespace(parent="ITEM-003", uom="Box", conversion_factor=6)]
+            return []
+
+        with patch.object(self.module.frappe, "get_all", children):
+            page = self.module.sync_items(pos_profile="POS-TEST", start_after="ITEM-002", include_checkout=1)
+            item = page["changes"][0]["data"]
+            self.assertEqual(item["item_uoms"], [{"uom": "Box", "conversion_factor": 6}])
+            self.assertTrue(item["has_item_taxes"])
 
     def test_sync_items_accepts_an_initial_item_code_cursor(self):
         response = self.module.sync_items(

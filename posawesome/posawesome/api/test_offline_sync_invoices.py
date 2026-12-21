@@ -95,6 +95,37 @@ class TestOfflineSyncInvoices(unittest.TestCase):
         _install_stubs()
         cls.module = _load_module()
 
+    def test_terminal_lookup_respects_opening_and_ledger_before_declaring_missing(self):
+        from unittest.mock import patch, Mock
+
+        creation = sys.modules["posawesome.posawesome.api.invoice_processing.creation"]
+        auth = Mock(return_value={"company": "C", "name": "P"})
+        opening = Mock()
+        ledger = Mock(return_value=None)
+        find = Mock(return_value=None)
+        sessions = types.SimpleNamespace(get_csrf_token=lambda: "token")
+        with patch.dict(sys.modules, {"frappe.sessions": sessions,
+                                       "posawesome.posawesome.api.invoice_processing": types.SimpleNamespace(creation=creation)}), patch.multiple(
+            creation, create=True, _resolve_authorized_invoice_profile=auth,
+            _resolve_current_invoice_opening_shift=opening, _get_submission_ledger=ledger,
+            _assert_submission_ledger_scope=Mock(), find_invoice_by_client_request_id=find
+        ), patch.multiple(self.module.frappe, create=True, PermissionError=PermissionError,
+                          session=types.SimpleNamespace(user="terminal")):
+            def lookup():
+                return self.module.terminal_invoice_status("id", "C", "P", "open")
+
+            self.assertTrue(lookup()["missing"])
+            opening.assert_called_once_with(auth.return_value, "open")
+            self.assertEqual(find.call_args.kwargs["permission_type"], "read")
+            ledger.return_value = {"state": "RECEIVED"}
+            self.assertFalse(lookup()["missing"])
+            find.return_value = {"doctype": "Sales Invoice", "name": "S1", "docstatus": 1,
+                                 "posa_client_request_id": "id", "posa_pos_opening_shift": "open"}
+            self.assertEqual(lookup()["invoice"]["name"], "S1")
+            find.return_value["posa_pos_opening_shift"] = "different"
+            with self.assertRaises(Exception):
+                lookup()
+
     def test_submit_invoice_outbox_entry_returns_acknowledgement(self):
         response = self.module.submit_invoice_outbox_entry(
             client_request_id="outbox-fixed-001",

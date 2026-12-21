@@ -1,0 +1,139 @@
+const { BrowserWindow, session } = require("electron");
+const { createHash } = require("node:crypto");
+const { siteOrigin, transport } = require("./transport.cjs");
+
+async function login(parent, input) {
+	const site = siteOrigin(input);
+	const id = createHash("sha256").update(site).digest("hex");
+	const partition = session.fromPartition("persist:pos-erp-" + id, {
+		cache: false,
+	});
+	await partition.clearStorageData();
+	partition.setPermissionRequestHandler((_wc, _permission, callback) =>
+		callback(false),
+	);
+	partition.setPermissionCheckHandler(() => false);
+	partition.webRequest.onBeforeRequest((request, callback) => {
+		const url = new URL(request.url);
+		callback({
+			cancel:
+				url.origin !== site &&
+				!["data:", "blob:"].includes(url.protocol),
+		});
+	});
+	const call = transport(site, (url, opts) => partition.fetch(url, opts));
+	const win = new BrowserWindow({
+		parent,
+		modal: true,
+		width: 840,
+		height: 760,
+		autoHideMenuBar: true,
+		webPreferences: {
+			session: partition,
+			sandbox: true,
+			contextIsolation: true,
+			nodeIntegration: false,
+		},
+	});
+	win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+	win.webContents.on("will-navigate", (event, url) => {
+		if (new URL(url).origin !== site) event.preventDefault();
+	});
+	const previews = new Set();
+	async function official({ erp, printFormat, letterHead }) {
+		const url = new URL("/printview", site);
+		url.searchParams.set("doctype", "Sales Invoice");
+		url.searchParams.set("name", erp);
+		if (printFormat) url.searchParams.set("format", printFormat);
+		if (letterHead) url.searchParams.set("letterhead", letterHead);
+		const preview = new BrowserWindow({
+			parent,
+			show: false,
+			webPreferences: {
+				session: partition,
+				sandbox: true,
+				nodeIntegration: false,
+				contextIsolation: true,
+			},
+		});
+		previews.add(preview);
+		preview.once("closed", () => previews.delete(preview));
+		preview.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+		preview.webContents.on("will-navigate", (e) => e.preventDefault());
+		try {
+			await preview.loadURL(url.href);
+			const loaded = new URL(preview.webContents.getURL());
+			if (
+				loaded.origin !== site ||
+				loaded.pathname !== "/printview" ||
+				loaded.searchParams.get("name") !== erp
+			)
+				throw Error("Sign in again to print.");
+			preview.show();
+			preview.webContents.print({ silent: false }, (ok, reason) => {
+				if (!ok) console.warn("Official print incomplete", reason);
+			});
+		} catch (error) {
+			if (!preview.isDestroyed()) preview.destroy();
+			throw error;
+		}
+	}
+	const clear = async () => {
+		for (const preview of previews) preview.destroy();
+		await partition.clearStorageData();
+		await partition.clearCache();
+		await partition.closeAllConnections();
+	};
+	try {
+		await new Promise((resolve, reject) => {
+			let finished = false,
+				checking = false;
+			function end(error) {
+				if (finished) return;
+				finished = true;
+				clearInterval(timer);
+				clearTimeout(timeout);
+				if (!win.isDestroyed()) win.destroy();
+				if (error) reject(error);
+				else resolve();
+			}
+			const timer = setInterval(async () => {
+				if (finished || checking) return;
+				checking = true;
+				try {
+					const cookies = await partition.cookies.get({
+						url: site,
+						name: "sid",
+					});
+					if (
+						cookies.some((c) => c.value && c.value !== "Guest") &&
+						(await call("user"))
+					)
+						end();
+				} catch (error) {
+					if (!finished) end(error);
+				} finally {
+					checking = false;
+				}
+			}, 1250);
+			const timeout = setTimeout(
+				() => end(Error("Login timed out.")),
+				300000,
+			);
+			win.once("closed", () => end(Error("Login cancelled.")));
+			win.loadURL(site + "/login").catch((error) => {
+				if (error.code !== "ERR_ABORTED")
+					end(
+						Error(
+							"Cannot open the ERPNext login page. Check the address and HTTPS certificate.",
+						),
+					);
+			});
+		});
+		return { site, call, clear, official };
+	} catch (error) {
+		await clear();
+		throw error;
+	}
+}
+module.exports = { login };

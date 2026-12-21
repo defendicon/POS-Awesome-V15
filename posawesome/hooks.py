@@ -124,6 +124,12 @@ doc_events = {
         "on_update": "posawesome.posawesome.api.item_processing.alternates.clear_alternate_item_caches",
         "on_trash": "posawesome.posawesome.api.item_processing.alternates.clear_alternate_item_caches",
     },
+    "POS Closing Shift": {
+        "before_submit": "posawesome.posawesome.api.terminal_cutover.require_web_opening",
+    },
+    "POS Opening Shift": {
+        "before_cancel": "posawesome.posawesome.api.terminal_cutover.require_web_opening",
+    },
     "Sales Invoice": {
         "validate": "posawesome.posawesome.api.invoice.validate",
         "before_save": "posawesome.posawesome.api.payment_currency.preserve_multi_currency_payment_amounts",

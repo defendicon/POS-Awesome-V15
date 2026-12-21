@@ -37,6 +37,10 @@
  * elsewhere in the layer. It attempts a non-destructive reopen and enters
  * degraded mode when recovery would otherwise require deleting user data.
  */
+import { webCache } from "./storage/web";
+import { webQueries } from "./storage/webQueries";
+import { browserRecovery, hasDeviceStorage } from "./storage/browserRecovery";
+import { createCache } from "./storage/cache";
 import Dexie from "dexie/dist/dexie.mjs";
 import {
 	finishStartupPhase,
@@ -398,12 +402,6 @@ export const memory: AnyRecord = {
 	...MEMORY_DEFAULTS,
 };
 
-const memoryMutationVersions = new Map<string, number>();
-
-function markMemoryKeyChanged(key: string) {
-	memoryMutationVersions.set(key, (memoryMutationVersions.get(key) || 0) + 1);
-}
-
 function cloneDefaultValue<T>(value: T): T {
 	if (value === null || typeof value !== "object") {
 		return value;
@@ -417,7 +415,7 @@ function cloneDefaultValue<T>(value: T): T {
 }
 
 function resetMemoryKey(key: string) {
-	markMemoryKeyChanged(key);
+	cacheStorage.changed(key);
 	if (Object.prototype.hasOwnProperty.call(MEMORY_DEFAULTS, key)) {
 		memory[key] = cloneDefaultValue(MEMORY_DEFAULTS[key]);
 		return;
@@ -515,10 +513,7 @@ type PersistWorkerBatch = {
 
 export const PERSIST_WORKER_TIMEOUT_MS = 10_000;
 export const PERSIST_WORKER_READY_TIMEOUT_MS = 30_000;
-const pendingPersistEntries = new Map<string, unknown>();
 const inFlightWorkerBatches = new Map<number, PersistWorkerBatch>();
-const activePersistOperations = new Set<Promise<void>>();
-let persistFlushScheduled = false;
 let nextPersistBatchId = 1;
 let persistWorkerHealthy = Boolean(persistWorker);
 let directPersistChain: Promise<void> = Promise.resolve();
@@ -526,6 +521,10 @@ let persistWorkerReadyPromise: Promise<void> | null = null;
 let resolvePersistWorkerReady: (() => void) | null = null;
 let rejectPersistWorkerReady: ((_error: unknown) => void) | null = null;
 let persistWorkerReadyTimeout: ReturnType<typeof setTimeout> | null = null;
+
+const cacheStorage = createCache(
+	webCache(db, tableForKey, dispatchPersistBatch, () => directPersistChain),
+);
 
 export async function hydrateMemoryKeys(
 	keys: readonly string[],
@@ -542,78 +541,17 @@ export async function hydrateMemoryKeys(
 		return;
 	}
 
-	const mutationVersions = new Map(
-		uniqueKeys.map((key) => [key, memoryMutationVersions.get(key) || 0]),
-	);
-	const primaryGroups = new Map<string, string[]>();
-	for (const key of uniqueKeys) {
-		const tableName = tableForKey(key);
-		if (tableName === "keyval") {
-			continue;
-		}
-		const tableKeys = primaryGroups.get(tableName) || [];
-		tableKeys.push(key);
-		primaryGroups.set(tableName, tableKeys);
-	}
-
-	const primaryRecords = new Map<string, PersistedValueRecord>();
-	const legacyRecords = new Map<string, PersistedValueRecord>();
-	await Promise.all([
-		...Array.from(primaryGroups.entries()).map(
-			async ([tableName, tableKeys]) => {
-				const rows = (await db
-					.table(tableName)
-					.bulkGet(tableKeys)) as PersistedValueRecord[];
-				tableKeys.forEach((key, index) => {
-					primaryRecords.set(key, rows[index]);
-				});
-			},
-		),
-		(async () => {
-			// One keyval read covers both keys owned by keyval and legacy fallback
-			// rows left behind before KEY_TABLE_MAP routed them elsewhere.
-			const rows = (await db
-				.table("keyval")
-				.bulkGet(uniqueKeys)) as PersistedValueRecord[];
-			uniqueKeys.forEach((key, index) => {
-				legacyRecords.set(key, rows[index]);
-			});
-		})(),
-	]);
-
-	for (const key of uniqueKeys) {
-		if (
-			(memoryMutationVersions.get(key) || 0) !== mutationVersions.get(key)
-		) {
-			continue;
-		}
-
-		const primary =
-			tableForKey(key) === "keyval"
-				? legacyRecords.get(key)
-				: primaryRecords.get(key);
-		const legacy = legacyRecords.get(key);
-		const stored =
-			primary?.value !== undefined
-				? primary
-				: legacy?.value !== undefined
-					? legacy
-					: readLocalStorageValue(key);
-
-		if (stored?.value !== undefined) {
-			memory[key] = stored.value;
-		}
-	}
+	await cacheStorage.hydrate(memory, uniqueKeys, key => readLocalStorageValue(key)?.value);
 	finishStartupPhase(phase, "ok", {
 		hydratedKeys: uniqueKeys.length,
-		tables: Array.from(primaryGroups.keys()),
+		tables: Array.from(new Set(uniqueKeys.map(tableForKey))),
 	});
 }
 
 async function initializeMemoryKeys(keys: readonly string[]) {
 	const phase = startStartupPhase("indexeddb.open_and_hydrate", {
 		keys: keys.length,
-		requestedVersion: 17,
+		requestedVersion: 18,
 	});
 	try {
 		await db.open();
@@ -786,15 +724,6 @@ function queueDirectPersist(entries: PersistEntry[]) {
 		persistEntriesDirectly(entries),
 	);
 	directPersistChain = operation.catch(() => undefined);
-	return operation;
-}
-
-function trackPersistOperation(operation: Promise<void>) {
-	activePersistOperations.add(operation);
-	void operation.then(
-		() => activePersistOperations.delete(operation),
-		() => activePersistOperations.delete(operation),
-	);
 	return operation;
 }
 
@@ -999,42 +928,8 @@ function dispatchPersistBatch(entries: PersistEntry[]) {
 	return operation;
 }
 
-function drainPendingPersistEntries() {
-	const entries = Array.from(pendingPersistEntries, ([key, value]) => ({
-		key,
-		value,
-	}));
-	pendingPersistEntries.clear();
-	return entries;
-}
-
-function flushPendingPersistBatch() {
-	persistFlushScheduled = false;
-	const entries = drainPendingPersistEntries();
-	if (!entries.length) {
-		return Promise.resolve();
-	}
-	return trackPersistOperation(dispatchPersistBatch(entries));
-}
-
-function schedulePersistFlush() {
-	if (persistFlushScheduled) {
-		return;
-	}
-	persistFlushScheduled = true;
-	queueMicrotask(() => {
-		void flushPendingPersistBatch().catch((error) => {
-			console.error("Failed to persist offline batch", error);
-		});
-	});
-}
-
-export async function flushPersistQueue() {
-	await flushPendingPersistBatch();
-	while (activePersistOperations.size) {
-		await Promise.all(Array.from(activePersistOperations));
-	}
-	await directPersistChain;
+export function flushPersistQueue() {
+	return cacheStorage.flush();
 }
 
 export async function safeBulkDelete(
@@ -1266,8 +1161,9 @@ export function scheduleIdleOfflinePruning() {
 }
 
 export function persist(key: string, value: unknown = memory[key]) {
-	markMemoryKeyChanged(key);
-	if (!shouldPersistToIndexedDb(key) && !shouldPersistToLocalStorage(key)) {
+	const indexed = shouldPersistToIndexedDb(key);
+	if (!indexed) cacheStorage.changed(key);
+	if (!indexed && !shouldPersistToLocalStorage(key)) {
 		if (typeof localStorage !== "undefined") {
 			localStorage.removeItem(`posa_${key}`);
 		}
@@ -1275,9 +1171,8 @@ export function persist(key: string, value: unknown = memory[key]) {
 	}
 
 	writeLocalStorageMirror(key, value);
-	if (shouldPersistToIndexedDb(key)) {
-		pendingPersistEntries.set(key, value);
-		schedulePersistFlush();
+	if (indexed) {
+		cacheStorage.enqueue(key, value);
 	}
 }
 
@@ -1328,7 +1223,7 @@ export function toggleManualOffline() {
 
 /** Device-wide journals also protect carts from other cashier/profile sessions. */
 export function getLocalRecoveryJournalCounts() {
-	const keys = typeof localStorage === "undefined" ? [] : Object.keys(localStorage);
+	const keys = hasDeviceStorage() ? Object.keys(browserRecovery.device) : [];
 	return {
 		savedCarts: keys.filter((key) => key.startsWith("posa_cart_recovery_v1:")).length,
 		submissionIntents: keys.filter((key) => key.startsWith("posa_invoice_intent_")).length,
@@ -1345,11 +1240,12 @@ export async function assertOfflineDataCanBeCleared() {
 		throw new Error(
 			"The active cashier cart could not be saved. Cache clearing was cancelled.",
 		);
-	if (!db.isOpen()) await db.open();
+	const queries = webQueries(db);
+	await queries.ready();
 	const [writes, outbox, legacy] = await Promise.all([
-		db.table("write_queue").toArray(),
-		db.table("invoice_outbox").toArray(),
-		db.table("queue").toArray(),
+		queries.list("write_queue"),
+		queries.list("invoice_outbox"),
+		queries.list("queue"),
 	]);
 	const pending =
 		writes.some((row) => row.status !== "synced") ||

@@ -1,0 +1,48 @@
+export type TerminalAction =
+	| "connect"
+	| "sync"
+	| "official"
+	| "checkout"
+	| "release"
+	| "login"
+	| "status"
+	| "prepare"
+	| "search"
+	| "lock"
+	| "unlock";
+export interface TerminalHost {
+	printReceipt?(receipt: unknown): Promise<void>;
+	request(
+		action: TerminalAction,
+		data?: unknown,
+	): Promise<{ value?: unknown; error?: string }>;
+	onProgress(
+		handler: (event: { resource: string; count: number }) => void,
+	): () => void;
+}
+export interface TerminalSummary {
+	site: string;
+	mode?: string;
+	pending?: number;
+	drafts?: number;
+	user: string;
+	name: string;
+	company: string;
+	warehouse: string;
+	opening: string;
+	currency: string;
+	priceList: string;
+}
+export interface Prepared extends TerminalSummary {
+	billing: boolean;
+	prepared: number;
+	expires: number;
+	stale: boolean;
+	cashier: string;
+	counts: Record<string, number>;
+	offlineUsers: number;
+}
+export interface Locked {
+	prepared: boolean;
+	cashiers: { name: string; user: string }[];
+}

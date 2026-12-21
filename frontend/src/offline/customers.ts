@@ -1,3 +1,4 @@
+import { webQueries } from "./storage/webQueries";
 import { checkDbHealth, db, isOffline, memory, persist } from "./db";
 import {
 	buildCustomerMobileSearchKeys,
@@ -168,11 +169,9 @@ export async function getStoredCustomer(customerName: string) {
 		}
 
 		await checkDbHealth();
-		if (!db.isOpen()) {
-			await db.open();
-		}
+		await webQueries(db).ready();
 
-		const storedCustomer = await db.table("customers").get(customerName);
+		const storedCustomer = await webQueries(db).customer(customerName);
 		if (storedCustomer?.name) {
 			memory.customer_storage = mergeCustomerStorageRows([
 				storedCustomer,
@@ -189,9 +188,7 @@ export async function getStoredCustomer(customerName: string) {
 export async function setCustomerStorage(customers: AnyRecord[]) {
 	try {
 		await checkDbHealth();
-		if (!db.isOpen()) {
-			await db.open();
-		}
+		await webQueries(db).ready();
 
 		const existingByName = new Map<string, AnyRecord>();
 		const existingRows = Array.isArray(memory.customer_storage)
@@ -210,14 +207,8 @@ export async function setCustomerStorage(customers: AnyRecord[]) {
 					.filter(Boolean),
 			),
 		);
-		const customerTable = db.table("customers");
-		if (
-			incomingNames.length &&
-			typeof (customerTable as any).bulkGet === "function"
-		) {
-			const durableRows = await (customerTable as any).bulkGet(
-				incomingNames,
-			);
+		if (incomingNames.length) {
+			const durableRows = await webQueries(db).customersByName(incomingNames);
 			for (const row of durableRows || []) {
 				if (row?.name && !existingByName.has(row.name)) {
 					existingByName.set(row.name, row);
@@ -283,7 +274,7 @@ export async function setCustomerStorage(customers: AnyRecord[]) {
 			];
 		});
 
-		await customerTable.bulkPut(clean);
+		await webQueries(db).putCustomers(clean);
 		memory.customer_storage = mergeCustomerStorageRows(clean);
 	} catch (error) {
 		console.error("Failed to save customers to storage", error);
@@ -302,7 +293,7 @@ export async function deleteCustomerStorageByNames(names: string[]) {
 		if (!normalizedNames.length) {
 			return;
 		}
-		await db.table("customers").bulkDelete(normalizedNames);
+		await webQueries(db).deleteCustomers(normalizedNames);
 		const deletedNames = new Set(normalizedNames);
 		const existingRows = Array.isArray(memory.customer_storage)
 			? memory.customer_storage

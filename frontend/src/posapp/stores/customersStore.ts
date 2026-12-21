@@ -1,3 +1,5 @@
+import { browserRecovery, hasDeviceStorage } from "../../offline/storage/browserRecovery";
+import { webQueries } from "../../offline/storage/webQueries";
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 
@@ -56,22 +58,22 @@ function getCustomerProfileScope(profile: POSProfile | null): string {
 }
 
 function getStoredCustomerScope(): string {
-	if (typeof localStorage === "undefined") {
+	if (!hasDeviceStorage()) {
 		return "";
 	}
-	const stored = localStorage.getItem(CUSTOMER_SCOPE_STORAGE_KEY);
+	const stored = browserRecovery.device.getItem(CUSTOMER_SCOPE_STORAGE_KEY);
 	return typeof stored === "string" ? stored : "";
 }
 
 function setStoredCustomerScope(scope: string): void {
-	if (typeof localStorage === "undefined") {
+	if (!hasDeviceStorage()) {
 		return;
 	}
 	if (scope) {
-		localStorage.setItem(CUSTOMER_SCOPE_STORAGE_KEY, scope);
+		browserRecovery.device.setItem(CUSTOMER_SCOPE_STORAGE_KEY, scope);
 		return;
 	}
-	localStorage.removeItem(CUSTOMER_SCOPE_STORAGE_KEY);
+	browserRecovery.device.removeItem(CUSTOMER_SCOPE_STORAGE_KEY);
 }
 
 function getStringField(
@@ -232,9 +234,7 @@ export const useCustomersStore = defineStore("customers", () => {
 	async function ensureDatabase() {
 		await memoryInitPromise;
 		await checkDbHealth();
-		if (!db.isOpen()) {
-			await db.open();
-		}
+		await webQueries(db).ready();
 	}
 
 	function resetPagination() {
@@ -417,31 +417,17 @@ export const useCustomersStore = defineStore("customers", () => {
 		const requestedLimit = (requestedPage + 1) * PAGE_SIZE;
 		const mobilePages = await Promise.all(
 			searchKeys.map((key) =>
-				db
-					.table("customers")
-					.where("_mobile_search_keys")
-					.startsWith(key)
-					.limit(requestedLimit)
-					.toArray(),
+				webQueries(db).prefix("_mobile_search_keys", key, requestedLimit),
 			),
 		);
 		const identifierPages = await Promise.all(
 			["name", "customer_name", "tax_id"].map((field) =>
-				db
-					.table("customers")
-					.where(field)
-					.startsWith(term)
-					.limit(requestedLimit)
-					.toArray(),
+				webQueries(db).prefix(field, term, requestedLimit),
 			),
 		);
-		const normalizedMatches = await db
-			.table("customers")
-			.filter((customer: CustomerSummary) =>
-				customerMatchesSearchTerm(customer, term),
-			)
-			.limit(requestedLimit)
-			.toArray();
+		const normalizedMatches = await webQueries(db).page(requestedLimit, (customer: CustomerSummary) =>
+			customerMatchesSearchTerm(customer, term),
+		);
 		const uniqueMatches = new Map<string, CustomerSummary>();
 		mobilePages.flat().forEach((customer: CustomerSummary) => {
 			if (
@@ -474,16 +460,12 @@ export const useCustomersStore = defineStore("customers", () => {
 			return searchIndexedMobileCustomers(requestedTerm, requestedPage);
 		}
 
-		let collection = db.table("customers");
-		if (requestedTerm) {
-			const searchParts = buildCustomerSearchParts(requestedTerm);
-			collection = collection.filter(
-				(customer: CustomerSummary) =>
-					customerMatchesSearchParts(customer, searchParts),
-			);
-		}
-		const offset = requestedPage * PAGE_SIZE;
-		return collection.offset(offset).limit(PAGE_SIZE).toArray();
+		const parts = requestedTerm ? buildCustomerSearchParts(requestedTerm) : null;
+		return webQueries(db).page(
+			PAGE_SIZE,
+			parts ? (customer: CustomerSummary) => customerMatchesSearchParts(customer, parts) : undefined,
+			requestedPage * PAGE_SIZE,
+		);
 	}
 
 	async function performSearch({ append = false, allowRemote = false } = {}) {
@@ -585,22 +567,18 @@ export const useCustomersStore = defineStore("customers", () => {
 				}
 			)?.posa_allow_duplicate_customer_names,
 		);
-		const results = await db
-			.table("customers")
-			.filter((customer: CustomerSummary) => {
-				if (excludeCustomer && customer.name === excludeCustomer) {
-					return false;
-				}
-				return Boolean(
-					getCustomerDuplicateFields(
-						customer,
-						candidate,
-						!allowDuplicateNames,
-					).length,
-				);
-			})
-			.limit(5)
-			.toArray();
+		const results = await webQueries(db).page(5, (customer: CustomerSummary) => {
+			if (excludeCustomer && customer.name === excludeCustomer) {
+				return false;
+			}
+			return Boolean(
+				getCustomerDuplicateFields(
+					customer,
+					candidate,
+					!allowDuplicateNames,
+				).length,
+			);
+		});
 		return results.map((customer: CustomerSummary) => ({
 			...customer,
 			matching_fields: getCustomerDuplicateFields(

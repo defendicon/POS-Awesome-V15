@@ -1,3 +1,4 @@
+import { webQueries } from "../../offline/storage/webQueries";
 import { db, flushPersistQueue, KEY_TABLE_MAP, memoryInitPromise, buildItemStorageScope,
 	getStoredItemsCountByScope, listSyncResourceStates } from "../../offline/index";
 import { validateBootstrapSnapshot } from "../../offline/bootstrapSnapshot";
@@ -13,8 +14,7 @@ export type Verification = {
 };
 
 async function stored(key: string) {
-	const row = await db.table(KEY_TABLE_MAP[key] || "keyval").get(key);
-	return row?.value;
+	return webQueries(db).value(key, KEY_TABLE_MAP[key] || "keyval");
 }
 
 export async function verifyOfflineData(profile: any, user: string, build: string, shift: string) {
@@ -23,9 +23,9 @@ export async function verifyOfflineData(profile: any, user: string, build: strin
 	const [states, snapshot, opening, tax, prices, items, customers, rules, targets,
 		offers, stock, lists, methods, currencies, ruleContext] = await Promise.all([
 		listSyncResourceStates(), stored("bootstrap_snapshot"), stored("pos_opening_storage"),
-		stored("tax_inclusive"), db.table("item_price_records").count(),
-		getStoredItemsCountByScope(buildItemStorageScope(profile)), db.table("customers").count(),
-		stored("pricing_rules_snapshot"), db.table("pricing_rule_records").count(),
+		stored("tax_inclusive"), webQueries(db).count("item_price_records"),
+		getStoredItemsCountByScope(buildItemStorageScope(profile)), webQueries(db).count("customers"),
+		stored("pricing_rules_snapshot"), webQueries(db).count("pricing_rule_records"),
 		stored("offers_cache"), stored("local_stock_cache"), stored("price_list_meta_cache"),
 		stored("payment_method_currency_cache"), stored("currency_options_cache"), stored("pricing_rules_context"),
 	]);

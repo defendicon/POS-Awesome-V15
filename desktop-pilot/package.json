@@ -1,0 +1,65 @@
+{
+  "name": "pos-offline-pilot",
+  "version": "0.6.0",
+  "private": true,
+  "description": "Offline POS startup and SQLite pilot",
+  "author": "POS Awesome",
+  "main": "main.cjs",
+  "scripts": {
+    "signed": "electron-builder --win --x64 --publish never --config.forceCodeSigning=true --config.win.signAndEditExecutable=true",
+    "build": "electron-builder --win --x64 --publish never",
+    "test": "node --test tests/host.test.cjs tests/terminal.test.cjs tests/sales.test.cjs tests/cutover.test.cjs",
+    "installed": "node --test --test-concurrency=1 tests/installed.cjs tests/prepared.cjs"
+  },
+  "build": {
+    "appId": "com.posawesome.offlinepilot",
+    "productName": "POS Offline Pilot",
+    "directories": {
+      "output": "out"
+    },
+    "files": [
+      "*.cjs",
+      "generated/checkout.cjs",
+      "ui/**/*",
+      "schema/*.sql",
+      {
+        "from": "../frontend/src/platform",
+        "to": ".",
+        "filter": [
+          "preview.mjs"
+        ]
+      },
+      {
+        "from": "../frontend/src/offline/storage",
+        "to": ".",
+        "filter": [
+          "wire.mjs"
+        ]
+      },
+      {
+        "from": "../frontend/src/offline/terminal",
+        "to": "terminal",
+        "filter": [
+          "*.mjs"
+        ]
+      }
+    ],
+    "electronDist": "node_modules/electron/dist",
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "deleteAppDataOnUninstall": false,
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  }
+}

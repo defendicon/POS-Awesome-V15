@@ -107,6 +107,11 @@ export async function verifyElectronPackage({
 }
 
 async function main() {
+    if(process.argv.includes("--offline")){
+        const {verifyOffline}=await import("./verify-windows-offline.mjs");
+        await verifyOffline(process.argv.includes("--signed"));
+        return;
+    }
 	const requireArtifact = process.argv.includes("--require-artifact");
 	const result = await verifyElectronPackage({ requireArtifact });
 	console.log(`Verified Electron package config (${result.mainPath})`);

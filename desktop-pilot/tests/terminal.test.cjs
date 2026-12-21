@@ -1,0 +1,413 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { siteOrigin, transport } = require("../transport.cjs");
+const {
+	prepare,
+	openingContext,
+} = require("../../frontend/src/offline/terminal/prepare.mjs");
+const { snapshots } = require("../snapshots.cjs");
+
+const user = "till@example.test";
+test("stock and prices cannot expose out-of-profile items or supplier rates", async () => {
+	const call = fixtures();
+	const meta = await prepare(
+		context(),
+		async (name, args) => {
+			const response = await call(name, args);
+			if (name === "prices") {
+				const base = response.changes[0].data;
+				response.changes.push(
+					{
+						key: "outside",
+						data: { ...base, name: "other", item_code: "OUT" },
+					},
+					{
+						key: "cost",
+						data: {
+							...base,
+							name: "cost",
+							selling: 0,
+							buying: 1,
+							price_list: "Cost",
+						},
+					},
+				);
+				response.scope.record_count = 3;
+			}
+			if (name === "stock")
+				response.changes.push({
+					key: "stock::OUT",
+					data: { warehouse: "WH", item_code: "OUT", actual_qty: 2 },
+				});
+			return response;
+		},
+		async () => {},
+	);
+	assert.equal(meta.counts.stock, 1);
+	assert.equal(meta.counts.prices, 1);
+});
+test("a closed shift on reconnect invalidates prior local authorization", async () => {
+	const {
+		terminal,
+	} = require("../../frontend/src/offline/terminal/controller.mjs");
+	let blocked = false;
+	const store = {
+		active: async () => ({ id: "one", meta: context(), guard: {} }),
+		guard: async (_id, value) => {
+			blocked = value.revoked;
+		},
+	};
+	const controller = terminal({
+		store,
+		login: async () => ({
+			site: context().site,
+			call: async (name) => (name === "user" ? user : ""),
+			clear: async () => {},
+		}),
+	});
+	await assert.rejects(controller.run("login", "https://example.test"));
+	assert.equal(blocked, true);
+});
+test("clock rollback, expiry, stale block and failed PIN attempts", () => {
+	const {
+		policy,
+		nextAttempt,
+	} = require("../../frontend/src/offline/terminal/access.mjs");
+	const meta = {
+		started: 1000,
+		prepared: 2000,
+		profile: {
+			posa_offline_cache_max_age_hours: 1,
+			posa_offline_stale_cache_action: "Block",
+		},
+	};
+	assert.throws(() => policy(meta, { last: 3000 }, 2500));
+	assert.throws(() => policy(meta, {}, 1500));
+	assert.throws(() => policy(meta, {}, 4000000));
+	assert.throws(() => policy(meta, {}, 5000, 4000));
+	meta.profile.posa_offline_stale_cache_action = "Warn";
+	assert.equal(policy(meta, {}, 4000000).stale, true);
+	let status = {};
+	for (let i = 0; i < 5; i++) status = nextAttempt(status, 5000);
+	assert.equal(status.locked_until, 305000);
+});
+test("price pagination uses offset while customer pagination uses name", async () => {
+	const api = fixtures();
+	const manifest = await prepare(
+		context(),
+		async (name, args) => {
+			const result = await api(name, args);
+			if (name === "prices") {
+				result.scope.record_count = 2;
+				if (args.offset === 0) {
+					result.has_more = true;
+					result.next_offset = 1;
+				} else {
+					assert.equal(args.offset, 1);
+					result.changes[0].data.name = "P2";
+				}
+			}
+			if (name === "customers") {
+				if (!args.start_after) result.has_more = true;
+				else {
+					assert.equal(args.start_after, "C");
+					result.changes[0].data.name = "C2";
+				}
+			}
+			return result;
+		},
+		async () => {},
+	);
+	assert.equal(manifest.counts.prices, 2);
+	assert.equal(manifest.counts.customers, 2);
+});
+const opening = {
+	pos_profile: {
+		name: "Main",
+		company: "A",
+		warehouse: "WH",
+		currency: "PKR",
+		selling_price_list: "Retail",
+		modified: "2026-12-19",
+		payments: [],
+	},
+	pos_opening_shift: {
+		name: "Open1",
+		user,
+		company: "A",
+		pos_profile: "Main",
+		status: "Open",
+		docstatus: 1,
+	},
+	company: { default_currency: "PKR" },
+};
+const context = () => openingContext("https://example.test", user, opening);
+test("mobile host can prepare a locked terminal without granting data access", async () => {
+	const {
+		terminal,
+	} = require("../../frontend/src/offline/terminal/controller.mjs");
+	let current = null;
+	const store = {
+		active: async () => current,
+		begin: async () => {},
+		stage: async () => {},
+		publish: async (id, meta) => {
+			current = { id, meta, guard: {} };
+		},
+	};
+	const controller = terminal({
+		store,
+		login: async () => ({
+			site: context().site,
+			call: fixtures(),
+			clear: async () => {},
+		}),
+	});
+	await controller.run("login", context().site);
+	const info = await controller.run("prepare");
+	assert.equal(info.locked, true);
+	assert.equal(info.counts.items, 2);
+	await assert.rejects(
+		controller.run("search", { resource: "items", query: "" }),
+		/Unlock/,
+	);
+});
+test("locking during preparation cannot publish a later response", async () => {
+	const {
+		terminal,
+	} = require("../../frontend/src/offline/terminal/controller.mjs");
+	let published = false;
+	const store = {
+		active: async () => null,
+		begin: async () => {},
+		stage: async () => {
+			await controller.lock();
+		},
+		publish: async () => {
+			published = true;
+		},
+	};
+	const controller = terminal({
+		store,
+		login: async () => ({
+			site: context().site,
+			call: fixtures(),
+			clear: async () => {},
+		}),
+	});
+	await controller.run("login", context().site);
+	await assert.rejects(controller.run("prepare"), /locked/);
+	assert.equal(published, false);
+});
+function fixtures() {
+	const item = (code) => ({
+		key: "item::" + code,
+		data: { item_code: code, item_name: "Test " + code },
+	});
+	return async (name, args = {}) => {
+		if (name === "user") return user;
+		if (name === "opening") return opening;
+		if (name === "cashiers") return [];
+		if (name === "terminal")
+			return { pos_profile: "Main", active_cashier: null, locked: true };
+		const changes = {
+			bootstrap: [
+				{
+					key: "bootstrap_config",
+					data: {
+						profile_name: "Main",
+						company: "A",
+						profile_modified: "2026-12-19",
+					},
+				},
+				{
+					key: "price_list_meta",
+					data: { selected_price_list: "Retail" },
+				},
+			],
+			items: [item(args.start_after ? "B" : "A")],
+			customers: [
+				{
+					key: "customer::C",
+					data: {
+						name: "C",
+						customer_name: "علی",
+						default_price_list: "Trade",
+					},
+				},
+			],
+			prices: [
+				{
+					key: "item_price::P",
+					data: {
+						name: "P",
+						item_code: "A",
+						price_list: "Retail",
+						price_list_rate: 0,
+						currency: "PKR",
+						uom: "Box",
+					},
+				},
+			],
+			stock: [
+				{
+					key: "stock::A",
+					data: { item_code: "A", warehouse: "WH", actual_qty: -2 },
+				},
+			],
+			rules: [],
+			currencies: [{ key: "currency_options", data: ["PKR"] }],
+			payments: [
+				{
+					key: "payment_method_currencies",
+					data: { pos_profile: "Main", company: "A", mapping: {} },
+				},
+			],
+		}[name];
+		return {
+			schema_version:
+				name === "customers"
+					? "2026-05-20"
+					: name === "prices"
+						? "2026-12-19"
+						: "2026-04-09",
+			changes,
+			deleted: [],
+			has_more: name === "items" && !args.start_after,
+			next_watermark: "2026-12-19",
+			scope: name === "prices" ? { record_count: 1 } : undefined,
+		};
+	};
+}
+test("HTTPS origin and authenticated read-only transport", async () => {
+	assert.equal(siteOrigin("https://example.test/"), "https://example.test");
+	for (const url of [
+		"http://example.test",
+		"https://u:p@example.test",
+		"https://example.test/path",
+		"file:///C:/",
+		"https://example.test?a=1",
+	])
+		assert.throws(() => siteOrigin(url));
+	const call = transport("https://example.test", async (url, opts) => {
+		assert.equal(opts.method, "GET");
+		assert.equal(opts.redirect, "error");
+		assert.equal(new URL(url).searchParams.get("pos_profile"), "A & B");
+		return Response.json({ message: { ok: true } });
+	});
+	assert.deepEqual(await call("items", { pos_profile: "A & B" }), {
+		ok: true,
+	});
+	await assert.rejects(call("frappe.client.delete"));
+	for (const res of [
+		new Response("<html>Login</html>"),
+		Response.json({ message: "Guest" }),
+		Response.json({}, { status: 403 }),
+	])
+		await assert.rejects(
+			transport("https://example.test", async () => res)("user"),
+		);
+});
+test("only the current user's submitted open shift and matching company are accepted", () => {
+	assert.throws(() => openingContext("site", user, ""));
+	for (const change of [
+		{ user: "other" },
+		{ company: "B" },
+		{ pos_profile: "Else" },
+		{ docstatus: 0 },
+		{ status: "Closed" },
+	])
+		assert.throws(() =>
+			openingContext("site", user, {
+				...opening,
+				pos_opening_shift: { ...opening.pos_opening_shift, ...change },
+			}),
+		);
+});
+test("pages preserve zero prices, negative quantities, Unicode and correct cursors", async () => {
+	const seen = [];
+	const result = await prepare(context(), fixtures(), async (page) =>
+		seen.push(page),
+	);
+	assert.equal(result.counts.items, 2);
+	assert.equal(seen.find((p) => p.resource === "items").cursor, "A");
+	assert.equal(
+		seen.find((p) => p.resource === "prices").rows[0].price_list_rate,
+		0,
+	);
+	assert.equal(
+		seen.find((p) => p.resource === "customers").rows[0].customer_name,
+		"علی",
+	);
+	assert.equal(
+		seen.find((p) => p.resource === "stock").rows[0].actual_qty,
+		-2,
+	);
+});
+test("reject a stalled cursor, bad price count, wrong warehouse, session change and interrupted page", async () => {
+	for (const problem of [
+		"cursor",
+		"count",
+		"warehouse",
+		"user",
+		"network",
+		"schema",
+		"profile",
+	]) {
+		const fetch = fixtures();
+		await assert.rejects(
+			prepare(
+				context(),
+				async (name, args) => {
+					const res = await fetch(name, args);
+					if (name === "items" && args.start_after) {
+						if (problem === "network") throw Error("offline");
+						if (problem === "cursor") return fetch(name, {});
+					}
+					if (problem === "schema" && name === "customers")
+						res.schema_version = "old";
+					if (problem === "count" && name === "prices")
+						res.scope.record_count = 3;
+					if (problem === "warehouse" && name === "stock")
+						res.changes[0].data.warehouse = "B";
+					if (problem === "user" && name === "user") return "other";
+					if (problem === "profile" && name === "opening")
+						return {
+							...opening,
+							pos_profile: {
+								...opening.pos_profile,
+								modified: "newer",
+							},
+						};
+					return res;
+				},
+				async () => {},
+			),
+		);
+	}
+});
+test("partial staging never replaces active data across restarts", (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-stage-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, "test.sqlite");
+	let s = snapshots(file);
+	s.begin("g1");
+	s.stage("g1", "items", 0, Buffer.from("cipherA"));
+	s.publish("g1", Buffer.from("metaA"), { items: 1 });
+	s.begin("g2");
+	s.stage("g2", "items", 0, Buffer.from("cipherB"));
+	assert.throws(() => s.publish("g2", Buffer.from("metaB"), { items: 2 }));
+	s.close();
+	s = snapshots(file);
+	assert.equal(s.active().generation, "g1");
+	assert.equal(Buffer.from(s.page("g1", "items", 0)).toString(), "cipherA");
+	assert.throws(() => s.page("g2", "items", 0));
+	s.begin("g3");
+	assert.throws(() => s.stage("g2", "items", 1, Buffer.from("stale")));
+	s.publish("g3", Buffer.from("metaC"), {});
+	assert.throws(() => s.page("g1", "items", 0));
+	s.close();
+});

@@ -1,3 +1,4 @@
+import { browserRecovery, hasDeviceStorage } from "./storage/browserRecovery";
 import {
 	db,
 	memory,
@@ -113,8 +114,8 @@ export function persistInvoiceIntentJournal(entry: AnyRecord) {
 	if (!clientRequestId) {
 		throw new Error("Invoice intent journal requires a client_request_id");
 	}
-	if (typeof localStorage !== "undefined") {
-		localStorage.setItem(
+	if (hasDeviceStorage()) {
+		browserRecovery.device.setItem(
 			journalKey(clientRequestId),
 			JSON.stringify(cleanEntry),
 		);
@@ -124,19 +125,19 @@ export function persistInvoiceIntentJournal(entry: AnyRecord) {
 
 export function removeInvoiceIntentJournal(clientRequestId: string) {
 	const normalizedId = String(clientRequestId || "").trim();
-	if (normalizedId && typeof localStorage !== "undefined") {
-		localStorage.removeItem(journalKey(normalizedId));
+	if (normalizedId && hasDeviceStorage()) {
+		browserRecovery.device.removeItem(journalKey(normalizedId));
 	}
 }
 
 async function recoverInvoiceIntentJournal() {
-	if (typeof localStorage === "undefined") return;
+	if (!hasDeviceStorage()) return;
 	const entries: AnyRecord[] = [];
-	for (let index = 0; index < localStorage.length; index += 1) {
-		const key = localStorage.key(index);
+	for (let index = 0; index < browserRecovery.device.length; index += 1) {
+		const key = browserRecovery.device.key(index);
 		if (!key?.startsWith(JOURNAL_PREFIX)) continue;
 		try {
-			const entry = JSON.parse(localStorage.getItem(key) || "null");
+			const entry = JSON.parse(browserRecovery.device.getItem(key) || "null");
 			if (entry) entries.push(entry);
 		} catch (error) {
 			console.warn(
@@ -161,8 +162,8 @@ export async function enqueueInvoiceOutboxEntry(entry: AnyRecord) {
 		["Sales Invoice", "POS Invoice"].includes(cleanEntry.invoice?.doctype)
 	) {
 		const journal =
-			typeof localStorage !== "undefined"
-				? localStorage.getItem(journalKey(clientRequestId))
+			hasDeviceStorage()
+				? browserRecovery.device.getItem(journalKey(clientRequestId))
 				: null;
 		try {
 			const captured = journal ? JSON.parse(journal)?.invoice : null;

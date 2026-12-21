@@ -1,0 +1,172 @@
+const { createHash } = require("node:crypto");
+const digest = (value) =>
+	createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const { Worker } = require("node:worker_threads");
+const { join } = require("node:path");
+function vault(file, safeStorage) {
+	const worker = new Worker(join(__dirname, "snapshotWorker.cjs"), {
+		workerData: file,
+	});
+	const pending = new Map();
+	let next = 0,
+		dead = false;
+	worker.on("message", ({ id, result, error }) => {
+		const handler = pending.get(id);
+		pending.delete(id);
+		if (error) handler.reject(Error("SQLite operation failed: " + error));
+		else handler.resolve(result);
+	});
+	const stop = () => {
+		dead = true;
+		for (const handler of pending.values())
+			handler.reject(Error("Restart the terminal to reopen SQLite."));
+		pending.clear();
+	};
+	worker.on("exit", stop);
+	worker.on("error", stop);
+	const run = (method, ...args) =>
+		new Promise((resolve, reject) => {
+			if (dead)
+				throw Error(
+					"SQLite unavailable. Preserve existing data and check backups.",
+				);
+			const id = ++next;
+			pending.set(id, { resolve, reject });
+			worker.postMessage({ id, method, args });
+		});
+	const seal = async (tag, data) =>
+		safeStorage.encryptStringAsync(JSON.stringify({ tag, data }));
+	const open = async (tag, cipher) => {
+		const payload = JSON.parse(
+			(await safeStorage.decryptStringAsync(Buffer.from(cipher))).result,
+		);
+		if (payload.tag !== tag)
+			throw Error("Terminal data mismatch. Prepare again.");
+		return payload.data;
+	};
+	return {
+		async inventory() {
+			const { pending, carts, revision, record } = await run("inventory");
+			let drafts = 0;
+			for (const row of carts) {
+				const cart = await open("cart/" + row.scope, row.cipher);
+				if (!Array.isArray(cart.lines))
+					throw Error("Invalid saved cart");
+				if (cart.lines.length) drafts++;
+			}
+			const assignment = record ? await open("handover", record) : null;
+			return { pending, drafts, revision, assignment };
+		},
+		async mark(revision, assignment) {
+			await run("mark", revision, await seal("handover", assignment));
+		},
+		backup: () => run("backup"),
+		async begin(id) {
+			if (!(await safeStorage.isAsyncEncryptionAvailable()))
+				throw Error("Windows protected storage is unavailable.");
+			await run("begin", id);
+		},
+		async stage(id, page) {
+			const { resource, page: index } = page;
+			await run(
+				"stage",
+				id,
+				resource,
+				index,
+				await seal([id, resource, index].join("/"), page),
+			);
+		},
+		async publish(id, meta) {
+			await run("publish", id, await seal(id, meta), meta.pages);
+		},
+		async active() {
+			const { generation: id, manifest, guard } = await run("active");
+			if (!id) return null;
+			return {
+				id,
+				meta: await open(id, manifest),
+				guard: guard ? await open(id + "/guard", guard) : {},
+			};
+		},
+		async guard(id, value) {
+			await run("guard", id, await seal(id + "/guard", value));
+		},
+		async page(id, resource, index) {
+			return open(
+				[id, resource, index].join("/"),
+				await run("page", id, resource, index),
+			);
+		},
+		async register(id, scope, warehouse) {
+			const args = [id, digest(scope), digest(warehouse)];
+			const { cart, sales, revision } = await run("readSales", ...args);
+			const saved = [];
+			const originals = new Map();
+			for (const row of sales) {
+				const value = await open(
+					[args[2], row.scope, row.id].join("/"),
+					row.cipher,
+				);
+				if (row.id !== value.invoice.posa_client_request_id)
+					throw Error("Invalid sale identity");
+				if (row.scope === args[1]) originals.set(row.id, value);
+				saved.push({
+					expires: row.expires,
+					...value,
+					own: row.scope === args[1],
+					attempts: row.attempts,
+				});
+			}
+			return {
+				revision,
+				cart: cart ? await open("cart/" + args[1], cart) : null,
+				sales: saved,
+				claim: (request, attempts, token, now) =>
+					run("claim", ...args, request, attempts, token, now),
+				async finish(request, token, journal) {
+					const original = originals.get(request);
+					if (!original) throw Error("Invalid sale scope");
+					const updated = { ...original, journal };
+					if (journal.state === "submitted") {
+						updated.invoice = { ...original.invoice };
+						delete updated.invoice._posa_offline_cashier_token;
+					}
+					const cipher = await seal(
+						[args[2], args[1], request].join("/"),
+						updated,
+					);
+					await run(
+						"finish",
+						...args,
+						request,
+						token,
+						journal.state === "submitted",
+						cipher,
+					);
+				},
+				async change(draft, request, sale, check) {
+					const cipher = draft
+						? await seal("cart/" + args[1], draft)
+						: null;
+					const invoice = sale
+						? await seal(
+								[args[2], args[1], request].join("/"),
+								sale,
+							)
+						: null;
+					check();
+					await run(
+						"change",
+						...args,
+						revision,
+						cipher,
+						request,
+						invoice,
+					);
+				},
+			};
+		},
+		close: () => worker.terminate(),
+	};
+}
+module.exports = { vault };

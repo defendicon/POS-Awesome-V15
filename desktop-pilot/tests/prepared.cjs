@@ -1,0 +1,489 @@
+const { _electron } = require("playwright-core");
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { DatabaseSync } = require("node:sqlite");
+const { createHash, webcrypto } = require("node:crypto");
+
+async function provision() {
+	const salt = webcrypto.getRandomValues(new Uint8Array(16)),
+		iv = webcrypto.getRandomValues(new Uint8Array(12));
+	const material = await webcrypto.subtle.importKey(
+		"raw",
+		Buffer.from("2468"),
+		"PBKDF2",
+		false,
+		["deriveKey"],
+	);
+	const key = await webcrypto.subtle.deriveKey(
+		{ name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 },
+		material,
+		{ name: "AES-GCM", length: 256 },
+		false,
+		["encrypt"],
+	);
+	const now = Math.floor(Date.now() / 1000);
+	const claims = {
+		session_user: "terminal@test.invalid",
+		cashier: "cashier",
+		pos_profile: "Shop",
+		issued_at: now - 60,
+		expires_at: now + 3600,
+	};
+	const token =
+		Buffer.from(JSON.stringify(claims)).toString("base64url") + ".test";
+	const cipher = await webcrypto.subtle.encrypt(
+		{ name: "AES-GCM", iv },
+		key,
+		Buffer.from(token),
+	);
+	const b64 = (data) => Buffer.from(data).toString("base64");
+	return {
+		version: 1,
+		iterations: 600000,
+		salt: b64(salt),
+		iv: b64(iv),
+		ciphertext: b64(cipher),
+		expires_at: claims.expires_at,
+	};
+}
+
+test("packaged login, restart, receipt, lost response and one submission on reconnect", async (t) => {
+	const executablePath =
+		process.env.POS_PILOT_EXE ||
+		path.resolve(__dirname, "../out/win-unpacked/POS Offline Pilot.exe");
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pos-session-"));
+	t.after(() =>
+		fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }),
+	);
+	const site = "https://erp.test.invalid";
+	const partition =
+		"persist:pos-erp-" + createHash("sha256").update(site).digest("hex");
+	for (const phase of [0, 1, 2, 3]) {
+		const first = phase === 0;
+		const app = await _electron.launch({
+			executablePath,
+			args: [
+				"--user-data-dir=" + dir,
+				"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+			],
+			timeout: 25000,
+		});
+		const page = await app.firstWindow();
+		try {
+			page.setDefaultTimeout(9500);
+			page.on("pageerror", (err) => console.error(err.message));
+			await page.getByText("Terminal setup").waitFor();
+			if (first || phase === 3) {
+				await app.evaluate(
+					({ session, app }, { partition, access }) => {
+						const ses = session.fromPartition(partition, {
+							cache: false,
+						});
+						const user = "terminal@test.invalid";
+						const profile = {
+							print_format: "Cash Copy",
+							letter_head: "Store",
+							name: "Shop",
+							modified: "2026-12-19",
+							company: "Store",
+							warehouse: "Warehouse",
+							currency: "PKR",
+							selling_price_list: "Retail",
+							customer: "C1",
+							payments: [{ mode_of_payment: "Cash" }],
+							update_stock: 1,
+							posa_allow_user_to_edit_item_discount: 1,
+						};
+						const data = {
+							get_logged_user: user,
+							get_terminal_state: {
+								pos_profile: "Shop",
+								active_cashier: "cashier",
+								locked: false,
+							},
+							check_opening_shift: {
+								pos_profile: profile,
+								pos_opening_shift: {
+									name: "S1",
+									company: "Store",
+									user,
+									status: "Open",
+									docstatus: 1,
+									pos_profile: "Shop",
+								},
+							},
+							get_terminal_employees: [
+								{
+									user: "cashier",
+									full_name: "Cashier",
+									enabled: 1,
+									offline_access: access,
+								},
+							],
+						};
+						const rows = {
+							sync_bootstrap_config: [
+								[
+									"bootstrap_config",
+									{
+										profile_name: "Shop",
+										company: "Store",
+										checkout: {
+											timezone: "Asia/Karachi",
+											precision: 2,
+											taxes: [],
+										},
+									},
+								],
+								[
+									"price_list_meta",
+									{ selected_price_list: "Retail" },
+								],
+							],
+							sync_items: [
+								[
+									"item::ABC",
+									{
+										item_code: "ABC",
+										item_name: "Synthetic soap",
+										stock_uom: "Box",
+										is_stock_item: 1,
+										barcodes: ["321"],
+									},
+								],
+							],
+							sync_customers: [
+								[
+									"customer::C1",
+									{
+										name: "C1",
+										customer_name: "Sample customer",
+									},
+								],
+							],
+							sync_item_prices: [
+								[
+									"item_price::P1",
+									{
+										name: "P1",
+										item_code: "ABC",
+										price_list: "Retail",
+										price_list_rate: 123.45,
+										currency: "PKR",
+									},
+								],
+							],
+							sync_stock: [
+								[
+									"stock::ABC",
+									{
+										item_code: "ABC",
+										warehouse: "Warehouse",
+										actual_qty: 17,
+									},
+								],
+							],
+							sync_pricing_rules: [],
+							sync_currency_scope: [
+								["currency_options", [{ name: "PKR" }]],
+							],
+							sync_payment_method_currencies: [
+								[
+									"payment_method_currencies",
+									{
+										company: "Store",
+										pos_profile: "Shop",
+										mapping: {
+											Cash: {
+												account: "Cash - S",
+												account_type: "Cash",
+												account_currency: "PKR",
+											},
+										},
+									},
+								],
+							],
+						};
+						let committed = null;
+						globalThis.testPosts = 0;
+						app.on("web-contents-created", (_event, contents) => {
+							contents.print = (opts, callback) => {
+								globalThis.printedURL = contents.getURL();
+								callback(true);
+							};
+						});
+						ses.protocol.handle("https", async (request) => {
+							const url = new URL(request.url);
+							if (url.pathname === "/printview")
+								return new Response("<p>Invoice fixture</p>", {
+									headers: { "Content-Type": "text/html" },
+								});
+							if (url.pathname === "/login")
+								return new Response(
+									"<button onclick=\"document.cookie='sid=test;Secure;path=/'\">Fixture login</button>",
+									{
+										headers: {
+											"content-type": "text/html",
+										},
+									},
+								);
+							const method = url.pathname.split(".").at(-1);
+							if (
+								url.pathname.endsWith("terminal_cutover.status")
+							)
+								return Response.json({
+									message: {
+										opening: "S1",
+										profile: "Shop",
+										user,
+										state: globalThis.testPosts
+											? "Native"
+											: "Ready",
+										marker: "transfer",
+										csrf_token: "fixture",
+									},
+								});
+							if (
+								url.pathname.endsWith("terminal_cutover.change")
+							)
+								return Response.json({
+									message: {
+										opening: "S1",
+										marker: "transfer",
+										state:
+											(await request.json()).action ===
+											"release"
+												? "Web"
+												: "Native",
+									},
+								});
+							if (method === "terminal_invoice_status") {
+								const client_request_id =
+									url.searchParams.get("client_request_id");
+								return Response.json({
+									message: {
+										user,
+										client_request_id,
+										csrf_token: "fixture",
+										missing: !committed,
+										invoice: committed,
+									},
+								});
+							}
+							if (method === "submit_invoice_outbox_entry") {
+								globalThis.testPosts++;
+								const body = await request.json();
+								if (
+									request.method !== "POST" ||
+									request.headers.get(
+										"X-Frappe-CSRF-Token",
+									) !== "fixture" ||
+									url.search ||
+									body.invoice.posa_client_request_id !==
+										body.client_request_id ||
+									!body.terminal ||
+									body.invoice.grand_total !== 123.45
+								)
+									return Response.json({}, { status: 400 });
+								committed = {
+									doctype: "Sales Invoice",
+									name: "SINV-TEST",
+									docstatus: 1,
+								};
+								return Response.json({}, { status: 503 });
+							}
+							if (data[method])
+								return Response.json({ message: data[method] });
+							if (
+								!rows[method] ||
+								url.searchParams.get("pos_profile") !== "Shop"
+							)
+								return Response.json({}, { status: 400 });
+							return Response.json({
+								message: {
+									changes: rows[method].map(
+										([key, data]) => ({ key, data }),
+									),
+									deleted: [],
+									has_more: false,
+									schema_version:
+										url.searchParams.get("schema_version"),
+									next_watermark: "2026-12-19",
+								},
+							});
+						});
+					},
+					{ partition, access: await provision() },
+				);
+			}
+			if (first) {
+				await page.getByLabel("ERPNext site").fill(site);
+				const modal = app.waitForEvent("window", { timeout: 8000 });
+				await page
+					.getByRole("button", { name: "Sign in to ERPNext" })
+					.click();
+				const auth = await modal;
+				assert.equal(
+					await auth.evaluate(() => typeof window.posPilot),
+					"undefined",
+				);
+				await auth.getByText("Fixture login").click({ timeout: 5000 });
+				await page.getByLabel(/Activate Windows billing/).check();
+				await page
+					.getByRole("button", { name: "Prepare this profile" })
+					.click();
+			} else {
+				await page.context().setOffline(true);
+				await page.getByLabel("Cashier PIN").fill("1111");
+				await page.getByText("Unlock offline").click();
+				await page.getByText(/Invalid PIN/).waitFor();
+				assert.equal(await page.locator("table").count(), 0);
+				await page.getByLabel("Cashier PIN").fill("2468");
+				await page.getByText("Unlock offline").click();
+			}
+			await page.getByText("Synthetic soap", { exact: true }).waitFor();
+			await page.getByLabel("Search items").fill("321");
+			await page
+				.getByRole("button", { name: "Search", exact: true })
+				.click();
+			await page.getByText("Synthetic soap", { exact: true }).waitFor();
+			await page.getByText("Customers 1").click();
+			await page.getByText("Sample customer").waitFor();
+			await page.getByText("Prices 1").click();
+			await page
+				.getByRole("cell", { name: "123.45", exact: true })
+				.waitFor();
+			await page.getByText("Stock 1").click();
+			await page.getByRole("cell", { name: "17", exact: true }).waitFor();
+			if (phase === 1) {
+				await page.getByText("Items 1").click();
+				await page
+					.getByRole("button", { name: "Add", exact: true })
+					.click();
+				await page.getByText("Total 123.45 PKR").waitFor();
+			}
+			if (phase === 2) {
+				await page.getByText("Total 123.45 PKR").waitFor();
+				await page.getByLabel("Exact cash").fill("123.45");
+				await page.getByText("Save pending invoice").click();
+				await page.getByText(/Saved locally/).waitFor();
+			}
+			if (phase === 3) {
+				await page.getByText(/Pending on this device/).click();
+				await page
+					.getByRole("button", { name: "Receipt", exact: true })
+					.click();
+				await page.getByText(/OFFLINE COPY/).waitFor();
+				const pdf = await app.evaluate(async ({ BrowserWindow }) => {
+					const bytes =
+						await BrowserWindow.getAllWindows()[0].webContents.printToPDF(
+							{ pageSize: "A4" },
+						);
+					return bytes.subarray(0, 4).toString();
+				});
+				assert.equal(pdf, "%PDF");
+				await page.evaluate(() => {
+					window.print = () => {
+						document.body.dataset.printed = "yes";
+					};
+				});
+				await page.getByText("Print receipt").click();
+				assert.equal(
+					await page.evaluate(() => document.body.dataset.printed),
+					"yes",
+				);
+				await page.getByText("Close preview").click();
+				await page.getByText("Cancel unsent sale").click();
+				await page.getByText("Confirm cancellation").click();
+				await page
+					.getByText(/Pending on this device/)
+					.waitFor({ state: "hidden" });
+				await page.getByText("Items 1").click();
+				await page
+					.getByRole("button", { name: "Add", exact: true })
+					.click();
+				await page.getByText("Total 123.45 PKR").waitFor();
+				await page.getByLabel("Exact cash").fill("123.45");
+				await page.getByText("Save pending invoice").click();
+				await page.getByText(/Saved locally/).waitFor();
+				await page.context().setOffline(false);
+				const modal = app.waitForEvent("window");
+				await page
+					.getByText("Sign in and enable automatic sync")
+					.click();
+				await (await modal).getByText("Fixture login").click();
+				await page.getByText(/Waiting for ERPNext/).waitFor();
+				await page.context().setOffline(true);
+				await page.waitForTimeout(5500);
+				await page.context().setOffline(false);
+				await page.evaluate(() =>
+					window.dispatchEvent(new Event("online")),
+				);
+				await page.getByText("Submitted · 1").click();
+				await page.getByText(/SINV-TEST/).waitFor();
+				const printWindow = app.waitForEvent("window", {
+					timeout: 6000,
+				});
+				await page.getByText("Print ERPNext invoice").click();
+				const official = await printWindow;
+				await official.getByText("Invoice fixture").waitFor();
+				const printed = new URL(
+					await app.evaluate(() => globalThis.printedURL),
+				);
+				assert.equal(printed.searchParams.get("name"), "SINV-TEST");
+				assert.equal(printed.searchParams.get("format"), "Cash Copy");
+				assert.equal(printed.searchParams.get("letterhead"), "Store");
+				assert.equal(await app.evaluate(() => globalThis.testPosts), 1);
+			}
+			await page.getByText("Lock terminal").click();
+			await page.getByLabel("Cashier PIN").waitFor();
+			if (phase === 3) {
+				await page.getByLabel("ERPNext site").fill(site);
+				const modal = app.waitForEvent("window", { timeout: 7000 });
+				await page
+					.getByRole("button", { name: "Sign in to ERPNext" })
+					.click();
+				await (await modal).getByText("Fixture login").click();
+				await page.getByLabel(/Stop Windows billing/).check();
+				await page.getByText("Release opening").click();
+				await page.getByText(/Windows billing disabled/).waitFor();
+				assert.ok(
+					fs.statSync(path.join(dir, "terminal.sqlite.backup")).size >
+						0,
+				);
+			}
+			assert.equal(await page.locator("table").count(), 0);
+		} catch (error) {
+			console.error(
+				await page
+					.locator("body")
+					.innerText({ timeout: 1200 })
+					.catch(() => page.url()),
+			);
+			throw error;
+		} finally {
+			await app.close();
+		}
+		const db = new DatabaseSync(path.join(dir, "terminal.sqlite"), {
+			readOnly: true,
+		});
+		assert.equal(
+			db.prepare("SELECT count(*) n FROM sales").get().n,
+			phase >= 2 ? 1 : 0,
+		);
+		assert.equal(
+			db.prepare("SELECT count(*) n FROM carts").get().n,
+			phase === 1 ? 1 : 0,
+		);
+		assert.equal(db.prepare("SELECT count(*) n FROM pages").get().n, 8);
+		for (const row of db.prepare("SELECT cipher FROM pages").all())
+			assert.equal(
+				Buffer.from(row.cipher).includes("Sample customer"),
+				false,
+			);
+		db.close();
+	}
+});

@@ -11,6 +11,13 @@
   },
   "main": "electron/main.js",
   "scripts": {
+    "build:local": "npm --prefix frontend run build:local",
+    "windows:verify": "node scripts/electron_smoke_check.mjs --offline",
+    "windows:release": "npm run build:local && npm --prefix desktop-pilot run signed && node scripts/electron_smoke_check.mjs --offline --signed && npm run test:sqlite-packaged",
+    "build:pilot": "npm run build:local && npm --prefix desktop-pilot run build",
+    "test:local-boot": "npm --prefix frontend run test:unit -- tests/localBoot.spec.ts tests/posParity.spec.ts tests/platformBoundary.spec.ts",
+    "test:installed-pos": "node scripts/test-installed-pos.mjs",
+    "test:sqlite-packaged": "npm --prefix desktop-pilot test && npm run test:installed-pos",
     "dev": "cd frontend && yarn dev",
     "build": "cd frontend && yarn install && yarn build",
     "lint": "eslint .",

@@ -1,3 +1,4 @@
+import { webQueries } from "./storage/webQueries";
 import { checkDbHealth, db, memory, startupInitPromise } from "./db";
 import {
 	ensureOfflineInvoiceRequest,
@@ -298,9 +299,7 @@ async function clearLegacyQueueStorage(memoryKey: string) {
 async function ensureQueueDbReady() {
 	await startupInitPromise;
 	await checkDbHealth();
-	if (!db.isOpen()) {
-		await db.open();
-	}
+	await webQueries(db).ready();
 }
 
 export async function getQueueEntries(
@@ -312,11 +311,7 @@ export async function getQueueEntries(
 ) {
 	await ensureQueueDbReady();
 
-	const rows = (await db
-		.table(WRITE_QUEUE_TABLE)
-		.where("entity_type")
-		.equals(entityType)
-		.sortBy("created_at")) as OfflineQueueEntry[];
+	const rows = (await webQueries(db).queueByEntity(entityType)) as OfflineQueueEntry[];
 
 	return rows.filter((row) => {
 		if (options.statuses?.length) {

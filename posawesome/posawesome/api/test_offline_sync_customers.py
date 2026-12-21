@@ -1,4 +1,5 @@
 import importlib.util
+from datetime import datetime
 import json
 import pathlib
 import sys
@@ -36,7 +37,7 @@ def _install_stubs():
         {
             "name": name,
             "customer_groups": [{"customer_group": "Retail"}],
-            "modified": "2026-04-09T10:02:00",
+            "modified": datetime(2026, 4, 9, 10, 2),
         }
     )
 

@@ -1,0 +1,153 @@
+import { getSubmittedInvoice } from "../invoiceAcknowledgement";
+import { SyncCoordinator } from "../sync/CoordinatorCore";
+import { getSyncResourceDefinitions } from "../sync/resourceRegistry";
+
+type Row = Record<string, any>;
+function validate(result: Row, id: string) {
+	if (result?.client_request_id !== id)
+		throw Object.assign(Error("Request mismatch"), { review: true });
+	const invoice = getSubmittedInvoice(result);
+	return invoice?.doctype === "Sales Invoice" &&
+		typeof invoice.name === "string" &&
+		invoice.name.trim()
+		? invoice.name
+		: null;
+}
+export async function deliver({
+	register,
+	sale,
+	meta,
+	generation,
+	call,
+	check,
+	now,
+	token,
+}: Row) {
+	const { invoice, data, attempts, journal } = sale;
+	const id = invoice.posa_client_request_id;
+	if (
+		!sale.own ||
+		!id ||
+		journal.state === "submitted" ||
+		sale.expires > now()
+	)
+		return;
+	const client_request_id = id;
+	const status = await call("probe", {
+		client_request_id,
+		company: invoice.company,
+		pos_profile: invoice.pos_profile,
+		opening: meta.opening,
+	});
+	check();
+	if (
+		status?.user !== meta.user ||
+		!status.csrf_token ||
+		status.client_request_id !== id
+	)
+		throw Error("Invalid ERPNext session. Sign in again.");
+	if (!(await register.claim(id, attempts, token, now()))) return;
+	let erp: string | null = null;
+	let failure: any;
+	try {
+		check();
+		erp = validate(status, id);
+		if (!erp && status.missing === true && !status.invoice) {
+			const result = await call(
+				"submit",
+				{ client_request_id, invoice, data },
+				status.csrf_token,
+			);
+			erp = validate(result, id);
+		}
+	} catch (error) {
+		failure = error;
+	}
+	// Even if the user locks during the request, persist its result against the original lease.
+	const state = erp
+		? "submitted"
+		: failure && !failure.review
+			? "uncertain"
+			: "review";
+	await register.finish(id, token, {
+		...journal,
+		state,
+		erp,
+		generation,
+		updated: now(),
+	});
+	if (failure && !failure.review) throw failure;
+}
+
+export function createReplay({
+	read,
+	call,
+	meta,
+	generation,
+	check,
+	now,
+	generate,
+}: Row) {
+	let retry = "",
+		running = false,
+		problem = "";
+	const coordinator = new SyncCoordinator({
+		resources: getSyncResourceDefinitions().filter(
+			(r) => r.id === "invoice_outbox",
+		),
+		initialBackoffMs: 5000,
+		maxBackoffMs: 120000,
+		async runResource() {
+			try {
+				const register = await read();
+				check();
+				const queue = register.sales
+					.filter(
+						(s: Row) =>
+							s.own &&
+							s.journal.state !== "submitted" &&
+							(retry
+								? s.invoice.posa_client_request_id === retry
+								: s.journal.state !== "review"),
+					)
+					.reverse();
+				for (const sale of queue.slice(0, 10)) {
+					check();
+					await deliver({
+						register,
+						sale,
+						meta,
+						generation,
+						call,
+						check,
+						now,
+						token: generate(),
+					});
+				}
+				problem = "";
+			} catch (error) {
+				problem = /Access denied|Invalid ERPNext session/.test(
+					String(error),
+				)
+					? "auth"
+					: "waiting";
+				throw error;
+			}
+		},
+	});
+	return async (
+		trigger: "user_action" | "online_resume" | "timer",
+		id = "",
+	) => {
+		if (running) return { state: "busy" };
+		running = true;
+		retry = id;
+		try {
+			await coordinator.runTrigger(trigger);
+			return { state: problem || "ready" };
+		} finally {
+			running = false;
+			retry = "";
+		}
+	};
+}

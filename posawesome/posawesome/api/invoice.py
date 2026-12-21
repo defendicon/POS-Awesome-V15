@@ -34,6 +34,10 @@ def validate(doc, method):
 
 
 def before_submit(doc, method):
+    if getattr(doc, "posa_pos_opening_shift", None):
+        from posawesome.posawesome.api.terminal_cutover import check_writer
+        check_writer(doc)
+
     add_loyalty_point(doc)
     create_sales_order(doc)
     update_coupon(doc, "used")

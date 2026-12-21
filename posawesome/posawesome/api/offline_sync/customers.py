@@ -1,5 +1,3 @@
-import json
-
 import frappe
 
 from posawesome.posawesome.api.customers import (
@@ -11,6 +9,7 @@ from posawesome.posawesome.api.offline_sync.common import (
     _max_timestamp,
     _normalize_timestamp,
     _resolve_profile,
+    _serialize_profile,
 )
 
 SYNC_SCHEMA_VERSION = "2026-05-20"
@@ -74,7 +73,7 @@ def sync_customers(
 
     resolved_limit = _coerce_limit(limit)
     fetch_limit = resolved_limit + 1
-    serialized_profile = json.dumps(profile)
+    serialized_profile = _serialize_profile(profile)
     rows = (
         get_customer_names(
             serialized_profile,

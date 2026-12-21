@@ -40,6 +40,7 @@ def sync_bootstrap_config(
     watermark=None,
     limit=100,
     schema_version=None,
+    include_checkout=False,
 ):
     if schema_version and schema_version != SYNC_SCHEMA_VERSION:
         return _build_response(full_resync_required=True)
@@ -90,6 +91,7 @@ def sync_bootstrap_config(
                     "tax_inclusive": get_pos_profile_tax_inclusive(profile_name),
                     "profile_modified": profile_modified,
                     "layout": layout,
+                    **({"checkout": _checkout_settings(profile)} if include_checkout in (1, "1", True) else {}),
                 },
             }
         )
@@ -120,3 +122,23 @@ def sync_bootstrap_config(
         next_watermark=next_watermark,
         has_more=has_more,
     )
+
+
+def _checkout_settings(profile):
+    """Only include the authorized profile's template for native cash checkout."""
+    from frappe.utils import get_system_timezone
+
+    template = profile.get("taxes_and_charges")
+    taxes = []
+    if template:
+        doc = frappe.get_cached_doc("Sales Taxes and Charges Template", template)
+        if doc.company != profile.get("company") or doc.disabled:
+            frappe.throw("Invalid POS tax template")
+        fields = ("charge_type", "account_head", "description", "rate", "included_in_print_rate", "cost_center")
+        taxes = [{key: row.get(key) for key in fields} for row in doc.taxes]
+    return {
+        "timezone": get_system_timezone(),
+        "precision": int(frappe.db.get_single_value("System Settings", "currency_precision") or 2),
+        "template": template,
+        "taxes": taxes,
+    }

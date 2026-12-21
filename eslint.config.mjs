@@ -11,6 +11,8 @@ export default [
     ignores: [
       ".codex-reference/**",
       ".worktrees/**",
+      "desktop-pilot/out/**",
+      "desktop-pilot/ui/**",
       "__reference_erpnext/**",
       "frontend/src/libs/**",
       "frontend/src/posawesome.bundle.js",
@@ -92,6 +94,7 @@ export default [
     files: [
       "**/*.config.{js,mjs,cjs}",
       "electron/**/*.{js,mjs,cjs}",
+      "desktop-pilot/**/*.cjs",
       "scripts/**/*.{js,mjs,cjs}",
       "**/*.spec.{js,mjs,cjs,ts,tsx}",
       "**/*.test.{js,mjs,cjs,ts,tsx}",

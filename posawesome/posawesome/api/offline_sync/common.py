@@ -1,10 +1,22 @@
 import json
+from datetime import date, time, timedelta
 
 import frappe
 
 from posawesome.posawesome.api.utils import get_active_pos_profile
 
 SYNC_SCHEMA_VERSION = "2026-04-09"
+
+
+def _serialize_profile(profile):
+    """A named Frappe document can contain native timestamps, including in child rows."""
+
+    def encode(value):
+        if isinstance(value, (date, time, timedelta)):
+            return str(value)
+        raise TypeError(f"Unsupported POS Profile value: {type(value).__name__}")
+
+    return json.dumps(profile, default=encode)
 
 
 def _coerce_offset(value):

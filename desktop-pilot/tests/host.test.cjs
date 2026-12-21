@@ -1,0 +1,215 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { DatabaseSync } = require("node:sqlite");
+const { authorize, assetPath } = require("../boundary.cjs");
+const { startup } = require("../storage.cjs");
+
+function fresh(t) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "posa-pilot-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	return path.join(dir, "pilot.sqlite");
+}
+
+test("invalid preview cannot replace a good backup or advance launch count", async (t) => {
+	const file = fresh(t);
+	await startup(file);
+	await startup(file);
+	const db = new DatabaseSync(file);
+	try {
+		for (const invalid of [
+			"{",
+			"{}",
+			JSON.stringify({
+				item_code: "a",
+				item_name: "name",
+				rate: 1,
+				currency: "PKR",
+				secret: true,
+			}),
+			"x".repeat(4097),
+		]) {
+			db.prepare("UPDATE pilot SET preview=?").run(invalid);
+			await assert.rejects(startup(file));
+			assert.equal(
+				db.prepare("SELECT launches FROM pilot").get().launches,
+				2,
+			);
+			const copy = new DatabaseSync(file + ".backup", { readOnly: true });
+			assert.equal(
+				copy.prepare("SELECT launches FROM pilot").get().launches,
+				1,
+			);
+			copy.close();
+		}
+	} finally {
+		db.close();
+	}
+});
+
+test("only the local main frame can read startup, with no arguments", () => {
+	const mainFrame = { url: "posa://app/local.html" };
+	const sender = { mainFrame };
+	const event = { sender, senderFrame: mainFrame };
+	assert.equal(authorize(sender, event, []), true);
+	for (const bad of [
+		{ ...event, sender: {} },
+		{ ...event, senderFrame: { ...mainFrame } },
+		{ ...event, senderFrame: null },
+	])
+		assert.equal(authorize(sender, bad, []), false);
+	for (const payload of [
+		null,
+		"x".repeat(99999),
+		{ sql: "SELECT 1" },
+		{ site: "other" },
+	])
+		assert.equal(authorize(sender, event, [payload]), false);
+	mainFrame.url = "https://app/local.html";
+	assert.equal(authorize(sender, event, []), false);
+});
+
+test("only explicit assets are served", () => {
+	const files = new Set(["local.html", "assets/main.js"]);
+	assert.equal(
+		assetPath("posa://app/assets/main.js", files),
+		"assets/main.js",
+	);
+	for (const url of [
+		"file:///local.html",
+		"posa://other/local.html",
+		"posa://app/../local.html",
+		"posa://app/%2e%2e/main.js",
+		"posa://app/assets/missing.js",
+		"posa://app/package.json",
+	])
+		assert.equal(assetPath(url, files), null);
+});
+
+test("reopen preserves installation state and a consistent backup", async (t) => {
+	const file = fresh(t);
+	assert.deepEqual(await startup(file), { v: 1, launches: 1, preview: null });
+	assert.equal((await startup(file)).launches, 2);
+	const db = new DatabaseSync(file);
+	assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
+	db.close();
+	const copy = new DatabaseSync(file + ".backup", { readOnly: true });
+	assert.equal(copy.prepare("SELECT launches FROM pilot").get().launches, 1);
+	copy.close();
+});
+
+test("a missing or empty database cannot overwrite a surviving backup", async (t) => {
+	const file = fresh(t);
+	await startup(file);
+	await startup(file);
+	const previous = fs.readFileSync(file + ".backup");
+	fs.unlinkSync(file);
+	await assert.rejects(startup(file), /recovery/);
+	assert.equal(fs.existsSync(file), false);
+	fs.writeFileSync(file, "");
+	await assert.rejects(startup(file), /recovery/);
+	assert.deepEqual(fs.readFileSync(file + ".backup"), previous);
+});
+
+test("migration upgrades a v1 terminal and retains its previous schema backup", async (t) => {
+	const file = fresh(t);
+	await startup(file);
+	const db = new DatabaseSync(file);
+	db.exec(
+		"DROP TABLE storage_values;DELETE FROM migrations WHERE version=2; PRAGMA user_version=1",
+	);
+	db.close();
+	assert.equal((await startup(file)).launches, 2);
+	const copy = new DatabaseSync(file + ".backup", { readOnly: true });
+	assert.equal(copy.prepare("PRAGMA user_version").get().user_version, 1);
+	copy.close();
+	const updated = new DatabaseSync(file);
+	assert.equal(updated.prepare("PRAGMA user_version").get().user_version, 2);
+	updated.exec("UPDATE migrations SET checksum='bad' WHERE version=2");
+	updated.close();
+	await assert.rejects(startup(file), /mismatch/);
+});
+
+test("SQLite rolls back both removal and insertion on failure", async (t) => {
+	const { execute } = require("../values.cjs");
+	const file = fresh(t);
+	await startup(file);
+	const commit = (put, remove = []) =>
+		execute(file, "A", { v: 1, op: "commit", put, remove });
+	commit([{ key: "old", value: 1 }]);
+	const db = new DatabaseSync(file);
+	db.exec(
+		"CREATE TRIGGER reject_bad BEFORE INSERT ON storage_values WHEN new.key='bad' BEGIN SELECT RAISE(ABORT,'failed insert'); END",
+	);
+	db.close();
+	assert.throws(
+		() =>
+			commit(
+				[
+					{ key: "ok", value: 2 },
+					{ key: "bad", value: 3 },
+				],
+				["old"],
+			),
+		/failed insert/,
+	);
+	assert.deepEqual(
+		execute(file, "A", { v: 1, op: "read", keys: ["old", "ok"] }).rows,
+		[{ key: "old", value: 1 }],
+	);
+});
+
+test("newer and damaged databases never reset", async (t) => {
+	const file = fresh(t);
+	const db = new DatabaseSync(file);
+	db.exec("PRAGMA user_version=99");
+	db.close();
+	await assert.rejects(startup(file), /newer/);
+	const bad = fresh(t);
+	fs.writeFileSync(bad, "broken".repeat(80));
+	await assert.rejects(startup(bad));
+	assert.equal(fs.readFileSync(bad, "utf8"), "broken".repeat(80));
+});
+
+test("failed write rolls back without losing the last launch", async (t) => {
+	const file = fresh(t);
+	await startup(file);
+	const db = new DatabaseSync(file);
+	try {
+		db.exec(
+			"CREATE TRIGGER fail BEFORE UPDATE ON pilot BEGIN SELECT RAISE(ABORT,'simulated write failure'); END",
+		);
+		await assert.rejects(startup(file), /simulated write failure/);
+		assert.equal(
+			db.prepare("SELECT launches FROM pilot").get().launches,
+			1,
+		);
+	} finally {
+		db.close();
+	}
+});
+
+test("a held write lock and interrupted migration leave original state intact", async (t) => {
+	const file = fresh(t);
+	await startup(file);
+	const db = new DatabaseSync(file);
+	try {
+		db.exec("BEGIN IMMEDIATE");
+		await assert.rejects(startup(file), /locked|busy/);
+		db.exec("ROLLBACK");
+		assert.equal(
+			db.prepare("SELECT launches FROM pilot").get().launches,
+			1,
+		);
+	} finally {
+		db.close();
+	}
+	const conflict = fresh(t);
+	const old = new DatabaseSync(conflict);
+	old.exec("CREATE TABLE pilot(legacy TEXT)");
+	await assert.rejects(startup(conflict));
+	assert.equal(old.prepare("PRAGMA user_version").get().user_version, 0);
+	old.close();
+});

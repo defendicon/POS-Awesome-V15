@@ -10,6 +10,19 @@ permissions:
   contents: read
 
 jobs:
+  storage-contract:
+    name: IndexedDB and SQLite parity
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack yarn --cwd frontend install --frozen-lockfile
+      - run: corepack yarn --cwd frontend test:unit tests/storageContract.spec.ts tests/platformBoundary.spec.ts tests/mobileHostContract.spec.ts tests/terminalHandover.spec.ts
+      - run: node --test desktop-pilot/tests/host.test.cjs desktop-pilot/tests/terminal.test.cjs desktop-pilot/tests/sales.test.cjs desktop-pilot/tests/cutover.test.cjs
+      - run: npm run build:local
+
   frontend:
     name: Type-check, lint, unit, smoke
     runs-on: ubuntu-22.04

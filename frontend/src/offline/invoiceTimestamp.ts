@@ -2,10 +2,11 @@
 export function captureOfflineInvoiceTime(
 	invoice: Record<string, any>,
 	now = new Date(),
+	siteTimezone?: string,
 ) {
 	if (invoice._posa_offline_created_at) return;
 	const boot = (globalThis.frappe as any)?.boot;
-	const timezone = boot?.time_zone?.system || boot?.sysdefaults?.time_zone;
+	const timezone = siteTimezone || boot?.time_zone?.system || boot?.sysdefaults?.time_zone;
 	const parts = new Intl.DateTimeFormat("en-CA", {
 		...(timezone ? { timeZone: timezone } : {}),
 		year: "numeric",
