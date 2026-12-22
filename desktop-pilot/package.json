@@ -1,6 +1,6 @@
 {
   "name": "pos-offline-pilot",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "description": "Offline POS startup and SQLite pilot",
   "author": "POS Awesome",

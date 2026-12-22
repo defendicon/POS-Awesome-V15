@@ -757,7 +757,13 @@ export async function checkout({
 	const pending = history.filter((s: Row) => s.status !== "submitted");
 	const submitted = history.filter((s: Row) => s.status === "submitted");
 	if (command.op === "history")
-		return { pending, submitted, shift, revision };
+		return {
+			pending,
+			submitted,
+			shift,
+			revision,
+			tenders: tenderSummary(sales, settings?.precision),
+		};
 	const { op, code } = command;
 	const preview = op === "preview";
 	if (preview)
@@ -818,6 +824,7 @@ export async function checkout({
 				submitted,
 				lines: cart.lines,
 				drafts: [],
+				tenders: tenderSummary(sales, settings?.precision),
 				customer: cart.customer,
 				exchange: {
 					local: intent.local,

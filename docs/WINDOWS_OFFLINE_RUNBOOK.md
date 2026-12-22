@@ -1,6 +1,6 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.15.0
+## Release decision for 0.16.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
@@ -30,11 +30,17 @@ bench restart
 bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.installed
 ```
 
-Check that the last command returns true. Install Windows 0.15.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
+Check that the last command returns true. Install Windows 0.16.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
 
 The site-local `posa_terminal_changes` table holds keys and dependencies, including customer identifiers. Protect it like other site data. Triggers run in the source transaction, including direct Bin updates. An hourly scheduler job drains pending events when tills are idle. Monitor scheduler health and disk space. A missing journal table with triggers still active can block ERP writes. Always remove triggers before dropping the table. Truncation, backup restores and changes outside tracked tables can bypass tracking. After a restore or bulk table replacement, recreate the journal with uninstall then install and refresh each till.
 
 To prevent automatic setup on future migrations, set the site configuration flag `posa_disable_terminal_journal` to 1. To disable existing tracking during maintenance, run `bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.uninstall` before rolling back the code. This drops the POS sync triggers and journal only. Keep SQLite, queued invoices and the opening intact. The next refresh uses the compatibility path.
+
+### Register verification for 0.16.0
+
+- Use the sidebar to switch between Billing, Customers, Stock and Prices. Add an item and open Dashboard. Return to Billing and verify the same cart and total. Dashboard counts cover the cashier and opening on this device. Check company figures in ERPNext.
+- On desktop, verify catalog, invoice and payment side by side. On narrow screens, use PAY to reach payment. Check exact cash, change, split amounts, locked tenders, credit if allowed, keyboard shortcuts and receipt printing. Use Back or Escape to edit the cart.
+- In a disposable opening save an offline sale, then reconnect. Verify the invoice and its payment move from pending to submitted once. Compare per-method totals in each currency. Check returns and shift closing. Existing activation and web handover rules still apply.
 
 ### Payment and storage verification for 0.15.0
 

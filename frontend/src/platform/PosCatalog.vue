@@ -12,6 +12,7 @@ const props = defineProps<{
 	busy?: boolean;
 }>();
 const emit = defineEmits<{
+	section: [resource: Resource];
 	lock: [];
 	select: [action: Record<string, unknown>];
 	pricing: [list: string, name: string];
@@ -64,7 +65,7 @@ const headers = [
 	{ key: "item_name", title: "Name" },
 	{ key: "item_code", title: "Code" },
 	{ key: "rate", title: "Rate" },
-	{ key: "actual_qty", title: "Available QTY" },
+	{ key: "actual_qty", title: "Stock" },
 	{ key: "stock_uom", title: "UOM" },
 ];
 const number = (v: number) => String(v);
@@ -184,6 +185,7 @@ async function search(page = 0, enter = false) {
 function show(resource: Resource) {
 	clearLive();
 	active.value = resource;
+	emit("section", resource);
 	void nextTick(() => field.value?.focus());
 	query.value = "";
 	group.value = "";
@@ -219,6 +221,7 @@ onMounted(() => {
 function invoiceSearch(value: string, submit = false) {
 	clearLive();
 	active.value = "items";
+	emit("section", "items");
 	group.value = "";
 	query.value = value;
 	if (submit) void search(0, true);
@@ -235,7 +238,7 @@ defineExpose({ invoiceSearch, show, refresh: () => search(offset.value) });
 				:aria-pressed="active === id"
 				@click="show(id)"
 			>
-				{{ title }} {{ info.counts[id]?.toLocaleString() }}
+				{{ title }} <span>{{ info.counts[id]?.toLocaleString() }}</span>
 			</button>
 		</nav>
 		<form class="catalog-search" @submit.prevent="search()">
@@ -329,7 +332,13 @@ defineExpose({ invoiceSearch, show, refresh: () => search(offset.value) });
 							item.rate ?? (item.listRate ? "List " + item.listRate : "—")
 						}}</span></template
 					>
-					<template #stock="{ item }: any">{{ item.actual_qty ?? "—" }}</template>
+					<template #stock="{ item }: any"
+						><span
+							class="quantity"
+							:class="{ low: item.actual_qty != null && item.actual_qty <= 0 }"
+							>{{ item.actual_qty ?? "—" }}</span
+						></template
+					>
 				</ItemsSelectorTable>
 			</template>
 			<table v-else>
@@ -638,7 +647,67 @@ th {
 @media (max-width: 460px) {
 	.catalog nav:first-child button {
 		font-size: 12px;
+		padding: 4px 0;
+	}
+	.catalog nav:first-child button span {
+		display: block;
+		font-size: 11px;
+	}
+	.results :deep(.v-table table) {
+		min-width: 370px;
+	}
+}
+.quantity {
+	background: #11a17b19;
+	padding: 4px 6px;
+	border-radius: 7px;
+	font-weight: 600;
+}
+.quantity.low {
+	background: #f366641c;
+	color: var(--danger);
+}
+.catalog {
+	container-type: inline-size;
+}
+@container (max-width:445px) {
+	.catalog-search {
+		gap: 4px;
+		padding: 4px;
+	}
+	.catalog-search input[type="search"] {
+		min-width: 90px;
+	}
+	.catalog-search input[type="number"] {
+		width: 44px;
+	}
+	.catalog-search button {
+		padding: 7px;
+	}
+	.catalog nav:first-child button {
+		font-size: 12px;
 		overflow-wrap: anywhere;
+	}
+	.results :deep(.v-table td),
+	.results :deep(.v-table th) {
+		padding: 4px;
+		font-size: 12px;
+		overflow-wrap: normal;
+		word-break: normal;
+	}
+	.results :deep(.v-table td) {
+		overflow-wrap: break-word;
+		max-width: 140px;
+	}
+	.results button {
+		white-space: nowrap;
+		padding: 6px;
+	}
+	.catalog-settings {
+		gap: 6px;
+	}
+	nav button {
+		padding: 6px;
 	}
 }
 </style>

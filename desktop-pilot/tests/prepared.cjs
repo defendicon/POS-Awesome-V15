@@ -598,12 +598,26 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByRole("button", { name: "Apply", exact: true })
 					.click();
 				await page.getByText("Total 123.45 PKR").waitFor();
+				await page.setViewportSize({ width: 1600, height: 900 });
+				await page.getByText("Split payment", { exact: true }).waitFor();
 				if (process.env.POS_TEST_CAPTURE)
-					await page.screenshot({
-						path: path.join(os.tmpdir(), "pos15-cart.png"),
-					});
+					await page.screenshot({ path: path.join(os.tmpdir(), "pos16-cart.png") });
+				await page.getByRole("button", { name: "Dashboard" }).click();
+				await page.getByText("Register overview").waitFor();
+				if (process.env.POS_TEST_CAPTURE)
+					await page.screenshot({ path: path.join(os.tmpdir(), "pos16-dashboard.png") });
+				await page.getByText("Go to billing").click();
+				await page.getByText("Total 123.45 PKR").waitFor();
+				await page.setViewportSize({ width: 1024, height: 720 });
+				await page.getByLabel("Cash received").fill("200");
+				await page.getByText("Return change").waitFor();
+				await page.getByText("Back to cart").click();
+				assert.equal(await page.getByLabel("Cash received").inputValue(), "123.45");
 				await page.getByText("Save & Clear").click();
 				await page.getByText("Drafts · 1").waitFor();
+				await page.getByRole("button", { name: "Dashboard" }).click();
+				await page.getByText("Saved drafts", { exact: true }).click();
+				await page.getByText("Resume draft").waitFor();
 			}
 			if (phase === 2) {
 				await page.getByText("Drafts · 1").click();
@@ -656,7 +670,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByText("PKR 76.55", { exact: true }).waitFor();
 				if (process.env.POS_TEST_CAPTURE)
 					await page.screenshot({
-						path: path.join(os.tmpdir(), "pos15-pay.png"),
+						path: path.join(os.tmpdir(), "pos16-pay.png"),
 					});
 				await page.evaluate(() => {
 					window.print = () => {

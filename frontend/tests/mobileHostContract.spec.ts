@@ -118,5 +118,7 @@ it("a mobile host can resume an interrupted sale, reprint and reconcile without 
 	await resume("online_resume");
 	await resume("online_resume");
 	expect(call).toHaveBeenCalledTimes(2);
-	expect((await run({ op: "history" })).submitted[0].erp).toBe("SINV-1");
+	const history = await run({ op: "history" });
+	expect(history.submitted[0].erp).toBe("SINV-1");
+	expect(history.tenders).toMatchObject([{ pending: 0, submitted: 158.4 }]);
 });

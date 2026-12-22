@@ -1,0 +1,546 @@
+/* The panes share the available height. Each list scrolls independently. */
+.register {
+	display: grid;
+	grid-template-columns: 82px minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
+	background: #f0f4f8;
+	padding: 0;
+	gap: 0;
+	--brand: #007564;
+	--line: #dce5ed;
+	--wash: #f4f7fb;
+}
+.register.wide {
+	grid-template-columns: 166px minmax(0, 1fr);
+}
+.register.standalone {
+	grid-template-columns: minmax(0, 1fr);
+}
+.main-area {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	gap: 12px;
+	padding: 0 14px 6px;
+}
+.rail {
+	display: flex;
+	flex-direction: column;
+	padding: 10px 7px;
+	gap: 7px;
+	overflow: auto;
+	background: linear-gradient(#10273d, #0e1e33);
+	color: #c8d8e5;
+}
+.rail button {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	align-items: center;
+	justify-content: center;
+	font-size: 11px;
+	font-weight: 600;
+	min-height: 62px;
+	border: 0;
+	padding: 6px 0;
+	white-space: nowrap;
+}
+.rail button .v-icon {
+	font-size: 22px;
+}
+.rail button[aria-pressed="true"] {
+	background: #136b67;
+	color: #fff;
+	box-shadow: inset 3px 0 #5be0c8;
+}
+.rail .logo {
+	color: white;
+	margin-bottom: 10px;
+	min-height: 48px;
+}
+.logo .v-icon {
+	width: 40px;
+	height: 40px;
+	border-radius: 13px;
+	background: #0c9481;
+}
+.rail .rail-toggle {
+	margin-top: auto;
+	min-height: 44px;
+	background: #ffffff0c;
+}
+.wide .rail button {
+	flex-direction: row;
+	justify-content: flex-start;
+	gap: 10px;
+	padding: 8px 10px;
+	font-size: 14px;
+	min-height: 48px;
+}
+.topbar {
+	margin: 0 -14px;
+	padding: 11px 18px;
+	border-radius: 0;
+	background: rgb(var(--v-theme-surface));
+	color: inherit;
+	box-shadow: none;
+	border-bottom: 1px solid var(--line);
+}
+.topbar strong {
+	color: inherit;
+	font-size: 18px;
+}
+.operator,
+.topbar > [role="status"] {
+	color: var(--muted);
+	font-size: 12px;
+}
+.topbar > button,
+.terminal-menu {
+	background: var(--wash);
+	border: 1px solid var(--line);
+	min-height: 38px;
+}
+.terminal-menu > div {
+	color: white;
+}
+.connection {
+	background: #108e7418;
+	color: var(--brand);
+}
+.disconnected {
+	background: #f4a31b22;
+	color: #98570e;
+}
+:global(html[data-theme="dark"] .connection) {
+	color: #80edcb;
+}
+:global(html[data-theme="dark"] .disconnected) {
+	color: #ffd390;
+}
+.workspace {
+	display: grid;
+	grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.1fr) clamp(296px, 24vw, 390px);
+	grid-template-rows: minmax(0, 1fr);
+	gap: 12px;
+}
+.workspace:has(.exchanging) {
+	grid-template-columns: 2fr 3fr;
+}
+.workspace > .catalog,
+.invoice,
+.payment {
+	background: rgb(var(--v-theme-surface));
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	padding: 14px;
+	box-shadow: 0 2px 6px #18385205;
+	min-width: 0;
+	min-height: 0;
+}
+.workspace > .catalog {
+	overflow: auto;
+}
+.workspace .invoice,
+.invoice fieldset {
+	gap: 9px;
+}
+.invoice header h3,
+.payment h3 {
+	font-size: 16px;
+	letter-spacing: -0.25px;
+}
+.invoice .customer {
+	grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+	gap: 6px;
+}
+.customer > * {
+	padding: 8px 10px;
+}
+.invoice .customer :deep(.dp__main) {
+	max-width: 100%;
+	width: 135px;
+}
+.customer :deep(.dp__input) {
+	padding-block: 3px;
+	font-size: 14px;
+	padding-right: 4px;
+}
+.customer :deep(.customer-search > button) {
+	font-size: 15px;
+}
+.actions details {
+	border: 0;
+	padding: 2px;
+}
+.actions summary {
+	font-size: 13px;
+	color: var(--muted);
+}
+.checkout-dock {
+	display: block;
+}
+.quick-actions {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 5px;
+}
+.quick-actions button:not(.pay) {
+	font-size: 12px;
+	padding: 6px 3px;
+}
+.quick-actions .pay {
+	min-height: 40px;
+	padding: 8px;
+}
+.history {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px 12px;
+	font-size: 13px;
+}
+.history details {
+	border: none;
+	padding: 4px 0;
+}
+.history details[open] {
+	width: 100%;
+}
+.cart-scroll :deep(.posa-cart-item-row) {
+	background: var(--wash);
+	border-radius: 10px;
+	padding: 7px 6px;
+	margin-bottom: 8px;
+	border: 1px solid var(--line);
+}
+.cart-scroll :deep(.posa-cart-item-row td) {
+	font-size: 13px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.cart-scroll :deep(.posa-cart-item-row td:first-child) {
+	font-weight: 700;
+}
+.cart-scroll input,
+.cart-scroll select {
+	padding: 7px 5px;
+	background: rgb(var(--v-theme-surface));
+	max-width: 100%;
+}
+.cart-scroll button {
+	font-size: 12px;
+	padding: 6px;
+}
+.payment {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	overflow: auto;
+	scrollbar-width: thin;
+}
+.payment > header {
+	flex: none;
+	margin: 0;
+	min-height: 30px;
+}
+.payment > header button:not(.pay) {
+	padding: 5px 8px;
+	font-size: 12px;
+	min-height: 32px;
+}
+.bill-total {
+	background: linear-gradient(125deg, #132c48, #105651);
+	color: #fff;
+	border-radius: 13px;
+	padding: 16px;
+	display: grid;
+	gap: 5px;
+}
+.bill-total div {
+	display: flex;
+	justify-content: space-between;
+	font-size: 13px;
+	color: #e0edf7;
+}
+.bill-total strong {
+	font-size: clamp(20px, 1.55vw, 28px);
+	letter-spacing: -0.5px;
+	overflow-wrap: anywhere;
+	border-top: 1px solid #ffffff32;
+	padding-top: 10px;
+	margin-top: 5px;
+}
+.waiting {
+	display: grid;
+	place-content: center;
+	text-align: center;
+	justify-items: center;
+	flex: 1;
+	color: var(--muted);
+	gap: 10px;
+	padding: 18px;
+}
+.waiting b {
+	font-size: 16px;
+}
+.payment-readout {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 6px;
+}
+.payment-readout span {
+	background: var(--wash);
+	border-radius: 9px;
+	padding: 10px;
+	font-size: 12px;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.payment-readout b {
+	display: block;
+	font-size: 17px;
+}
+.payment fieldset {
+	min-width: 0;
+}
+.payment form {
+	margin: 10px 0 0;
+	gap: 8px;
+}
+.payment form > label {
+	display: flex;
+	align-items: center;
+	width: 100%;
+}
+.payment .mode-buttons {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(102px, 1fr));
+}
+.payment form button:not(.pay) {
+	min-height: 38px;
+	padding: 7px 9px;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+.payment .mode-buttons button {
+	min-height: 44px;
+}
+.payment .tender {
+	gap: 7px;
+}
+.tender label {
+	min-width: 0;
+	flex: 1 1 97px;
+	font-size: 12px;
+}
+.tender select,
+.tender input {
+	min-width: 0;
+	min-height: 42px;
+	font-size: 16px;
+	color: inherit;
+	background: var(--wash);
+}
+.tender input {
+	font-variant-numeric: tabular-nums;
+}
+.payment .cash-suggestions {
+	gap: 5px;
+}
+.payment .cash-suggestions button {
+	flex: 1 1 auto;
+	min-height: 34px;
+	padding: 5px 8px;
+}
+.payment form .settle-banner {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	padding: 8px;
+	gap: 6px;
+	font-size: 13px;
+}
+.settle-banner strong {
+	font-size: 18px;
+}
+.payment .submit-actions {
+	gap: 6px;
+	position: sticky;
+	bottom: -1px;
+	border-top: 1px solid var(--line);
+	padding: 10px 0 0;
+}
+.submit-actions button {
+	width: 100%;
+	flex: 1 1 100%;
+	min-height: 42px;
+}
+.payment .pay {
+	font-size: 15px;
+	padding: 10px;
+}
+footer {
+	padding: 0 2px;
+}
+@media (min-width: 801px) and (max-width: 1250px) {
+	.register,
+	.register.wide {
+		grid-template-columns: 66px minmax(0, 1fr);
+	}
+	.register.wide .rail {
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 165px;
+		z-index: 40;
+	}
+	.rail {
+		padding-inline: 4px;
+	}
+	.rail button {
+		font-size: 10px;
+	}
+	.main-area {
+		padding: 0 6px 5px;
+		gap: 7px;
+	}
+	.topbar {
+		margin: 0 -6px;
+		gap: 6px;
+		font-size: 12px;
+		padding: 7px 9px;
+	}
+	.topbar strong {
+		font-size: 15px;
+	}
+	.topbar > button,
+	.terminal-menu {
+		padding: 7px;
+	}
+	.operator {
+		max-width: 100px;
+	}
+	.workspace {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.14fr) clamp(236px, 25vw, 290px);
+		gap: 7px;
+	}
+	.workspace > .catalog,
+	.invoice,
+	.payment {
+		padding: 8px;
+		border-radius: 12px;
+	}
+	.quick-actions {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.quick-actions button:not(.pay) {
+		min-height: 32px;
+	}
+	.invoice .customer > * {
+		padding: 6px;
+	}
+	.payment {
+		gap: 8px;
+	}
+	.bill-total {
+		padding: 12px;
+	}
+	.payment form button:not(.pay) {
+		padding: 6px;
+		font-size: 12px;
+	}
+}
+@media (min-width: 801px) and (max-height: 800px) {
+	.payment,
+	.payment form,
+	.payment .submit-actions {
+		gap: 5px;
+	}
+	.payment form {
+		margin-top: 5px;
+	}
+	.payment-readout span,
+	.payment form .settle-banner {
+		padding: 5px 8px;
+	}
+	.payment form .settle-banner strong {
+		font-size: 16px;
+	}
+	.payment .bill-total {
+		padding: 8px 12px;
+		gap: 2px;
+	}
+	.payment form button:not(.pay) {
+		padding: 4px 5px;
+		min-height: 33px;
+	}
+	.payment form .cash-suggestions button {
+		padding-inline: 3px;
+		font-size: 11px;
+	}
+	.payment .submit-actions {
+		padding-top: 5px;
+	}
+}
+@media (max-width: 800px) {
+	.register,
+	.register.wide {
+		height: auto;
+		display: flex;
+		flex-direction: column;
+	}
+	.main-area {
+		padding: 0 8px 10px;
+	}
+	.rail {
+		position: sticky;
+		top: 0;
+		z-index: 32;
+		flex-direction: row;
+		gap: 3px;
+		padding: 5px;
+		flex-shrink: 0;
+	}
+	.rail .logo,
+	.rail .rail-toggle {
+		display: none;
+	}
+	.rail button {
+		flex: 1 0 61px;
+		min-height: 54px;
+		font-size: 11px;
+	}
+	.workspace,
+	.workspace:has(.exchanging) {
+		display: flex;
+		flex-direction: column;
+	}
+	.workspace > .catalog {
+		height: 54dvh;
+		min-height: 360px;
+	}
+	.invoice,
+	.payment {
+		flex: none;
+		min-height: 0;
+	}
+	.topbar {
+		margin: 0 -8px;
+		padding: 8px;
+	}
+	.payment {
+		scroll-margin-top: 68px;
+	}
+	.quick-actions {
+		grid-template-columns: repeat(2, 1fr);
+	}
+	.workspace.reviewing .catalog {
+		display: none;
+	}
+}
+@media (pointer: coarse) {
+	.register button,
+	.payment form button:not(.pay) {
+		min-height: 44px;
+	}
+}

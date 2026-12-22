@@ -13,7 +13,7 @@ import { resolveCounterGridPaymentShortcut } from "../posapp/utils/counterGridPa
 import CustomerSearch from "./CustomerSearch.vue";
 import PosCatalog from "./PosCatalog.vue";
 import CartItemRow from "../posapp/components/pos/invoice/CartItemRow.vue";
-import PaymentSummary from "../posapp/components/pos/payments/PaymentSummary.vue";
+import RegisterDashboard from "./RegisterDashboard.vue";
 import type { TerminalHost, Prepared } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; info?: Prepared; currency?: string }>();
 const emit = defineEmits<{ lock: [] }>();
@@ -66,12 +66,22 @@ function suggestions(index: number) {
 	);
 }
 function paymentKey(event: KeyboardEvent) {
-	if (!payment.value || busy.value || receipt.value || event.isComposing) return;
+	if (dashboard.value || busy.value || receipt.value || event.isComposing || shiftPanel.value) return;
+	if (event.key === "Escape" && payment.value) {
+		editCart();
+		return;
+	}
+	if (!ready.value) return;
 	const shortcut = resolveCounterGridPaymentShortcut(event, state.value.modes.length);
 	if (!shortcut) return;
 	event.preventDefault();
-	if (shortcut.type === "submit") pay(shortcut.print);
-	else if (!credit.value) quickTender(state.value.modes[shortcut.index]);
+	if (shortcut.type === "submit") {
+		if (payment.value) pay(shortcut.print);
+		else void reviewPayment();
+	} else if (!credit.value) {
+		payment.value = true;
+		quickTender(state.value.modes[shortcut.index]);
+	}
 }
 const exchangeMode = ref(""),
 	exchangeId = ref("");
@@ -119,7 +129,47 @@ const money = (v: number) =>
 		minimumFractionDigits: state.value?.precision ?? 2,
 		maximumFractionDigits: state.value?.precision ?? 2,
 	});
-const currencySymbol = (code: string) => code;
+const dashboard = ref(false);
+const railWide = ref(false);
+const activePanel = ref("items");
+const paymentPane = ref<HTMLElement>();
+const ready = computed(
+	() =>
+		!!state.value?.enabled &&
+		!!state.value?.items?.length &&
+		!state.value.exchange &&
+		!state.value.shift?.closed &&
+		!dirty() &&
+		!busy.value &&
+		!clearRequested.value,
+);
+const destinations = [
+	["items", "Billing", "mdi-point-of-sale"],
+	["customers", "Customers", "mdi-account-multiple-outline"],
+	["stock", "Stock", "mdi-package-variant-closed"],
+	["prices", "Prices", "mdi-tag-outline"],
+] as const;
+function navigate(target: "items" | "customers" | "stock" | "prices") {
+	dashboard.value = false;
+	activePanel.value = target;
+	catalog.value?.show(target);
+}
+async function reviewPayment() {
+	if (!ready.value) return;
+	payment.value = true;
+	await nextTick();
+	const input = paymentPane.value?.querySelector<HTMLInputElement>(".tender input");
+	input?.focus();
+	input?.select();
+	if (window.innerWidth <= 800) paymentPane.value?.scrollIntoView({ block: "start" });
+}
+function editCart() {
+	payment.value = false;
+	credit.value = false;
+	resetPayments();
+	reason.value = "";
+}
+
 const online = ref(navigator.onLine);
 function network() {
 	online.value = navigator.onLine;
@@ -546,7 +596,7 @@ function difference(total: number) {
 }
 function pay(print = false) {
 	const s = state.value;
-	if (!payment.value || !canPay.value) return;
+	if (!ready.value || !canPay.value || dashboard.value || shiftPanel.value) return;
 	void send(
 		{
 			op: "pay",
@@ -590,969 +640,1036 @@ onUnmounted(() => {
 });
 </script>
 <template>
-	<section class="register">
-		<header v-if="info" class="topbar">
-			<strong><v-icon icon="mdi-storefront-outline" /> POS {{ info.company }}</strong>
-			<span class="operator">{{ info.name }} · {{ info.cashier }}</span>
-			<span class="connection" :class="{ disconnected: !online }"
-				><v-icon :icon="online ? 'mdi-wifi' : 'mdi-wifi-off'" />
-				{{ online ? "Online" : "Offline" }}</span
-			>
+	<section class="register" :class="{ wide: railWide, standalone: !info }">
+		<nav class="rail" aria-label="Register navigation" v-if="info">
 			<button
-				v-if="!connected"
-				:disabled="busy || restoring || (!state?.enabled && !state?.pending?.length)"
-				@click="connect"
+				class="logo"
+				aria-label="Toggle sidebar"
+				:aria-expanded="railWide"
+				@click="railWide = !railWide"
 			>
-				Sign in and enable automatic sync
-			</button>
-			<span role="status">{{
-				!online ? "Saving locally" : sending ? "Checking ERPNext…" : syncText
-			}}</span>
-			<button
-				v-if="connected"
-				:disabled="!online || fetching || sending || busy"
-				@click="refreshCatalog(true)"
-			>
-				Refresh now
+				<v-icon icon="mdi-storefront-outline" /><b v-if="railWide">POS Awesome</b>
 			</button>
 			<button
-				v-if="state?.shift"
-				:disabled="busy || payment || !!state.exchange || !state.enabled"
-				@click="toggleShift"
+				:aria-pressed="dashboard"
+				:disabled="!state || payment || shiftPanel || !!state.exchange"
+				@click="dashboard = true"
 			>
-				<v-icon icon="mdi-cash-register" /> {{ state.shift.id ? "Close Shift" : "Open Shift" }}
-				<span v-if="state.shift.pending">· {{ state.shift.pending }} pending</span>
+				<v-icon icon="mdi-view-dashboard-outline" />Dashboard
 			</button>
-			<button @click="emit('lock')"><v-icon icon="mdi-lock-outline" /> Lock terminal</button>
-			<details class="terminal-menu">
-				<summary>Menu <v-icon icon="mdi-menu-down" /></summary>
-				<div>
-					<button :disabled="busy || restoring || sending || fetching" @click="forgetSession">
-						Forget ERPNext sign-in and lock
-					</button>
-					<button :disabled="busy" @click="send({ op: 'read' })">Reload cart</button>
-					<button :disabled="busy || !state" @click="send({ op: 'backup' })">
-						Verify and back up
-					</button>
-				</div>
-			</details>
-		</header>
-		<div v-if="info?.stale" role="alert">
-			Cached data is stale. Refresh online before relying on these values.
-		</div>
-		<div v-if="info && state && !state.enabled" role="alert">
-			Billing is disabled · Lock terminal, sign in to ERPNext and activate this opening after web
-			handover. You can still review saved invoices.
-		</div>
-		<section class="shift-sheet" v-if="shiftPanel && state?.shift">
-			<header>
-				<strong>{{
-					state.shift.id ? "Reconcile payment methods and close shift" : "Opening balances"
-				}}</strong
-				><button @click="shiftPanel = false">Back</button>
-			</header>
-			<p>
-				{{ info?.cashier }} · {{ info?.currency }} · {{ state.shift.count }} sales and returns.
-				Counts include pending payments on this device. ERPNext opening stays open.
-			</p>
-			<form
-				@submit.prevent="
-					send({
-						op: state.shift.id ? 'closeShift' : 'openShift',
-						id: state.shift.id,
-						counts: [...counts],
-					})
+			<button
+				v-for="[id, label, icon] in destinations"
+				:key="id"
+				:aria-pressed="!dashboard && activePanel === id"
+				:disabled="payment"
+				@click="navigate(id)"
+			>
+				<v-icon :icon="icon" />{{ label }}
+			</button>
+			<button
+				:disabled="(!state?.submitted?.length && !state?.pending?.length) || payment"
+				@click="
+					dashboard = false;
+					nextTick(() => historyPanel(!!state.submitted.length));
 				"
 			>
-				<label v-for="(r, i) in state.shift.balances" :key="r.mode"
-					>{{ r.mode }} <span v-if="state.shift.id">Expected {{ r.expected }}</span
-					><input required min="0" step="any" type="number" v-model.number="counts[i]"
-				/></label>
-				<button
-					:disabled="busy || !counts.length || !!state.lines.length || !!state.drafts.length"
+				<v-icon icon="mdi-receipt-text-outline" />Invoices
+			</button>
+			<button
+				class="rail-toggle"
+				:aria-label="railWide ? 'Collapse navigation' : 'Expand navigation'"
+				@click="railWide = !railWide"
+			>
+				<v-icon :icon="railWide ? 'mdi-chevron-double-left' : 'mdi-chevron-double-right'" />
+			</button>
+		</nav>
+		<div class="main-area">
+			<header v-if="info" class="topbar">
+				<strong>{{ info.company }}</strong>
+				<span class="operator">{{ info.name }} · {{ info.cashier }}</span>
+				<span class="connection" :class="{ disconnected: !online }"
+					><v-icon :icon="online ? 'mdi-wifi' : 'mdi-wifi-off'" />
+					{{ online ? "Online" : "Offline" }}</span
 				>
-					Confirm {{ state.shift.id ? "closing" : "opening" }}
+				<button
+					v-if="!connected"
+					:disabled="busy || restoring || (!state?.enabled && !state?.pending?.length)"
+					@click="connect"
+				>
+					Sign in and enable automatic sync
 				</button>
-			</form>
-			<p v-if="state.lines.length || state.drafts.length">Clear sales and drafts first.</p>
-		</section>
-		<div v-if="state?.shift?.closed" class="closed-banner">
-			Shift closed · {{ state.shift.last.count }} transactions
-			<span v-for="r in state.shift.last.balances" :key="r.mode"
-				>{{ r.mode }} {{ r.counted }} · Difference {{ r.difference }}
-			</span>
-			· Open Shift to resume billing
-		</div>
-		<div class="workspace">
-			<aside v-if="payment && state" class="order-summary">
-				<header>
-					<h3><v-icon icon="mdi-receipt-text-outline" /> Sale summary</h3>
-					<span
-						>{{ state.items.length }}
-						{{ state.items.length === 1 ? "line" : "lines" }}</span
-					>
-				</header>
-				<div class="order-lines">
-					<div v-for="(item, i) in state.items" :key="i">
-						<div>
-							<strong>{{ item.item_name || item.item_code }}</strong
-							><small>{{ item.qty }} {{ item.uom }} × {{ money(item.rate) }}</small>
-						</div>
-						<b>{{ money(item.amount ?? item.rate * item.qty) }}</b>
-					</div>
-				</div>
-				<div class="breakdown">
-					<p>
-						<span>Net amount</span><b>{{ money(state.net) }}</b>
-					</p>
-					<p>
-						<span>Tax</span><b>{{ money(state.tax) }}</b>
-					</p>
-					<p v-if="state.promotion">Promotion applied · {{ money(state.promotion) }}</p>
-				</div>
-				<div class="summary">
-					<small>Amount due</small
-					><strong>{{ info?.currency || currency }} {{ money(state.total) }}</strong>
-				</div>
-			</aside>
-			<PosCatalog
-				v-show="!payment"
-				v-if="info"
-				ref="catalog"
-				:host="host"
-				:info="info"
-				:price-list="state?.list || list"
-				:live="connected && online"
-				:enabled="
-					!!state?.enabled &&
-					!state?.shift?.closed &&
-					!payment &&
-					!state?.order &&
-					!state?.exchange
-				"
-				:busy="busy"
-				@lock="emit('lock')"
-				@select="send"
-				@pricing="pricing"
-			/>
-			<section class="invoice">
-				<p v-if="message" role="status" class="notice">{{ message }}</p>
-				<fieldset v-if="state" :disabled="busy">
-					<form
-						v-if="orderVisible && state.allowOrders && !state.lines.length && state.enabled"
-						@submit.prevent="send({ op: 'order', name: orderNumber })"
-					>
-						<input
-							v-model.trim="orderNumber"
-							placeholder="Sales Order number"
-							aria-label="Sales Order number"
-							style="width: 190px"
-							maxlength="140"
-						/>
-						<button :disabled="!connected || !orderNumber">Select S.O</button
-						><small v-if="!connected">Enable sync to verify orders.</small>
-					</form>
-					<p v-if="state.order">
-						Linked order {{ state.order }} · Online confirmation required at payment.
-					</p>
-					<div v-if="state.exchange" role="alert">
-						<strong>Exchange · {{ state.exchange.against }}</strong>
-						<p>
-							Replacement {{ state.exchange.total }} ·
-							{{
-								state.exchange.difference > 0
-									? "Collect"
-									: state.exchange.difference < 0
-										? "Customer credit"
-										: "Even exchange"
-							}}
-							{{ Math.abs(state.exchange.difference) }} {{ state.exchange.mode }}
-						</p>
-						<p>
-							Request {{ state.exchange.id }} · If interrupted, repeat this check with the
-							same request.
-						</p>
+				<span role="status">{{
+					!online ? "Saving locally" : sending ? "Checking ERPNext…" : syncText
+				}}</span>
+				<button
+					v-if="connected"
+					:disabled="!online || fetching || sending || busy"
+					@click="refreshCatalog(true)"
+				>
+					Refresh now
+				</button>
+				<button
+					v-if="state?.shift && !dashboard"
+					:disabled="busy || payment || !!state.exchange || !state.enabled"
+					@click="toggleShift"
+				>
+					<v-icon icon="mdi-cash-register" />
+					{{ state.shift.id ? "Close Shift" : "Open Shift" }}
+					<span v-if="state.shift.pending">· {{ state.shift.pending }} pending</span>
+				</button>
+				<button @click="emit('lock')"><v-icon icon="mdi-lock-outline" /> Lock terminal</button>
+				<details class="terminal-menu">
+					<summary>Menu <v-icon icon="mdi-menu-down" /></summary>
+					<div>
 						<button
-							:disabled="!connected && !state.exchange.local"
-							@click="send({ op: 'finishExchange', id: state.exchange.id })"
+							:disabled="busy || restoring || sending || fetching"
+							@click="forgetSession"
 						>
-							{{
-								state.exchange.local
-									? "Save offline exchange"
-									: "Check and submit exchange"
-							}}
+							Forget ERPNext sign-in and lock
+						</button>
+						<button :disabled="busy" @click="send({ op: 'read' })">Reload cart</button>
+						<button :disabled="busy || !state" @click="send({ op: 'backup' })">
+							Verify and back up
 						</button>
 					</div>
-					<template v-else
-						><div class="customer">
-							<CustomerSearch
-								:host="host"
-								:label="customerName || state.customer || 'Select customer'"
-								:disabled="busy || !state.enabled || payment || !!state.order"
-								@choose="(customer) => send({ op: 'customer', customer })"
-								@browse="catalog?.show('customers')"
-								@lock="emit('lock')"
-							/>
-							<div>
-								<small>Posting and Price List</small>
-								<VueDatePicker
-									v-if="state.changeDate"
-									:model-value="state.date"
-									model-type="yyyy-MM-dd"
-									format="dd-MM-yyyy"
-									:enable-time-picker="false"
-									auto-apply
-									teleport
-									:clearable="state.manualDate"
-									:disabled="!state.enabled || payment || !!state.order"
-									aria-label="Posting Date"
-									@update:model-value="changeDate"
-								/>
-								<strong v-else>{{ state.date }}</strong>
-								<span>{{ state.list || list }}</span>
-							</div>
-						</div>
-						<div v-if="state.offers && state.lines.length && !payment" class="actions">
-							<button v-if="state.offer" @click="send({ op: 'removeOffer' })">
-								Remove {{ state.offer }}
-							</button>
-							<details v-else>
-								<summary>Offers · {{ state.offers.length }} &amp; Coupons</summary>
-								<form @submit.prevent="send({ op: 'offer', coupon })">
-									<input
-										v-model.trim="coupon"
-										placeholder="Coupon code"
-										aria-label="Coupon code"
-										maxlength="100"
-										autocomplete="off"
-									/>
-									<button :disabled="(!connected && !state.offlineOffers) || !coupon">
-										Apply coupon
-									</button>
-									<button
-										v-for="o in state.offers"
-										:key="o.name"
-										type="button"
-										:disabled="!connected && !state.offlineOffers"
-										@click="send({ op: 'offer', name: o.name })"
-									>
-										{{ o.title }}
-									</button>
-								</form>
-								<small v-if="state.offlineOffers"
-									>Cached offers · ERPNext verifies redemption on sync.</small
-								><small v-else-if="!connected"
-									>Enable sync to verify offers and coupons.</small
-								>
-							</details>
-						</div>
-						<p v-for="warning in state.warnings" :key="warning" role="alert">
-							{{ warning }}
-						</p>
-						<p v-if="state.exchangeRate && state.exchangeRate !== 1">
-							Exchange rate {{ state.exchangeRate }}
-						</p>
-						<p v-if="state.promotion">Promotion −{{ state.promotion }}</p>
-						<p v-for="gift in state.gifts" :key="gift.item_code">
-							Free · {{ gift.item_name || gift.item_code }} × {{ gift.qty }}
-							{{ gift.uom }}
-						</p>
-						<p v-if="state.blocked" role="alert">{{ state.blocked }}</p>
-						<template v-if="!payment">
-							<header>
-								<h3>Invoice Items · {{ state.lines.length }}</h3>
-								<span>{{ state.doctype }}</span>
-							</header>
-							<form class="invoice-search" @submit.prevent>
-								<v-icon icon="mdi-magnify" />
-								<input
-									placeholder="Search items or barcode"
-									aria-label="Invoice item search"
-									type="search"
-									maxlength="140"
-									:disabled="!state.enabled || state.shift?.closed || !!state.order"
-									@input="
-										catalog?.invoiceSearch(
-											($event.target as HTMLInputElement).value,
-										)
-									"
-									@keydown.enter.prevent="scanInvoice"
-									@keydown.esc="clearInvoiceSearch"
-								/>
-							</form>
-							<div v-if="showDrafts" class="draft-list">
-								<p v-if="state.lines.length">
-									Save or cancel your current sale before resuming a draft.
-								</p>
-								<p v-for="d in state.drafts" :key="d.id">
-									{{ d.customer }} · {{ d.count }} lines ·
-									{{ new Date(d.saved).toLocaleString() }}
-									<button
-										:disabled="!state.enabled || !!state.lines.length"
-										@click="send({ op: 'resumeDraft', id: d.id })"
-									>
-										Resume draft
-									</button>
-								</p>
-							</div>
-							<div class="cart-scroll">
-								<p v-if="!state.lines.length" class="empty">
-									<v-icon size="42" icon="mdi-cart-outline" /><strong
-										>Your cart is empty</strong
-									>Scan a barcode or select an item to begin.
-								</p>
-								<table v-else-if="state.items">
-									<thead>
-										<tr>
-											<th>Name</th>
-											<th>List rate</th>
-											<th>Qty</th>
-											<th>UOM</th>
-											<th>Discount %</th>
-											<th>Rate</th>
-											<th>Amount</th>
-											<th>Actions</th>
-										</tr>
-									</thead>
-									<tbody>
-										<CartItemRow
-											v-for="(line, i) in state.lines"
-											:key="state.revision + '-' + line.code"
-											:item="state.items[i]"
-											:controls-key="
-												JSON.stringify([
-													line.qty,
-													line.uom,
-													line.discount,
-													state.enabled,
-													state.order,
-													editingOther(Number(i)),
-												])
-											"
-											:visible-columns="columns"
-											:row-index="Number(i)"
-											:pos-profile="info"
-											:display-currency="info?.currency || currency || ''"
-											:is-negative="(n: number) => n < 0"
-											:currency-symbol="() => ''"
-											:format-currency="format"
-											:format-float="format"
-										>
-											<template #controls>
-												<td>
-													<input
-														v-model.number="line.qty"
-														:disabled="
-															!state.enabled ||
-															!!state.order ||
-															editingOther(Number(i))
-														"
-														aria-label="Qty"
-														type="number"
-														min="0.000001"
-														step="any"
-														@keydown.enter="send({ op: 'edit', ...line })"
-													/>
-												</td>
-												<td>
-													<select
-														v-model="line.uom"
-														:disabled="
-															!state.enabled ||
-															!!state.order ||
-															editingOther(Number(i))
-														"
-														aria-label="UOM"
-													>
-														<option
-															v-for="unit in state.items[i].units"
-															:key="unit"
-														>
-															{{ unit }}
-														</option></select
-													><small v-if="state.items[i].available != null"
-														>{{ state.items[i].available }} available</small
-													>
-												</td>
-												<td>
-													<input
-														v-if="state.items[i].editable"
-														v-model.number="line.discount"
-														:disabled="
-															!state.enabled ||
-															!!state.order ||
-															editingOther(Number(i))
-														"
-														aria-label="Discount %"
-														type="number"
-														min="0"
-														max="100"
-														step="any"
-													/>
-													<span v-else
-														>{{ state.items[i].discount_percentage }}%</span
-													><small
-														>{{ state.items[i].discount_amount }} per
-														unit</small
-													>
-												</td>
-												<td>
-													{{ state.items[i].rate
-													}}<small v-if="line.batch"
-														>Batch {{ line.batch }}</small
-													><small v-if="line.serials"
-														>Serial {{ line.serials }}</small
-													>
-												</td>
-												<td>{{ state.items[i].amount }}</td>
-												<td>
-													<button
-														v-if="state.enabled && !state.order"
-														:disabled="!changed(line, Number(i))"
-														@click="send({ op: 'edit', ...line })"
-													>
-														Apply
-													</button>
-													<button
-														v-if="!state.order"
-														@click="send({ op: 'remove', code: line.code })"
-													>
-														Remove
-													</button>
-												</td>
-											</template>
-										</CartItemRow>
-									</tbody>
-								</table>
-								<div v-else v-for="line in state.lines" :key="line.code">
-									{{ line.code }} × {{ line.qty }}
-									<button
-										v-if="!state.order"
-										@click="send({ op: 'remove', code: line.code })"
-									>
-										Remove
-									</button>
-								</div>
-							</div>
-							<p v-if="dirty()" role="alert">
-								Apply each edit before continuing. Reload cart discards unapplied
-								changes.
-							</p>
-						</template>
-						<section v-else class="payment" @keydown.esc="payment = false">
-							<header>
-								<strong><v-icon icon="mdi-wallet-outline" /> Payment</strong
-								><button @click="payment = false">Back to cart</button>
-							</header>
-							<PaymentSummary
-								:invoice_doc="{
-									currency: info?.currency || currency || '',
-									grand_total: state.total,
-								}"
-								:total_payments_display="money(balance.paid)"
-								:diff_payment_display="money(Math.abs(balance.due))"
-								:diff_label="
-									credit
-										? 'On credit'
-										: balance.change
-											? 'Change due'
-											: balance.due < 0
-												? 'Excess'
-												: 'Remaining'
-								"
-								:diff-payment="balance.due"
-								:currency-symbol="currencySymbol"
-								:format-currency="format"
-							/>
-							<form @submit.prevent="pay()">
-								<div v-if="balance.due < 0" class="settle-banner" aria-live="polite">
-									<span>{{
-										balance.change ? "Return change" : "Check excess payment"
-									}}</span>
-									<strong
-										>{{ info?.currency || currency }}
-										{{ money(Math.abs(balance.due)) }}</strong
-									>
-								</div>
-								<div v-if="state.approvalItems?.length" role="alert">
-									Supervisor required · {{ state.approvalItems.join(", ") }}
-									<label
-										>Override reason<input
-											v-model.trim="reason"
-											maxlength="300"
-											required
-											autocomplete="off"
-									/></label>
-									<small
-										>{{
-											state.offlineSupervisor
-												? "Supervisor PIN verified offline."
-												: "Use an authorized supervisor account online."
-										}}
-										ERPNext verifies approval at submission.</small
-									>
-								</div>
-								<div v-if="!credit" class="mode-buttons">
-									<button
-										v-for="(m, idx) in state.modes"
-										:title="
-											Number(idx) < 9 ? 'Ctrl + ' + (Number(idx) + 1) : undefined
-										"
-										type="button"
-										:key="m"
-										:aria-pressed="tenders.some((t) => t.mode === m)"
-										@click="quickTender(m)"
-									>
-										<v-icon
-											:icon="
-												state.cashModes.includes(m)
-													? 'mdi-cash'
-													: 'mdi-credit-card-outline'
-											"
-										/>
-										{{ m }}
-									</button>
-								</div>
-								<label v-if="state.credit"
-									><input type="checkbox" v-model="credit" @change="resetPayments" />
-									Credit sale</label
-								>
-								<div class="tender" v-for="(r, i) in tenders" :key="i">
-									<label
-										>Payment<select v-model="r.mode">
-											<option
-												v-for="m in state.modes"
-												:key="m"
-												:disabled="
-													m !== r.mode && tenders.some((x) => x.mode === m)
-												"
-											>
-												{{ m }}
-											</option>
-										</select></label
-									>
-									<label
-										>{{
-											!credit && state.cashModes?.includes(r.mode)
-												? "Cash received"
-												: "Amount"
-										}}<input
-											:value="r.amount"
-											@focus="($event.target as HTMLInputElement).select()"
-											@input="
-												editTender(i, ($event.target as HTMLInputElement).value)
-											"
-											type="number"
-											step="any"
-											required
-											min="0"
-									/></label>
-									<button
-										type="button"
-										v-if="tenders.length > 1 && !credit"
-										:aria-pressed="!!r.locked"
-										:aria-label="
-											(r.locked ? 'Unlock ' : 'Lock ') + r.mode + ' amount'
-										"
-										@click="r.locked = !r.locked"
-									>
-										<v-icon
-											:icon="r.locked ? 'mdi-lock' : 'mdi-lock-open-variant'"
-										/>
-										{{ r.locked ? "Locked" : "Auto" }}
-									</button>
-									<button
-										type="button"
-										v-if="tenders.length > 1 || credit"
-										@click="removeTender(i)"
-									>
-										Remove
-									</button>
-									<div v-if="suggestions(i).length" class="cash-suggestions">
-										<button
-											type="button"
-											v-for="amount in suggestions(i)"
-											:key="amount"
-											@click="r.amount = amount"
-										>
-											{{ money(amount) }}
-										</button>
-									</div>
-								</div>
-								<button
-									type="button"
-									v-if="
-										(!credit || state.partial) &&
-										tenders.length < state.modes.length
-									"
-									@click="split"
-								>
-									{{ credit ? "Add partial payment" : "Split payment" }}
-								</button>
-								<button
-									type="button"
-									v-if="!credit && tenders.length === 1"
-									@click="tenders[0]!.amount = state.total"
-								>
-									Exact amount
-								</button>
-								<p v-if="credit">
-									Outstanding {{ balance.due }} {{ info?.currency }} · ERPNext checks
-									the credit limit on sync.
-								</p>
-								<button
-									v-if="tenders.length"
-									type="button"
-									@click="
-										tenders.forEach((t) => {
-											t.amount = 0;
-											t.locked = false;
-										})
-									"
-								>
-									Clear amounts
-								</button>
-								<div class="submit-actions">
-									<button
-										type="submit"
-										class="pay"
-										title="Ctrl + Enter"
-										:disabled="!canPay"
-									>
-										<v-icon icon="mdi-check-circle-outline" /> Save pending invoice
-									</button>
-									<button
-										type="button"
-										title="Ctrl + Shift + Enter"
-										:disabled="!canPay"
-										@click="pay(true)"
-									>
-										<v-icon icon="mdi-printer-outline" /> Save &amp; print
-									</button>
-								</div>
-							</form>
-						</section>
-						<div v-if="clearRequested" role="alert">
-							Discard this unpaid cart?
-							<button @click="send({ op: 'clearCart', id: state.id })">
-								Discard cart
-							</button>
-							<button @click="clearRequested = false">Keep cart</button>
-						</div>
-						<div class="checkout-dock" v-if="!payment">
-							<div class="summary">
-								<small>Active sale</small
-								><strong
-									>Total {{ state.total ?? 0 }}
-									{{ info?.currency || currency || "" }}</strong
-								>
-								<span>Net {{ state.net ?? 0 }} · Tax {{ state.tax ?? 0 }}</span>
-							</div>
-							<div v-if="!payment" class="quick-actions">
-								<button
-									:disabled="!state.enabled || !state.lines.length || dirty()"
-									@click="send({ op: 'park', id: state.id })"
-								>
-									<v-icon icon="mdi-content-save-outline" /> Save &amp; Clear
-								</button>
-								<button
-									:disabled="!state.drafts?.length"
-									:aria-expanded="showDrafts"
-									@click="showDrafts = !showDrafts"
-								>
-									<v-icon icon="mdi-file-document-outline" /> Drafts ·
-									{{ state.drafts?.length || 0 }}
-								</button>
-								<button
-									:disabled="!state.allowOrders || !!state.lines.length"
-									@click="orderVisible = !orderVisible"
-								>
-									<v-icon icon="mdi-clipboard-list-outline" /> Select S.O
-								</button>
-								<button
-									:disabled="!state.pending.length && !state.submitted.length"
-									@click="historyPanel(!!state.submitted.length)"
-								>
-									<v-icon icon="mdi-receipt-text-outline" /> Invoice Mgmt</button
-								><button
-									v-if="!payment"
-									class="danger"
-									:disabled="!state.lines.length || dirty() || !state.enabled"
-									@click="clearRequested = true"
-								>
-									<v-icon icon="mdi-close-circle-outline" /> Cancel Sale
-								</button>
-								<button
-									:disabled="
-										!state.allowReturns ||
-										!state.submitted.length ||
-										!!state.lines.length
-									"
-									@click="historyPanel(true)"
-								>
-									<v-icon icon="mdi-undo-variant" /> Sales Return
-								</button>
-								<button
-									class="pay"
-									:disabled="!state.enabled || !state.items?.length || dirty()"
-									@click="payment = true"
-								>
-									<v-icon icon="mdi-credit-card" /> PAY
-								</button>
-							</div>
-						</div>
-					</template>
-					<div v-show="!payment" class="history">
-						<details v-if="state.tenders?.length">
-							<summary>My payments · This opening</summary>
-							<p>
-								Local payment entries only. Pending includes uncertain requests. Verify
-								closing totals in ERPNext.
-							</p>
-							<table>
-								<thead>
-									<tr>
-										<th>Mode</th>
-										<th>Currency</th>
-										<th>Submitted</th>
-										<th>Pending</th>
-									</tr>
-								</thead>
-								<tbody>
-									<tr v-for="r in state.tenders" :key="r.currency + '-' + r.mode">
-										<td>{{ r.mode }}</td>
-										<td>{{ r.currency }}</td>
-										<td>{{ r.submitted }}</td>
-										<td>{{ r.pending }}</td>
-									</tr>
-								</tbody>
-							</table>
-						</details>
-						<details class="pending" v-if="state.pending.length">
-							<summary>Pending on this device · {{ state.pending.length }}</summary>
-							<div v-for="row in state.pending" :key="row.id">
-								<p>
-									{{ row.date }} {{ row.time }} · {{ row.customer }} ·
-									{{ row.total }} {{ row.currency }}<br />{{ row.id }}
-								</p>
-								<strong>{{ row.status }}</strong>
-								<p v-if="row.exchange">
-									Exchange against {{ row.exchange.against }} · Difference
-									{{ row.exchange.difference }} · Awaiting ERPNext confirmation
-								</p>
-								<p v-if="row.returnAgainst">
-									Pending return against {{ row.returnAgainst }} · Wait for submission
-									before refund.
-								</p>
-								<button @click="preview(row.id)">Receipt</button>
-								<button
-									v-if="connected"
-									:disabled="sending"
-									@click="sync(false, row.id)"
-								>
-									Check and retry
-								</button>
-								<p v-if="row.status === 'review'">
-									Check ERPNext for a draft or validation error before retrying.
-								</p>
-								<template v-if="row.canCancel">
-									<button v-if="confirm !== row.id" @click="confirm = row.id">
-										Cancel unsent sale
-									</button>
-									<template v-else
-										><button @click="send({ op: 'cancel', id: row.id })">
-											Confirm cancellation</button
-										><button @click="confirm = ''">Keep</button></template
-									>
-								</template>
-							</div>
-						</details>
-						<details class="submitted" v-if="state.submitted.length">
-							<summary>Submitted · {{ state.submitted.length }}</summary>
-							<p>Refresh the catalog online to update stock after submission.</p>
+				</details>
+			</header>
+			<div v-if="info?.stale" role="alert">
+				Cached data is stale. Refresh online before relying on these values.
+			</div>
+			<div v-if="info && state && !state.enabled" role="alert">
+				Billing is disabled · Lock terminal, sign in to ERPNext and activate this opening after
+				web handover. You can still review saved invoices.
+			</div>
+			<section class="shift-sheet" v-if="shiftPanel && state?.shift">
+				<header>
+					<strong>{{
+						state.shift.id
+							? "Reconcile payment methods and close shift"
+							: "Opening balances"
+					}}</strong
+					><button @click="shiftPanel = false">Back</button>
+				</header>
+				<p>
+					{{ info?.cashier }} · {{ info?.currency }} · {{ state.shift.count }} sales and
+					returns. Counts include pending payments on this device. ERPNext opening stays open.
+				</p>
+				<form
+					@submit.prevent="
+						send({
+							op: state.shift.id ? 'closeShift' : 'openShift',
+							id: state.shift.id,
+							counts: [...counts],
+						})
+					"
+				>
+					<label v-for="(r, i) in state.shift.balances" :key="r.mode"
+						>{{ r.mode }} <span v-if="state.shift.id">Expected {{ r.expected }}</span
+						><input required min="0" step="any" type="number" v-model.number="counts[i]"
+					/></label>
+					<button
+						:disabled="
+							busy || !counts.length || !!state.lines.length || !!state.drafts.length
+						"
+					>
+						Confirm {{ state.shift.id ? "closing" : "opening" }}
+					</button>
+				</form>
+				<p v-if="state.lines.length || state.drafts.length">Clear sales and drafts first.</p>
+			</section>
+			<div v-if="state?.shift?.closed" class="closed-banner">
+				Shift closed · {{ state.shift.last.count }} transactions
+				<span v-for="r in state.shift.last.balances" :key="r.mode"
+					>{{ r.mode }} {{ r.counted }} · Difference {{ r.difference }}
+				</span>
+				· Open Shift to resume billing
+			</div>
+			<RegisterDashboard
+				v-if="dashboard && state && info"
+				:info="info"
+				:register="state"
+				@billing="dashboard = false"
+				@drafts="
+					dashboard = false;
+					showDrafts = true;
+				"
+				@history="
+					(submitted) => {
+						dashboard = false;
+						nextTick(() => historyPanel(submitted));
+					}
+				"
+			/>
+			<div class="workspace" v-show="!dashboard" :class="{ reviewing: payment }">
+				<PosCatalog
+					@section="activePanel = $event"
+					v-if="info"
+					ref="catalog"
+					:host="host"
+					:info="info"
+					:price-list="state?.list || list"
+					:live="connected && online"
+					:enabled="
+						!!state?.enabled &&
+						!state?.shift?.closed &&
+						!payment &&
+						!state?.order &&
+						!state?.exchange
+					"
+					:busy="busy"
+					@lock="emit('lock')"
+					@select="send"
+					@pricing="pricing"
+				/>
+				<section class="invoice" :class="{ exchanging: state?.exchange }">
+					<p v-if="message" role="status" class="notice">{{ message }}</p>
+					<fieldset v-if="state" :disabled="busy || payment">
+						<form
+							v-if="
+								orderVisible &&
+								state.allowOrders &&
+								!state.lines.length &&
+								state.enabled
+							"
+							@submit.prevent="send({ op: 'order', name: orderNumber })"
+						>
 							<input
-								v-model="historySearch"
-								placeholder="Invoice or customer"
-								aria-label="Search submitted invoices"
-								style="width: 100%"
+								v-model.trim="orderNumber"
+								placeholder="Sales Order number"
+								aria-label="Sales Order number"
+								style="width: 190px"
+								maxlength="140"
 							/>
-							<div v-for="row in submitted" :key="row.id">
-								<p v-if="row.returnAgainst">Return against {{ row.returnAgainst }}</p>
-								<p v-if="row.exchange">
-									Exchange {{ row.exchange.reference }} · Credit note
-									{{ row.exchange.return_invoice }}
-								</p>
-								<p v-if="row.order">Sales Order {{ row.order }}</p>
-								<p>
-									{{ row.erp }} · {{ row.customer }} · {{ row.total }}
-									{{ row.currency }}
-								</p>
-								<button @click="preview(row.id)">Receipt copy</button>
-								<button v-if="connected" @click="official(row.id)">
-									Print ERPNext invoice
+							<button :disabled="!connected || !orderNumber">Select S.O</button
+							><small v-if="!connected">Enable sync to verify orders.</small>
+						</form>
+						<p v-if="state.order">
+							Linked order {{ state.order }} · Online confirmation required at payment.
+						</p>
+						<div v-if="state.exchange" role="alert">
+							<strong>Exchange · {{ state.exchange.against }}</strong>
+							<p>
+								Replacement {{ state.exchange.total }} ·
+								{{
+									state.exchange.difference > 0
+										? "Collect"
+										: state.exchange.difference < 0
+											? "Customer credit"
+											: "Even exchange"
+								}}
+								{{ Math.abs(state.exchange.difference) }} {{ state.exchange.mode }}
+							</p>
+							<p>
+								Request {{ state.exchange.id }} · If interrupted, repeat this check with
+								the same request.
+							</p>
+							<button
+								:disabled="!connected && !state.exchange.local"
+								@click="send({ op: 'finishExchange', id: state.exchange.id })"
+							>
+								{{
+									state.exchange.local
+										? "Save offline exchange"
+										: "Check and submit exchange"
+								}}
+							</button>
+						</div>
+						<template v-else
+							><div class="customer">
+								<CustomerSearch
+									:host="host"
+									:label="customerName || state.customer || 'Select customer'"
+									:disabled="busy || !state.enabled || payment || !!state.order"
+									@choose="(customer) => send({ op: 'customer', customer })"
+									@browse="catalog?.show('customers')"
+									@lock="emit('lock')"
+								/>
+								<div>
+									<small>Posting and Price List</small>
+									<VueDatePicker
+										v-if="state.changeDate"
+										:model-value="state.date"
+										model-type="yyyy-MM-dd"
+										format="dd-MM-yyyy"
+										:enable-time-picker="false"
+										auto-apply
+										teleport
+										:clearable="state.manualDate"
+										:disabled="!state.enabled || payment || !!state.order"
+										aria-label="Posting Date"
+										@update:model-value="changeDate"
+									/>
+									<strong v-else>{{ state.date }}</strong>
+									<span>{{ state.list || list }}</span>
+								</div>
+							</div>
+							<div v-if="state.offers && state.lines.length && !payment" class="actions">
+								<button v-if="state.offer" @click="send({ op: 'removeOffer' })">
+									Remove {{ state.offer }}
 								</button>
-								<template
-									v-if="
-										state.allowReturns &&
-										state.enabled &&
-										!row.returnAgainst &&
-										!row.exchange &&
-										!row.order
-									"
-								>
-									<div
-										v-if="
-											state.allowExchange &&
-											state.items?.length &&
-											!state.order &&
-											!payment &&
-											row.customer === state.customer
-										"
-									>
+								<details v-else>
+									<summary>Offers · {{ state.offers.length }} &amp; Coupons</summary>
+									<form @submit.prevent="send({ op: 'offer', coupon })">
+										<input
+											v-model.trim="coupon"
+											placeholder="Coupon code"
+											aria-label="Coupon code"
+											maxlength="100"
+											autocomplete="off"
+										/>
 										<button
-											v-if="exchangeId !== row.id"
-											:disabled="
-												(!connected && !state.offlineExchange) ||
-												dirty() ||
-												!!state.drafts?.length
-											"
-											@click="
-												exchangeId = row.id;
-												exchangeMode = state.cashModes[0] || '';
-											"
+											:disabled="(!connected && !state.offlineOffers) || !coupon"
 										>
-											Item Exchange
+											Apply coupon
 										</button>
-										<div v-else role="alert">
-											Return the full original cash sale {{ row.erp }} against the
-											current cart.
-											{{
-												difference(row.total) > 0
-													? "Collect"
-													: difference(row.total) < 0
-														? "Customer credit"
-														: "No difference"
-											}}
-											{{ Math.abs(difference(row.total)) }} {{ row.currency }}.
-											<select
-												v-if="difference(row.total) > 0"
-												aria-label="Exchange cash account"
-												v-model="exchangeMode"
-											>
-												<option v-for="m in state.cashModes" :key="m">
-													{{ m }}
-												</option>
-											</select>
-											<p>
-												Confirm the exchange to release the cart. ERPNext
-												verifies both invoices on sync.
-											</p>
-											<button
-												:disabled="
-													(!connected && !state.offlineExchange) ||
-													dirty() ||
-													(difference(row.total) > 0 && !exchangeMode)
-												"
-												@click="
-													send({
-														op: 'exchange',
-														offline: !!state.offlineExchange,
-														original: row.id,
-														id: state.id,
-														total: state.total,
-														date: state.date,
-														difference: difference(row.total),
-														mode: exchangeMode,
-													})
-												"
-											>
-												Prepare exchange
-											</button>
-											<button @click="exchangeId = ''">Back</button>
-										</div>
-									</div>
-									<button
-										v-if="returnId !== row.id"
+										<button
+											v-for="o in state.offers"
+											:key="o.name"
+											type="button"
+											:disabled="!connected && !state.offlineOffers"
+											@click="send({ op: 'offer', name: o.name })"
+										>
+											{{ o.title }}
+										</button>
+									</form>
+									<small v-if="state.offlineOffers"
+										>Cached offers · ERPNext verifies redemption on sync.</small
+									><small v-else-if="!connected"
+										>Enable sync to verify offers and coupons.</small
+									>
+								</details>
+							</div>
+							<p v-for="warning in state.warnings" :key="warning" role="alert">
+								{{ warning }}
+							</p>
+							<p v-if="state.exchangeRate && state.exchangeRate !== 1">
+								Exchange rate {{ state.exchangeRate }}
+							</p>
+							<p v-if="state.promotion">Promotion −{{ state.promotion }}</p>
+							<p v-for="gift in state.gifts" :key="gift.item_code">
+								Free · {{ gift.item_name || gift.item_code }} × {{ gift.qty }}
+								{{ gift.uom }}
+							</p>
+							<p v-if="state.blocked" role="alert">{{ state.blocked }}</p>
+							<template v-if="state">
+								<header>
+									<h3>Invoice Items · {{ state.lines.length }}</h3>
+									<span>{{ state.doctype }}</span>
+								</header>
+								<form class="invoice-search" @submit.prevent>
+									<v-icon icon="mdi-magnify" />
+									<input
+										placeholder="Search items or barcode"
+										aria-label="Invoice item search"
+										type="search"
+										maxlength="140"
 										:disabled="
-											(!connected && !state.offlineReturns) ||
-											!!state.lines.length ||
-											!!state.drafts?.length
+											!state.enabled || state.shift?.closed || !!state.order
 										"
-										@click="reviewReturn(row.id)"
+										@input="
+											catalog?.invoiceSearch(
+												($event.target as HTMLInputElement).value,
+											)
+										"
+										@keydown.enter.prevent="scanInvoice"
+										@keydown.esc="clearInvoiceSearch"
+									/>
+								</form>
+								<div v-if="showDrafts" class="draft-list">
+									<p v-if="state.lines.length">
+										Save or cancel your current sale before resuming a draft.
+									</p>
+									<p v-for="d in state.drafts" :key="d.id">
+										{{ d.customer }} · {{ d.count }} lines ·
+										{{ new Date(d.saved).toLocaleString() }}
+										<button
+											:disabled="!state.enabled || !!state.lines.length"
+											@click="send({ op: 'resumeDraft', id: d.id })"
+										>
+											Resume draft
+										</button>
+									</p>
+								</div>
+								<div class="cart-scroll">
+									<p v-if="!state.lines.length" class="empty">
+										<v-icon size="42" icon="mdi-cart-outline" /><strong
+											>Your cart is empty</strong
+										>Scan a barcode or select an item to begin.
+									</p>
+									<table v-else-if="state.items">
+										<thead>
+											<tr>
+												<th>Name</th>
+												<th>List rate</th>
+												<th>Qty</th>
+												<th>UOM</th>
+												<th>Discount %</th>
+												<th>Rate</th>
+												<th>Amount</th>
+												<th>Actions</th>
+											</tr>
+										</thead>
+										<tbody>
+											<CartItemRow
+												v-for="(line, i) in state.lines"
+												:key="state.revision + '-' + line.code"
+												:item="state.items[i]"
+												:controls-key="
+													JSON.stringify([
+														line.qty,
+														line.uom,
+														line.discount,
+														state.enabled,
+														state.order,
+														editingOther(Number(i)),
+													])
+												"
+												:visible-columns="columns"
+												:row-index="Number(i)"
+												:pos-profile="info"
+												:display-currency="info?.currency || currency || ''"
+												:is-negative="(n: number) => n < 0"
+												:currency-symbol="() => ''"
+												:format-currency="format"
+												:format-float="format"
+											>
+												<template #controls>
+													<td>
+														<input
+															v-model.number="line.qty"
+															:disabled="
+																!state.enabled ||
+																!!state.order ||
+																editingOther(Number(i))
+															"
+															aria-label="Qty"
+															type="number"
+															min="0.000001"
+															step="any"
+															@keydown.enter="
+																send({ op: 'edit', ...line })
+															"
+														/>
+													</td>
+													<td>
+														<select
+															v-model="line.uom"
+															:disabled="
+																!state.enabled ||
+																!!state.order ||
+																editingOther(Number(i))
+															"
+															aria-label="UOM"
+														>
+															<option
+																v-for="unit in state.items[i].units"
+																:key="unit"
+															>
+																{{ unit }}
+															</option></select
+														><small v-if="state.items[i].available != null"
+															>{{
+																state.items[i].available
+															}}
+															available</small
+														>
+													</td>
+													<td>
+														<input
+															v-if="state.items[i].editable"
+															v-model.number="line.discount"
+															:disabled="
+																!state.enabled ||
+																!!state.order ||
+																editingOther(Number(i))
+															"
+															aria-label="Discount %"
+															type="number"
+															min="0"
+															max="100"
+															step="any"
+														/>
+														<span v-else
+															>{{
+																state.items[i].discount_percentage
+															}}%</span
+														><small
+															>{{ state.items[i].discount_amount }} per
+															unit</small
+														>
+													</td>
+													<td>
+														{{ state.items[i].rate
+														}}<small v-if="line.batch"
+															>Batch {{ line.batch }}</small
+														><small v-if="line.serials"
+															>Serial {{ line.serials }}</small
+														>
+													</td>
+													<td>{{ state.items[i].amount }}</td>
+													<td>
+														<button
+															v-if="state.enabled && !state.order"
+															:disabled="!changed(line, Number(i))"
+															@click="send({ op: 'edit', ...line })"
+														>
+															Apply
+														</button>
+														<button
+															v-if="!state.order"
+															@click="
+																send({ op: 'remove', code: line.code })
+															"
+														>
+															Remove
+														</button>
+													</td>
+												</template>
+											</CartItemRow>
+										</tbody>
+									</table>
+									<div v-else v-for="line in state.lines" :key="line.code">
+										{{ line.code }} × {{ line.qty }}
+										<button
+											v-if="!state.order"
+											@click="send({ op: 'remove', code: line.code })"
+										>
+											Remove
+										</button>
+									</div>
+								</div>
+								<p v-if="dirty()" role="alert">
+									Apply each edit before continuing. Reload cart discards unapplied
+									changes.
+								</p>
+							</template>
+							<div v-if="clearRequested" role="alert">
+								Discard this unpaid cart?
+								<button @click="send({ op: 'clearCart', id: state.id })">
+									Discard cart
+								</button>
+								<button @click="clearRequested = false">Keep cart</button>
+							</div>
+							<div class="checkout-dock" v-if="!payment">
+								<div v-if="!payment" class="quick-actions">
+									<button
+										:disabled="!state.enabled || !state.lines.length || dirty()"
+										@click="send({ op: 'park', id: state.id })"
+									>
+										<v-icon icon="mdi-content-save-outline" /> Save &amp; Clear
+									</button>
+									<button
+										:disabled="!state.drafts?.length"
+										:aria-expanded="showDrafts"
+										@click="showDrafts = !showDrafts"
+									>
+										<v-icon icon="mdi-file-document-outline" /> Drafts ·
+										{{ state.drafts?.length || 0 }}
+									</button>
+									<button
+										:disabled="!state.allowOrders || !!state.lines.length"
+										@click="orderVisible = !orderVisible"
+									>
+										<v-icon icon="mdi-clipboard-list-outline" /> Select S.O
+									</button>
+									<button
+										:disabled="!state.pending.length && !state.submitted.length"
+										@click="historyPanel(!!state.submitted.length)"
+									>
+										<v-icon icon="mdi-receipt-text-outline" /> Invoice Mgmt</button
+									><button
+										v-if="!payment"
+										class="danger"
+										:disabled="!state.lines.length || dirty() || !state.enabled"
+										@click="clearRequested = true"
+									>
+										<v-icon icon="mdi-close-circle-outline" /> Cancel Sale
+									</button>
+									<button
+										:disabled="
+											!state.allowReturns ||
+											!state.submitted.length ||
+											!!state.lines.length
+										"
+										@click="historyPanel(true)"
 									>
 										<v-icon icon="mdi-undo-variant" /> Sales Return
 									</button>
-									<div v-else role="alert">
-										<p>
-											<span v-if="!connected || !online"
-												>Offline estimate · Verify credit note after sync. </span
-											>Return from {{ row.erp }} · Set unwanted lines to zero
-										</p>
-										<label v-if="canCredit"
-											><input
-												v-model="returnCredit"
-												type="checkbox"
-												@change="refund = 0"
-											/>
-											Issue customer credit instead of cash</label
-										>
-										<label v-for="l in returnLines" :key="l.code"
-											>{{ l.code }} · {{ l.max }} {{ l.uom }} remaining
-											{{ l.batch }} {{ l.serials }}
-											<input
-												type="number"
-												min="0"
-												:max="l.max"
-												step="any"
-												v-model.number="l.qty"
-												:disabled="busy"
-												@input="refund = 0"
-										/></label>
-										<button
-											v-if="!refund"
-											:disabled="busy"
-											@click="reviewReturn(row.id, true)"
-										>
-											Review return
+									<button
+										class="pay"
+										:disabled="!state.enabled || !state.items?.length || dirty()"
+										@click="reviewPayment"
+									>
+										<v-icon icon="mdi-credit-card" /> PAY
+									</button>
+								</div>
+							</div>
+						</template>
+						<div v-show="!payment" class="history">
+							<details v-if="state.tenders?.length">
+								<summary>My payments · This opening</summary>
+								<p>
+									Local payment entries only. Pending includes uncertain requests.
+									Verify closing totals in ERPNext.
+								</p>
+								<table>
+									<thead>
+										<tr>
+											<th>Mode</th>
+											<th>Currency</th>
+											<th>Submitted</th>
+											<th>Pending</th>
+										</tr>
+									</thead>
+									<tbody>
+										<tr v-for="r in state.tenders" :key="r.currency + '-' + r.mode">
+											<td>{{ r.mode }}</td>
+											<td>{{ r.currency }}</td>
+											<td>{{ r.submitted }}</td>
+											<td>{{ r.pending }}</td>
+										</tr>
+									</tbody>
+								</table>
+							</details>
+							<details class="pending" v-if="state.pending.length">
+								<summary>Pending on this device · {{ state.pending.length }}</summary>
+								<div v-for="row in state.pending" :key="row.id">
+									<p>
+										{{ row.date }} {{ row.time }} · {{ row.customer }} ·
+										{{ row.total }} {{ row.currency }}<br />{{ row.id }}
+									</p>
+									<strong>{{ row.status }}</strong>
+									<p v-if="row.exchange">
+										Exchange against {{ row.exchange.against }} · Difference
+										{{ row.exchange.difference }} · Awaiting ERPNext confirmation
+									</p>
+									<p v-if="row.returnAgainst">
+										Pending return against {{ row.returnAgainst }} · Wait for
+										submission before refund.
+									</p>
+									<button @click="preview(row.id)">Receipt</button>
+									<button
+										v-if="connected"
+										:disabled="sending"
+										@click="sync(false, row.id)"
+									>
+										Check and retry
+									</button>
+									<p v-if="row.status === 'review'">
+										Check ERPNext for a draft or validation error before retrying.
+									</p>
+									<template v-if="row.canCancel">
+										<button v-if="confirm !== row.id" @click="confirm = row.id">
+											Cancel unsent sale
 										</button>
-										<button
-											v-else
-											:disabled="busy"
-											@click="
-												send({
-													op: 'return',
-													offline: !connected || !online,
-													credit: returnCredit,
-													id: row.id,
-													quantities: returnLines.map((l) => l.qty),
-													refund,
-												})
+										<template v-else
+											><button @click="send({ op: 'cancel', id: row.id })">
+												Confirm cancellation</button
+											><button @click="confirm = ''">Keep</button></template
+										>
+									</template>
+								</div>
+							</details>
+							<details class="submitted" v-if="state.submitted.length">
+								<summary>Submitted · {{ state.submitted.length }}</summary>
+								<p>Refresh the catalog online to update stock after submission.</p>
+								<input
+									v-model="historySearch"
+									placeholder="Invoice or customer"
+									aria-label="Search submitted invoices"
+									style="width: 100%"
+								/>
+								<div v-for="row in submitted" :key="row.id">
+									<p v-if="row.returnAgainst">
+										Return against {{ row.returnAgainst }}
+									</p>
+									<p v-if="row.exchange">
+										Exchange {{ row.exchange.reference }} · Credit note
+										{{ row.exchange.return_invoice }}
+									</p>
+									<p v-if="row.order">Sales Order {{ row.order }}</p>
+									<p>
+										{{ row.erp }} · {{ row.customer }} · {{ row.total }}
+										{{ row.currency }}
+									</p>
+									<button @click="preview(row.id)">Receipt copy</button>
+									<button v-if="connected" @click="official(row.id)">
+										Print ERPNext invoice
+									</button>
+									<template
+										v-if="
+											state.allowReturns &&
+											state.enabled &&
+											!row.returnAgainst &&
+											!row.exchange &&
+											!row.order
+										"
+									>
+										<div
+											v-if="
+												state.allowExchange &&
+												state.items?.length &&
+												!state.order &&
+												!payment &&
+												row.customer === state.customer
 											"
 										>
-											Confirm {{ returnCredit ? "credit note" : "cash return" }} ·
-											{{ refund }} {{ row.currency }}
+											<button
+												v-if="exchangeId !== row.id"
+												:disabled="
+													(!connected && !state.offlineExchange) ||
+													dirty() ||
+													!!state.drafts?.length
+												"
+												@click="
+													exchangeId = row.id;
+													exchangeMode = state.cashModes[0] || '';
+												"
+											>
+												Item Exchange
+											</button>
+											<div v-else role="alert">
+												Return the full original cash sale {{ row.erp }} against
+												the current cart.
+												{{
+													difference(row.total) > 0
+														? "Collect"
+														: difference(row.total) < 0
+															? "Customer credit"
+															: "No difference"
+												}}
+												{{ Math.abs(difference(row.total)) }}
+												{{ row.currency }}.
+												<select
+													v-if="difference(row.total) > 0"
+													aria-label="Exchange cash account"
+													v-model="exchangeMode"
+												>
+													<option v-for="m in state.cashModes" :key="m">
+														{{ m }}
+													</option>
+												</select>
+												<p>
+													Confirm the exchange to release the cart. ERPNext
+													verifies both invoices on sync.
+												</p>
+												<button
+													:disabled="
+														(!connected && !state.offlineExchange) ||
+														dirty() ||
+														(difference(row.total) > 0 && !exchangeMode)
+													"
+													@click="
+														send({
+															op: 'exchange',
+															offline: !!state.offlineExchange,
+															original: row.id,
+															id: state.id,
+															total: state.total,
+															date: state.date,
+															difference: difference(row.total),
+															mode: exchangeMode,
+														})
+													"
+												>
+													Prepare exchange
+												</button>
+												<button @click="exchangeId = ''">Back</button>
+											</div>
+										</div>
+										<button
+											v-if="returnId !== row.id"
+											:disabled="
+												(!connected && !state.offlineReturns) ||
+												!!state.lines.length ||
+												!!state.drafts?.length
+											"
+											@click="reviewReturn(row.id)"
+										>
+											<v-icon icon="mdi-undo-variant" /> Sales Return
 										</button>
-										<p>
-											{{
-												returnCredit
-													? "Verify customer credit in ERPNext. No cash payout."
-													: "Wait for ERPNext confirmation before paying out."
-											}}
-										</p>
-										<button @click="returnId = ''">Keep sale</button>
-									</div>
-								</template>
-							</div>
-						</details>
+										<div v-else role="alert">
+											<p>
+												<span v-if="!connected || !online"
+													>Offline estimate · Verify credit note after sync. </span
+												>Return from {{ row.erp }} · Set unwanted lines to zero
+											</p>
+											<label v-if="canCredit"
+												><input
+													v-model="returnCredit"
+													type="checkbox"
+													@change="refund = 0"
+												/>
+												Issue customer credit instead of cash</label
+											>
+											<label v-for="l in returnLines" :key="l.code"
+												>{{ l.code }} · {{ l.max }} {{ l.uom }} remaining
+												{{ l.batch }} {{ l.serials }}
+												<input
+													type="number"
+													min="0"
+													:max="l.max"
+													step="any"
+													v-model.number="l.qty"
+													:disabled="busy"
+													@input="refund = 0"
+											/></label>
+											<button
+												v-if="!refund"
+												:disabled="busy"
+												@click="reviewReturn(row.id, true)"
+											>
+												Review return
+											</button>
+											<button
+												v-else
+												:disabled="busy"
+												@click="
+													send({
+														op: 'return',
+														offline: !connected || !online,
+														credit: returnCredit,
+														id: row.id,
+														quantities: returnLines.map((l) => l.qty),
+														refund,
+													})
+												"
+											>
+												Confirm
+												{{ returnCredit ? "credit note" : "cash return" }} ·
+												{{ refund }} {{ row.currency }}
+											</button>
+											<p>
+												{{
+													returnCredit
+														? "Verify customer credit in ERPNext. No cash payout."
+														: "Wait for ERPNext confirmation before paying out."
+												}}
+											</p>
+											<button @click="returnId = ''">Keep sale</button>
+										</div>
+									</template>
+								</div>
+							</details>
+						</div>
+					</fieldset>
+				</section>
+				<aside
+					v-if="state && !state.exchange"
+					ref="paymentPane"
+					class="payment"
+					aria-label="Checkout"
+				>
+					<header>
+						<h3><v-icon icon="mdi-wallet-outline" /> Payment</h3>
+						<button v-if="payment" @click="editCart">Back to cart</button>
+					</header>
+					<div class="bill-total">
+						<div>
+							<span>Net</span><span>{{ money(state.net ?? 0) }}</span>
+						</div>
+						<div>
+							<span>Tax</span><span>{{ money(state.tax ?? 0) }}</span>
+						</div>
+						<strong>Total {{ state.total ?? 0 }} {{ info?.currency || currency }}</strong>
 					</div>
-				</fieldset>
-			</section>
+					<div v-if="!state.items?.length" class="waiting">
+						<v-icon icon="mdi-barcode-scan" size="38" />
+						<b>{{ state.blocked ? "Review cart" : "Ready for sale" }}</b>
+						<span>{{ state.blocked || "Add an item to see payment options." }}</span>
+					</div>
+					<fieldset
+						v-else
+						:disabled="!ready || shiftPanel"
+						@input="payment = true"
+						@change="payment = true"
+						@click.capture="if (ready && !shiftPanel) payment = true;"
+					>
+						<div class="payment-readout" aria-live="polite">
+							<span
+								>Paid<b>{{ money(balance.paid) }}</b></span
+							>
+							<span
+								>{{
+									credit
+										? "On credit"
+										: balance.change
+											? "Change due"
+											: balance.due < 0
+												? "Excess"
+												: "Remaining"
+								}}<b>{{ money(Math.abs(balance.due)) }}</b></span
+							>
+						</div>
+						<form @submit.prevent="pay()">
+							<div v-if="balance.due < 0" class="settle-banner" aria-live="polite">
+								<span>{{
+									balance.change ? "Return change" : "Check excess payment"
+								}}</span>
+								<strong
+									>{{ info?.currency || currency }}
+									{{ money(Math.abs(balance.due)) }}</strong
+								>
+							</div>
+							<div v-if="state.approvalItems?.length" role="alert">
+								Supervisor required · {{ state.approvalItems.join(", ") }}
+								<label
+									>Override reason<input
+										v-model.trim="reason"
+										maxlength="300"
+										required
+										autocomplete="off"
+								/></label>
+								<small
+									>{{
+										state.offlineSupervisor
+											? "Supervisor PIN verified offline."
+											: "Use an authorized supervisor account online."
+									}}
+									ERPNext verifies approval at submission.</small
+								>
+							</div>
+							<div v-if="!credit" class="mode-buttons">
+								<button
+									v-for="(m, idx) in state.modes"
+									:title="Number(idx) < 9 ? 'Ctrl + ' + (Number(idx) + 1) : undefined"
+									type="button"
+									:key="m"
+									:aria-pressed="tenders.some((t) => t.mode === m)"
+									@click="quickTender(m)"
+								>
+									<v-icon
+										:icon="
+											state.cashModes.includes(m)
+												? 'mdi-cash'
+												: 'mdi-credit-card-outline'
+										"
+									/>
+									{{ m }}
+								</button>
+							</div>
+							<label v-if="state.credit"
+								><input type="checkbox" v-model="credit" @change="resetPayments" />
+								Credit sale</label
+							>
+							<div class="tender" v-for="(r, i) in tenders" :key="i">
+								<label
+									>Payment<select v-model="r.mode">
+										<option
+											v-for="m in state.modes"
+											:key="m"
+											:disabled="
+												m !== r.mode && tenders.some((x) => x.mode === m)
+											"
+										>
+											{{ m }}
+										</option>
+									</select></label
+								>
+								<label
+									>{{
+										!credit && state.cashModes?.includes(r.mode)
+											? "Cash received"
+											: "Amount"
+									}}<input
+										:value="r.amount"
+										@focus="($event.target as HTMLInputElement).select()"
+										@input="
+											editTender(i, ($event.target as HTMLInputElement).value)
+										"
+										type="number"
+										step="any"
+										required
+										min="0"
+								/></label>
+								<button
+									type="button"
+									v-if="tenders.length > 1 && !credit"
+									:aria-pressed="!!r.locked"
+									:aria-label="(r.locked ? 'Unlock ' : 'Lock ') + r.mode + ' amount'"
+									@click="r.locked = !r.locked"
+								>
+									<v-icon :icon="r.locked ? 'mdi-lock' : 'mdi-lock-open-variant'" />
+									{{ r.locked ? "Locked" : "Auto" }}
+								</button>
+								<button
+									type="button"
+									v-if="tenders.length > 1 || credit"
+									@click="removeTender(i)"
+								>
+									Remove
+								</button>
+								<div v-if="suggestions(i).length" class="cash-suggestions">
+									<button
+										type="button"
+										v-for="amount in suggestions(i)"
+										:key="amount"
+										@click="r.amount = amount"
+									>
+										{{ money(amount) }}
+									</button>
+								</div>
+							</div>
+							<button
+								type="button"
+								v-if="(!credit || state.partial) && tenders.length < state.modes.length"
+								@click="split"
+							>
+								{{ credit ? "Add partial payment" : "Split payment" }}
+							</button>
+							<button
+								type="button"
+								v-if="!credit && tenders.length === 1"
+								@click="tenders[0]!.amount = state.total"
+							>
+								Exact amount
+							</button>
+							<p v-if="credit">
+								Outstanding {{ balance.due }} {{ info?.currency }} · ERPNext checks the
+								credit limit on sync.
+							</p>
+							<button
+								v-if="tenders.length"
+								type="button"
+								@click="
+									tenders.forEach((t) => {
+										t.amount = 0;
+										t.locked = false;
+									})
+								"
+							>
+								Clear amounts
+							</button>
+							<div class="submit-actions">
+								<button
+									type="submit"
+									class="pay"
+									title="Ctrl + Enter"
+									:disabled="!canPay"
+								>
+									<v-icon icon="mdi-check-circle-outline" /> Save pending invoice
+								</button>
+								<button
+									type="button"
+									title="Ctrl + Shift + Enter"
+									:disabled="!canPay"
+									@click="pay(true)"
+								>
+									<v-icon icon="mdi-printer-outline" /> Save &amp; print
+								</button>
+							</div>
+						</form>
+					</fieldset>
+				</aside>
+			</div>
+			<footer v-if="info">
+				{{ info.warehouse }} · {{ info.priceList }} · {{ info.opening }} · SQLite · Saved
+				{{ new Date(info.prepared).toLocaleString() }} · {{ catalogStatus }}
+				<span v-if="state"
+					>Pending {{ state.devicePending }} · Carts {{ state.deviceCarts }}</span
+				>
+			</footer>
 		</div>
-		<footer v-if="info">
-			{{ info.warehouse }} · {{ info.priceList }} · {{ info.opening }} · SQLite · Saved
-			{{ new Date(info.prepared).toLocaleString() }} · {{ catalogStatus }}
-			<span v-if="state">Pending {{ state.devicePending }} · Carts {{ state.deviceCarts }}</span>
-		</footer>
 		<Teleport to="body">
 			<div v-if="receipt" class="sale-preview" role="dialog" aria-label="Receipt preview">
 				<article>
@@ -2302,35 +2419,6 @@ footer {
 	border: none;
 	background: transparent;
 }
-.order-summary {
-	min-height: 0;
-	display: flex;
-	flex-direction: column;
-	padding: 20px;
-	gap: 16px;
-}
-.order-lines {
-	flex: 1;
-	overflow: auto;
-}
-.order-lines > div,
-.breakdown p,
-.settle-banner {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 14px 0;
-	border-bottom: 1px solid var(--line);
-}
-.order-lines small {
-	color: var(--muted);
-	margin-top: 4px;
-}
-.breakdown p {
-	padding: 6px 0;
-	border: none;
-}
 .payment header {
 	margin: 4px 0 14px;
 	font-size: 16px;
@@ -2462,6 +2550,7 @@ footer {
 	}
 }
 </style>
+<style scoped src="./register.css"></style>
 
 <style>
 .sale-preview {
