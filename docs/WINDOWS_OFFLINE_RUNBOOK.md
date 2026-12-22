@@ -1,10 +1,21 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.16.0
+## Release decision for 0.17.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep the official ERPNext opening and closing, accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Independent registers in 0.17.0
+
+1. Back up the site and each device. Deploy the matching server and web revision, run `bench --site <site> migrate`, `bench build --app posawesome` and `bench restart`. Check **POS Device Register** and the **POS Register** field on Sales Invoice and POS Invoice. Reload web assets. Keep the existing POS Profile and one open ERPNext shift for that user.
+2. Install the new Windows build with the same Windows account. Sign in, check **Independent register** and select **Prepare this profile**. Enter the offline cashier PIN. A legacy exclusive assignment must first be upgraded on its original PC. Cancel an old Ready reservation via Safe Refresh. Older servers still use the exclusive workflow below.
+3. Repeat on a second installation. Run web and both PCs together. Never clone the SQLite folder onto another till. Each installation retains its device ID across finished sessions. A new session receives a new register ID and secret. The opening remains the accounting scope, while local cashier shifts, carts, outboxes and counts are device-specific. Browser tabs share a browser storage label. It grants no authority.
+4. Post distinct test sales from all three. Compare POS Register on each submitted invoice with the device register or browser label. Disconnect one PC, sell on the other tills and reconnect. Verify one submission per request, stock and coupon conflicts, cashier counts, returns and exchanges. The server cannot see an offline cart or guarantee the last unit to two disconnected tills. Resolve conflicts before closing.
+5. Finish only when retiring a register session or preparing for final ERPNext closing. For each cashier resolve carts, sync invoices, close local shifts and sync the counts. On each device choose **Menu → Finish register → Confirm finish and lock** online. Alternatively lock, sign in and choose **Finish register**. Retry interrupted requests on the original PC. Refresh closing totals in ERPNext after the last upload. Active device registrations block final closing and cancellation, even when a PC is offline. Web billing stays available throughout.
+6. For a lost PC, isolate it, revoke the ERPNext login and reconcile backups. A System Manager can open its active **POS Device Register** and select **Retire lost device** with a reason and the full register ID. Retirement blocks further uploads with that credential. It cannot recover unsent sales or immediately stop disconnected billing. Preserve the device for reconciliation. Never recreate uncertain sales without checking their request IDs.
+
+The shared controller, preparation and handover modules keep registration inside the trusted host. Browser invoice construction adds an informational label. The server authenticates native writers and stamps both invoice types. The Safe Refresh service releases only a matching legacy pause after confirmed conversion. No change to profile pricing, stock policy, payment calculation, receipt formatting or invoice replay identity is required.
 
 ## Online and offline operation
 
@@ -30,7 +41,7 @@ bench restart
 bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.installed
 ```
 
-Check that the last command returns true. Install Windows 0.16.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
+Check that the last command returns true. Install Windows 0.17.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
 
 The site-local `posa_terminal_changes` table holds keys and dependencies, including customer identifiers. Protect it like other site data. Triggers run in the source transaction, including direct Bin updates. An hourly scheduler job drains pending events when tills are idle. Monitor scheduler health and disk space. A missing journal table with triggers still active can block ERP writes. Always remove triggers before dropping the table. Truncation, backup restores and changes outside tracked tables can bypass tracking. After a restore or bulk table replacement, recreate the journal with uninstall then install and refresh each till.
 
@@ -40,7 +51,7 @@ To prevent automatic setup on future migrations, set the site configuration flag
 
 - Use the sidebar to switch between Billing, Customers, Stock and Prices. Add an item and open Dashboard. Return to Billing and verify the same cart and total. Dashboard counts cover the cashier and opening on this device. Check company figures in ERPNext.
 - On desktop, verify catalog, invoice and payment side by side. On narrow screens, use PAY to reach payment. Check exact cash, change, split amounts, locked tenders, credit if allowed, keyboard shortcuts and receipt printing. Use Back or Escape to edit the cart.
-- In a disposable opening save an offline sale, then reconnect. Verify the invoice and its payment move from pending to submitted once. Compare per-method totals in each currency. Check returns and shift closing. Existing activation and web handover rules still apply.
+- In a disposable opening save an offline sale, then reconnect. Verify the invoice and its payment move from pending to submitted once. Compare per-method totals in each currency. Check returns and shift closing. Follow the register procedure above.
 
 ### Payment and storage verification for 0.15.0
 
@@ -70,9 +81,9 @@ On a disposable site change one item and one permitted customer. Verify direct r
 
 ## Windows sales screen
 
-Use the same Windows account for upgrades. Close the app and back up its complete data folder before installing. Resolve pending work and drafts before upgrading. Deploy the matching server revision and restart bench before preparation. Sign in again and prepare a fresh snapshot with checkout version 13. Keep the same user, profile and opening. Do not repeat a completed handover. Never downgrade with pending work.
+Use the same Windows account for upgrades. Close the app and back up its complete data folder before installing. Resolve pending work and drafts before upgrading. Deploy the matching server revision and restart bench before preparation. Sign in again and prepare a fresh snapshot with the current checkout protocol. Keep the same user, profile and opening. Do not repeat a completed handover. Never downgrade with pending work.
 
-After activation, use **Unlock offline** with a prepared cashier PIN. Lock first if the setup screen remains open. If the **Billing is disabled** banner appears, check the opening and complete the online handover below. Automatic sync and activation are separate. Do not resume the browser till during a Windows sale.
+After activation, use **Unlock offline** with a prepared cashier PIN. Lock first if the setup screen remains open. If the **Billing is disabled** banner appears, check the opening and prepare the independent register online.
 
 1. Choose **Customer Details**, search and select a customer. Use **Items** to search by code, barcode or name, filter by group, switch between List and Card and page through the prepared catalog.
 2. Rates preview a single stock unit at the customer's effective price list. A dash indicates that a quote is unavailable. Select an item for details. Enter a quantity with up to six decimals where both UOMs permit it and add the item. Review the actual quote in the cart. Apply one line edit at a time. **Reload cart** discards unapplied edits.
@@ -83,7 +94,7 @@ After activation, use **Unlock offline** with a prepared cashier PIN. Lock first
 ## Everyday use and offline checks
 
 1. Deploy the matching backend and web assets together. Run `bench build --app posawesome` and `bench restart` after updating the test bench. Use an open shift with cashier PIN access configured.
-2. For direct activation, reconcile the web queue and drafts and close every web till on this opening. In Windows sign in, check **Activate Windows billing directly** and select **Prepare this profile**. The checkbox is an operator confirmation. Windows cannot inspect another browser's IndexedDB. If unsure, use the checked Safe Refresh transfer below.
+2. For legacy servers only, reconcile the web queue and drafts and close every web till on this opening. In Windows sign in, check **Activate Windows billing directly** and select **Prepare this profile**. The checkbox is an operator confirmation. Windows cannot inspect another browser's IndexedDB. If unsure, use the checked Safe Refresh transfer below.
 3. Restart disconnected and unlock with the PIN. No repeated transfer is needed for the same active assignment. The profile limits access to 1–168 hours (default 24). Refresh online before expiry and after shift, permission or profile changes. Sign in to enable automatic sync. Official ERPNext opening and closing, Sales Order lookup and final exchange posting need connectivity.
 4. Compare automatic search for item code, barcode and customer phone, keyboard selection, the profile's date control and default and split tenders with web. Changing the cart, customer or date may remove an applied offer. Check the new totals.
 5. Prepare with POS Coupon read access. Disconnect, test a promotional coupon, item/group/brand and transaction thresholds, percentage and fixed discounts or a simple free product. Test a repeated code and a different customer. Use one supported POS Offer per sale. ERPNext rechecks validity and usage on sync. An expired or changed offer or another disconnected device using the same code may require reconciliation. Never issue a second invoice to clear a failed sync.
@@ -144,7 +155,7 @@ After activation, use **Unlock offline** with a prepared cashier PIN. Lock first
 3. For an existing Windows pilot, preserve the entire original Windows user data folder while the application is closed. Resolve pending work in its original opening before changing sites or profiles. The new version opens existing sales in recovery mode until activated. Avoid creating pending work in both runtimes.
 4. Compare the site, company, profile, opening, warehouse, customer list, currency, price list, taxes and cash account. Compare a sample sale, discounts, UOM, stock, payment totals and a printed receipt on a test till. Verify scanner, keyboard, printer, screen scale and language. No browser database, cookies, PIN grants, passwords or preferences are imported. Reapply any display preferences manually. An inaccessible former installation requires recovery before transfer.
 
-## Optional checked transfer through Safe Refresh
+## Legacy exclusive mode only — optional checked transfer through Safe Refresh
 
 1. Close other POS tabs and copies, including remote shells on other machines. Same-origin Web Locks can detect cooperating tabs only. A disconnected legacy application can still accumulate unsent work. Keep it shut. The server checks the writer for invoices linked to this opening.
 2. On the original web till open **Safe Refresh**. The normal refresh remains available. When all counts are zero choose **Transfer to Windows** and **Pause and hand over**. Safe Refresh runs again, flushes writes and examines recovery data. Do not clear the cache. The web till saves a pause marker and requests a server reservation. Keep the original browser profile available. If a request is interrupted, check ownership online before continuing.
@@ -152,14 +163,14 @@ After activation, use **Unlock offline** with a prepared cashier PIN. Lock first
 4. Lock, then unlock using the prepared cashier PIN. Confirm the recovery-only warning is gone. Review existing pending sales before enabling automatic sync. Sign in to enable delivery for that unlocked session. Submit a disposable test sale offline, restart, reconnect and verify exactly one ERP invoice, expected ledger and stock effects and the official print format. Compare cash and closing totals before any wider rollout.
 5. The assignment belongs to one opening. **Release it before closing that shift.** Do not bypass the close guard or start another opening while unresolved work exists.
 
-## Stop or roll back
+## Legacy exclusive mode only — stop or roll back
 
 - Before activation, **Check and resume web till** cancels a ready reservation. If Windows reports an interrupted activation, retry with the same installation. Do not activate a second machine.
 - After activation, stop entering sales. Resolve device-wide carts and pending invoices, including other cashiers. Check server invoice names, receipts, stock and payments. Use **Verify and back up** while unlocked. A pending or uncertain submission blocks release. Never delete the database, clear old queues or downgrade to make a count disappear.
 - Lock Windows, sign in online again to the original opening, check the counts, select **Stop Windows billing** and **Release opening**. The app verifies a new backup and disables selling locally before it asks ERPNext to release the writer. Retry interrupted release from the same installation. When confirmed, choose **Check and resume web till** in the original profile. Verify the original till before closing or switching.
 - If offline, if a grant expires, or if storage cannot be read, preserve all files and use a compatible recovery build. A server administrator must reconcile any lost terminal separately. Use emergency recovery only when the installation is retired.
 
-## Lost, corrupt or uninstalled Windows terminal
+## Legacy exclusive mode only — lost, corrupt or uninstalled Windows terminal
 
 Stop the old device and isolate it from further use. Preserve its data and backups. A disconnected PC cannot receive revocation until it reconnects. On the updated web POS sign in online as the opening owner, reload and open **Windows PC lost or uninstalled?** in the paused dialog. Enter the exact opening, give a reason (8–250 characters), confirm retirement and choose **Retire Windows and enable web**. Check the opening comment, verify web billing and check rejection of the retired installation on reconnect. Reconcile missing receipts against backups and ERPNext before closing. Recovery cannot retrieve sales never uploaded. Never operate both tills concurrently.
 

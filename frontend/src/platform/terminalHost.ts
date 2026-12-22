@@ -29,6 +29,8 @@ export interface TerminalHost {
 export interface TerminalSummary {
 	site: string;
 	mode?: string;
+	independent?: boolean;
+	register?: string;
 	pending?: number;
 	drafts?: number;
 	user: string;

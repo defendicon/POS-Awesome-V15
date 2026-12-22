@@ -2,7 +2,7 @@ import { currentContext, prepare } from "./prepare.mjs";
 import { policy, nextAttempt } from "./access.mjs";
 import { openGrant, verifyGrant } from "./grant.mjs";
 
-import { compatible, scopeOf, transfer } from "./handover.mjs";
+import { compatible, scopeOf, transfer, ownerStatus } from "./handover.mjs";
 const labels = {
 	items: [
 		"item_code",
@@ -42,6 +42,7 @@ function summary(context) {
 		user,
 		opening,
 		name: p.name,
+		independent: !!context.independent,
 		company: p.company,
 		warehouse: p.warehouse,
 		currency: p.currency,
@@ -77,15 +78,19 @@ export function terminal({
 		replay = createReplay({
 			read: () => registerFor(store, current, cashier),
 			call: (action, args, csrf) =>
-				source.call(
-					action,
-					["submit", "exchange", "shiftReport"].includes(action) &&
-						assignment?.state === "native" &&
-						assignment.scope === scopeOf(meta)
-						? { ...args, terminal: assignment.terminal }
-						: args,
-					csrf,
-				),
+				action === "handover"
+					? ownerStatus(source.call, assignment)
+					: source.call(
+							action,
+							["submit", "exchange", "shiftReport"].includes(
+								action,
+							) &&
+								assignment?.state === "native" &&
+								assignment.scope === scopeOf(meta)
+								? { ...args, terminal: assignment.terminal }
+								: args,
+							csrf,
+						),
 			meta,
 			generation: current.id,
 			check,
@@ -115,7 +120,7 @@ export function terminal({
 			assignment?.state === "native" &&
 			meta.bootstrap?.checkout?.terminal_version >= 11
 		) {
-			const owner = await source.call("handover");
+			const owner = await ownerStatus(source.call, assignment);
 			check();
 			if (
 				owner.state !== "Native" ||
@@ -155,7 +160,7 @@ export function terminal({
 			assignment.scope !== scopeOf(meta)
 		)
 			throw Error("Sign in and enable sync first.");
-		const owner = await source.call("handover");
+		const owner = await ownerStatus(source.call, assignment);
 		stillCurrent(ticket);
 		if (
 			owner.user !== meta.user ||
@@ -544,6 +549,11 @@ export function terminal({
 					return {
 						...summary(target),
 						mode: inventory?.assignment?.state || "web",
+						register:
+							inventory?.assignment?.independent &&
+							inventory.assignment.state !== "web"
+								? inventory.assignment.marker
+								: undefined,
 						pending: inventory?.pending || 0,
 						drafts: inventory?.drafts || 0,
 					};
@@ -554,11 +564,29 @@ export function terminal({
 			}
 			const ticket = revision;
 			if (action === "release") {
-				if (!context || !session || access)
-					throw Error("Sign in before returning this till.");
+				if (!session || refreshing || delivering || resuming)
+					throw Error("Sign in and wait for sync to finish.");
+				let target = context;
+				if (access) {
+					const current = await store.active();
+					view(current);
+					const { assignment } = await store.inventory();
+					if (
+						!replay ||
+						!assignment?.independent ||
+						assignment.state !== "native" ||
+						assignment.scope !== scopeOf(current.meta) ||
+						data?.register !== assignment.marker
+					)
+						throw Error("Check the active device register.");
+					target = current.meta;
+					stillCurrent(ticket);
+				}
+				if (!target)
+					throw Error("Sign in before finishing this register.");
 				const backup = await transfer({
 					store,
-					context,
+					context: target,
 					call: session.call,
 					activate: false,
 					check: () => stillCurrent(ticket),
@@ -802,7 +830,7 @@ export function terminal({
 					].includes(data?.op)
 				)
 					throw Error(
-						"Handover: Billing is disabled. Prepare and activate this opening online.",
+						"Billing is disabled. Prepare this register online.",
 					);
 				if (data?.op === "backup") {
 					const backup = await store.backup();
@@ -816,12 +844,16 @@ export function terminal({
 							"Checkout: Enable sync to verify this sale.",
 						);
 					const currentSession = session;
-					const owner = await currentSession.call("handover");
+					const owner = await ownerStatus(
+						currentSession.call,
+						assignment,
+					);
 					check();
 					if (
 						owner.opening !== meta.opening ||
 						owner.user !== meta.user ||
 						owner.profile !== meta.profile.name ||
+						owner.marker !== assignment.marker ||
 						owner.state !== "Native"
 					)
 						throw Error(
@@ -898,6 +930,10 @@ export function terminal({
 					? {
 							...result,
 							enabled,
+							register:
+								enabled && assignment.independent
+									? assignment.marker
+									: undefined,
 							devicePending: pending,
 							deviceCarts: drafts,
 						}

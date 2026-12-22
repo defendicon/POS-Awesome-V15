@@ -131,6 +131,7 @@ def check_opening_shift(user=None):
         data = {}
         data["pos_opening_shift"] = frappe.get_doc("POS Opening Shift", open_vouchers[0]["name"])
         update_opening_shift_data(data, open_vouchers[0]["pos_profile"])
+        data["device_registers"] = bool(frappe.db.exists("DocType", "POS Device Register"))
     return data
 
 

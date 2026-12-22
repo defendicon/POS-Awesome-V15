@@ -16,7 +16,7 @@ class TestCutover(unittest.TestCase):
             throw=deny, PermissionError=PermissionError,
             whitelist=lambda **kwargs: lambda fn: fn,
             session=types.SimpleNamespace(user="t"), flags=types.SimpleNamespace(),
-            db=types.SimpleNamespace(exists=lambda *args: True),
+            db=types.SimpleNamespace(exists=lambda *args: True, get_value=lambda *args, **kwargs: None),
         )
         spec = importlib.util.spec_from_file_location("cutover", Path(__file__).with_name("terminal_cutover.py"))
         self.api = importlib.util.module_from_spec(spec)
@@ -199,6 +199,97 @@ class TestCutover(unittest.TestCase):
                 transition(native, action, "other" * 8, self.report)
         self.assertEqual(transition(native, "release", self.key, None), "Web")
         self.assertEqual(transition(ready, "cancel", "", None), "Web")
+
+    def test_legacy_upgrade_requires_owner_and_admin_retirement_is_audited(self):
+        from unittest.mock import Mock
+
+        marker = "m" * 36
+        row = types.SimpleNamespace(state="Native", marker=marker, terminal=self.api._device_id(self.key))
+        shift = types.SimpleNamespace(name="S", user="t", pos_profile="P")
+        self.api._register = Mock(return_value=None)
+        self.frappe.db.set_value = Mock()
+        self.frappe.get_doc = Mock()
+        report = {"device": "d" * 36}
+        with self.assertRaises(PermissionError):
+            self.api._change_register(shift, row, "register", "x"*36, marker, report)
+        self.frappe.db.set_value.assert_not_called()
+        self.api._change_register(shift, row, "register", self.key, marker, report)
+        self.frappe.db.set_value.assert_called_once_with(self.api.TABLE, "S",
+            {"state": "Web", "terminal": "", "marker": ""})
+        self.assertEqual(self.frappe.get_doc.call_args.args[0]["terminal"], row.terminal)
+        self.api._register.return_value = types.SimpleNamespace(state="Active", opening="S")
+        self.api._read = Mock()
+        self.frappe.only_for = Mock(side_effect=PermissionError)
+        with self.assertRaises(PermissionError):
+            self.api.retire_register(marker, marker, "missing PC")
+        self.frappe.only_for.assert_called_once_with("System Manager")
+        self.frappe.only_for.side_effect = None
+        with self.assertRaises(PermissionError):
+            self.api.retire_register(marker, "different", "missing PC")
+        self.api.retire_register(marker, marker, "missing PC")
+        self.frappe.db.set_value.assert_called_with(self.api.REGISTERS, marker,
+            {"state": "Retired", "reason": "missing PC"})
+        self.frappe.get_doc.return_value.add_comment.assert_called_once()
+
+    def test_independent_registers_coexist_and_finish_separately(self):
+        class Row(dict):
+            __getattr__ = dict.get
+
+        shift = Row(name="S", user="t", pos_profile="P", status="Open", docstatus=1)
+        self.api._context = lambda: shift
+        self.api._read = lambda *_: None
+        devices = {}
+
+        def get_value(table, filters, fields, **kwargs):
+            if table == "POS Opening Shift":
+                return shift
+            if isinstance(filters, str):
+                return devices.get(filters)
+            row = next((d for d in devices.values() if all(d[k] == v for k, v in filters.items())), None)
+            return row.name if row and fields == "name" else row
+
+        self.frappe.db.get_value = get_value
+        self.frappe.db.set_value = lambda table, name, field, value: devices[name].update({field: value})
+        self.frappe.get_doc = lambda data: types.SimpleNamespace(
+            insert=lambda **kwargs: devices.update({data["marker"]: Row(data, name=data["marker"])}))
+        doc = dict(posa_pos_opening_shift="S", pos_opening_shift="S", pos_profile="P")
+        for letter in ("a", "b"):
+            key = letter * 35 + "x"
+            marker = letter * 36
+            for _ in range(2):
+                self.api.change("register", "S", marker, key, {"device": letter * 35 + "d"})
+            self.frappe.flags.pos_writer = key
+            self.api.check_writer(doc)
+            self.assertEqual(doc["posa_device_register"], marker)
+        self.assertEqual(len(devices), 2)
+        with patch.dict(sys.modules, {"frappe.sessions": types.SimpleNamespace(get_csrf_token=lambda: "csrf")}):
+            self.assertEqual(self.api.status()["state"], "Web")
+            self.assertEqual(self.api.status("a"*36)["state"], "Native")
+            self.assertEqual(self.api.status("z"*36)["state"], "Web")
+            self.assertNotIn("terminal", self.api.status("a"*36))
+        self.frappe.session.user = "other"
+        with self.assertRaises(PermissionError):
+            self.api.check_writer(doc)
+        self.frappe.session.user = "t"
+        self.frappe.flags.pos_writer = None
+        self.api.check_writer(doc)
+        self.assertEqual(doc["posa_device_register"], "Web")
+        with self.assertRaises(PermissionError):
+            self.api.change("start", "S", "c"*36, self.key, {"web_closed": True})
+        with self.assertRaises(PermissionError):
+            self.api.change("finish", "S", "a"*36, "b"*35 + "x")
+        for letter in ("a", "b"):
+            with self.assertRaises(PermissionError):
+                self.api.require_web_opening(doc)
+            key = letter * 35 + "x"
+            for _ in range(2):
+                self.api.change("finish", "S", letter*36, key)
+            self.frappe.flags.pos_writer = key
+            with self.assertRaises(PermissionError):
+                self.api.check_writer(doc)
+            with self.assertRaises(PermissionError):
+                self.api.change("register", "S", letter*36, key, {"device": letter*35 + "d"})
+        self.api.require_web_opening(doc)
 
     def test_submission_and_closing_obey_ownership(self):
         doc = dict(posa_pos_opening_shift="S", pos_opening_shift="S", pos_profile="P")

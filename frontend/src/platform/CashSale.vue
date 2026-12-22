@@ -306,6 +306,22 @@ async function restoreSession() {
 		restoring.value = false;
 	}
 }
+const finishing = ref(false);
+async function finishRegister() {
+	if (busy.value || !state.value?.register) return;
+	busy.value = true;
+	try {
+		const response = await props.host.request("release", { register: state.value.register });
+		if (response.error || !response.value) {
+			syncText.value = response.error || "Check register status online.";
+			return;
+		}
+		emit("lock");
+	} finally {
+		finishing.value = false;
+		busy.value = false;
+	}
+}
 async function forgetSession() {
 	const response = await props.host.request("forgetSession");
 	if (response.error) {
@@ -718,9 +734,42 @@ onUnmounted(() => {
 					<span v-if="state.shift.pending">· {{ state.shift.pending }} pending</span>
 				</button>
 				<button @click="emit('lock')"><v-icon icon="mdi-lock-outline" /> Lock terminal</button>
-				<details class="terminal-menu">
+				<details class="terminal-menu" @toggle="finishing = false">
 					<summary>Menu <v-icon icon="mdi-menu-down" /></summary>
 					<div>
+						<template v-if="state?.register">
+							<span>Register {{ state.register.slice(0, 8) }}</span>
+							<button
+								v-if="!finishing"
+								:disabled="!online || !connected || payment || busy"
+								@click="finishing = true"
+							>
+								Finish register
+							</button>
+							<template v-else>
+								<p>
+									Sync all sales, clear drafts and close local shifts before
+									finishing.
+								</p>
+								<button
+									:disabled="
+										busy ||
+										sending ||
+										fetching ||
+										restoring ||
+										payment ||
+										!connected ||
+										!online
+									"
+									@click="finishRegister"
+								>
+									Confirm finish and lock
+								</button>
+								<button :disabled="busy" @click="finishing = false">
+									Keep selling
+								</button>
+							</template>
+						</template>
 						<button
 							:disabled="busy || restoring || sending || fetching"
 							@click="forgetSession"
@@ -738,8 +787,8 @@ onUnmounted(() => {
 				Cached data is stale. Refresh online before relying on these values.
 			</div>
 			<div v-if="info && state && !state.enabled" role="alert">
-				Billing is disabled · Lock terminal, sign in to ERPNext and activate this opening after
-				web handover. You can still review saved invoices.
+				Billing is disabled · Lock terminal, sign in to ERPNext and prepare this register
+				online. You can still review saved invoices.
 			</div>
 			<section class="shift-sheet" v-if="shiftPanel && state?.shift">
 				<header>

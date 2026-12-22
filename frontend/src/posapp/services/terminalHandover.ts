@@ -110,6 +110,20 @@ export async function detectWindowsOwner() {
 		silent: true,
 	});
 	if (
+		owner?.independent &&
+		owner.state === "Web" &&
+		owner.user === api.session.user
+	) {
+		const previous = JSON.parse(localStorage.getItem(key) || "null");
+		if (
+			previous?.user === owner.user &&
+			previous.opening === owner.opening &&
+			previous.profile === owner.profile
+		)
+			localStorage.removeItem(key);
+		return owner;
+	}
+	if (
 		owner?.state !== "Native" ||
 		owner.user !== api.session.user ||
 		!owner.opening ||

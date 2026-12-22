@@ -99,6 +99,7 @@ export function openingContext(site, user, response) {
 		site,
 		user,
 		opening: shift.name,
+		...(response.device_registers === true ? { independent: true } : {}),
 		profile: selected,
 		companyCurrency: response.company?.default_currency || profile.currency,
 		allowNegativeStock:

@@ -74,7 +74,7 @@
 				</div>
 				<details
 					v-if="
-						!paused &&
+						!paused && !independent &&
 						summary &&
 						!request.action &&
 						!request.update &&
@@ -85,7 +85,7 @@
 						!summary.submissionIntents
 					"
 				>
-					<summary>{{ __("Transfer to Windows") }}</summary>
+					<summary>{{ __("Transfer to older Windows versions only") }}</summary>
 					<p>
 						{{
 							__(
@@ -140,6 +140,7 @@ import {
 	detectWindowsOwner,
 	recoverTill,
 } from "../../services/terminalHandover";
+const independent = ref(false);
 const owner = ref<{ opening: string; marker: string }>(),
 	opening = ref(""),
 	reason = ref(""),
@@ -152,7 +153,13 @@ async function checkOwner() {
 			retired.value = false;
 			opening.value = reason.value = "";
 		}
-		owner.value = next;
+		independent.value = !!next?.independent;
+		owner.value = independent.value ? undefined : next;
+		if (independent.value && paused.value && !stopped()) {
+			paused.value = false;
+			visible.value = false;
+			navigationNotice.value = "";
+		}
 		inspectPause();
 	} catch (e) {
 		console.warn("Could not refresh terminal ownership", e);

@@ -44,13 +44,15 @@ async function run(action: TerminalAction) {
 	error.value = progress.value = notice.value = "";
 	try {
 		if (action === "release") {
+			const independent = profile.value?.register;
 			const response = await request<{ backup: { bytes: number } }>("release");
 			clearView();
 			activate.value = releaseConfirmed.value = false;
-			notice.value =
-				"Windows billing disabled. Backup verified (" +
-				response.backup.bytes +
-				" bytes). Resume the web till in Safe Refresh.";
+			notice.value = independent
+				? "Register finished. Web billing remains available."
+				: "Windows billing disabled. Backup verified (" +
+					response.backup.bytes +
+					" bytes). Resume the web till in Safe Refresh.";
 		} else if (action === "status" || action === "lock") {
 			const result = await request<Locked>(action);
 			if (ticket !== epoch) return;
@@ -59,7 +61,10 @@ async function run(action: TerminalAction) {
 		} else if (action === "login") {
 			activate.value = releaseConfirmed.value = false;
 			const result = await request<TerminalSummary>(action, site.value.trim());
-			if (ticket === epoch) profile.value = result;
+			if (ticket === epoch) {
+				profile.value = result;
+				activate.value = !!result.independent && result.mode !== "releasing";
+			}
 		} else {
 			const credentials =
 				action === "unlock"
@@ -184,8 +189,17 @@ onUnmounted(() => {
 					Device-wide pending invoices {{ profile.pending }} · Saved carts
 					{{ profile.drafts }} · Mode {{ profile.mode }}
 				</p>
+				<p v-if="profile.independent">
+					Independent register
+					{{
+						profile.mode === "web"
+							? "· Created during preparation"
+							: profile.register || "· Upgrade during preparation"
+					}}. Web billing stays available. Finish this register before closing the ERPNext
+					opening.
+				</p>
 				<label
-					v-if="
+					v-else-if="
 						['web', 'arming'].includes(profile.mode || '') &&
 						!profile.pending &&
 						!profile.drafts
@@ -198,8 +212,12 @@ onUnmounted(() => {
 				</label>
 				<template v-if="profile.mode !== 'web'">
 					<label
-						><input type="checkbox" v-model="releaseConfirmed" :disabled="!!running" /> Stop
-						Windows billing and return this opening to the web till</label
+						><input type="checkbox" v-model="releaseConfirmed" :disabled="!!running" />
+						{{
+							profile.register
+								? "Finish this device register after syncing all work"
+								: "Stop Windows billing and return this opening to the web till"
+						}}</label
 					>
 					<button
 						:disabled="
@@ -207,12 +225,16 @@ onUnmounted(() => {
 						"
 						@click="run('release')"
 					>
-						Release opening
+						{{ profile.register ? "Finish register" : "Release opening" }}
 					</button>
 				</template>
 			</section>
 			<div class="actions">
-				<button v-if="profile" :disabled="!!running" @click="run('prepare')">
+				<button
+					v-if="profile"
+					:disabled="!!running || profile.mode === 'releasing'"
+					@click="run('prepare')"
+				>
 					{{ info ? "Refresh data" : "Prepare this profile" }}
 				</button>
 				<button class="outline" :disabled="!!running" @click="run('lock')">

@@ -10,6 +10,21 @@ import { toCompanyCurrency } from "../../../utils/erpnextCurrency";
 declare const flt: (_value: unknown, _precision?: number) => number;
 declare const frappe: any;
 
+// A browser ID is an audit label only. Server authorization still uses the opening and cashier.
+function browserRegister() {
+	try {
+		const key = "posa_web_register_v1";
+		const saved = localStorage.getItem(key);
+		if (saved && /^Web-[a-f0-9-]{36}$/.test(saved)) return saved;
+		const id = "Web-" + crypto.randomUUID();
+		localStorage.setItem(key, id);
+		return id;
+	} catch {
+		// Private browsing or an insecure context must not prevent a sale.
+		return "Web";
+	}
+}
+
 function normalizeBackendDate(context: any, value: any): string | null {
 	if (value === null || typeof value === "undefined" || value === "") {
 		return null;
@@ -390,6 +405,7 @@ export function get_invoice_doc(context: any) {
 
 	// Add POS specific fields
 	doc.posa_pos_opening_shift = context.pos_opening_shift?.name || null;
+	doc.posa_device_register = browserRegister();
 	doc.payments = get_payments(context);
 	doc.posa_change_returns = Array.isArray(sourceDoc.posa_change_returns)
 		? sourceDoc.posa_change_returns

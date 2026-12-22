@@ -106,3 +106,14 @@ await expect(recoverTill("S","previous","retired old PC")).rejects.toThrow(/orig
 expect(call.mock.calls.every(([args])=>args.type==="GET")).toBe(true);
 expect(stopped()).toBe(true);
 });
+
+it("resumes only the matching paused browser after independent registration", async () => {
+	await freezeTill(() => false);
+	const active = { ...session, state: "Web", independent: true };
+	call.mockResolvedValueOnce({ message: { ...active, opening: "other" } });
+	await detectWindowsOwner();
+	expect(stopped()).toBe(true);
+	call.mockResolvedValueOnce({ message: active });
+	await detectWindowsOwner();
+	expect(stopped()).toBe(false);
+});

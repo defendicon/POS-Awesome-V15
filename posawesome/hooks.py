@@ -88,6 +88,7 @@ after_migrate = [
     "posawesome.posawesome.api.offline_sync.terminal_journal.ensure_installed",
 ]
 after_sync = [
+    "posawesome.patches.add_device_register.execute",
     "posawesome.posawesome.api.offline_sync.terminal_journal.ensure_installed",
     "posawesome.patches.ensure_payment_currency_fields.execute",
     "posawesome.patches.ensure_profile_controls.execute",

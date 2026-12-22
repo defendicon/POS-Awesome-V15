@@ -112,6 +112,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							},
 							check_opening_shift: {
 								pos_profile: profile,
+								device_registers: true,
 								pos_opening_shift: {
 									name: "S1",
 									company: "Store",
@@ -294,7 +295,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										opening: "S1",
 										profile: "Shop",
 										user,
-										state: globalThis.testMarker
+										state: globalThis.testMarker && url.searchParams.get("register") === globalThis.testMarker
 											? "Native"
 											: "Web",
 										marker: globalThis.testMarker,
@@ -307,17 +308,18 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								const req = await request.json();
 								if (
 									!globalThis.testMarker &&
-									(req.action !== "start" ||
-										!req.report.web_closed)
+									(req.action !== "register" ||
+										!req.report.device || req.terminal === req.marker)
 								)
-									throw Error("Direct activation expected");
+									throw Error("Independent registration expected");
+								if (req.action === "finish") globalThis.finishedRegister = req.marker;
 								globalThis.testMarker = req.marker;
 								return Response.json({
 									message: {
 										opening: "S1",
 										marker: req.marker,
 										state:
-											req.action === "release"
+											req.action === "finish"
 												? "Web"
 												: "Native",
 									},
@@ -456,7 +458,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					"undefined",
 				);
 				await auth.getByText("Fixture login").click({ timeout: 5000 });
-				await page.getByLabel(/Activate Windows billing/).check();
+				await page.getByText(/Independent register/).waitFor();
 				await page
 					.getByRole("button", { name: "Prepare this profile" })
 					.click();
@@ -778,21 +780,30 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByText(/Changes synced · 0 rows downloaded/)
 					.waitFor();
 				await page.getByText("Menu", { exact: true }).click();
-				await page.getByText("Forget ERPNext sign-in and lock").click();
-				await page.getByLabel("Cashier PIN").waitFor();
-				assert.equal(
-					fs.existsSync(path.join(dir, "pos-session.bin")),
-					false,
-				);
-				await page.getByLabel("ERPNext site").fill(site);
-				const modal = app.waitForEvent("window", { timeout: 7000 });
-				await page
-					.getByRole("button", { name: "Sign in to ERPNext" })
-					.click();
-				await (await modal).getByText("Fixture login").click();
-				await page.getByLabel(/Stop Windows billing/).check();
-				await page.getByText("Release opening").click();
-				await page.getByText(/Windows billing disabled/).waitFor();
+				await page.getByText("Finish register", { exact: true }).click();
+				if (process.env.POS_FINISH_FROM_MENU) {
+					await page.getByText("Confirm finish and lock").click();
+					await page.getByLabel("Cashier PIN").waitFor();
+					assert.equal(fs.existsSync(path.join(dir, "pos-session.bin")), false);
+					assert.equal(await app.evaluate(() => globalThis.finishedRegister), savedMarker);
+				} else {
+					await page.getByText("Keep selling").click();
+					await page.getByText("Forget ERPNext sign-in and lock").click();
+					await page.getByLabel("Cashier PIN").waitFor();
+					assert.equal(
+						fs.existsSync(path.join(dir, "pos-session.bin")),
+						false,
+					);
+					await page.getByLabel("ERPNext site").fill(site);
+					const modal = app.waitForEvent("window", { timeout: 7000 });
+					await page
+						.getByRole("button", { name: "Sign in to ERPNext" })
+						.click();
+					await (await modal).getByText("Fixture login").click();
+					await page.getByLabel(/Finish this device register/).check();
+					await page.getByText("Finish register", { exact: true }).click();
+					await page.getByText(/Register finished/).waitFor();
+				}
 				assert.ok(
 					fs.statSync(path.join(dir, "terminal.sqlite.backup")).size >
 						0,

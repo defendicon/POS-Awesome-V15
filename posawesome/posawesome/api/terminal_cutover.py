@@ -1,13 +1,15 @@
-"""Serialize writer changes against the opening. Never import a browser queue."""
+"""Serialize device sessions and legacy exclusive transfers on the ERPNext opening."""
 from html import escape
 import hashlib
 import json
 import secrets
+import re
 
 import frappe
 
 
 TABLE = "POS Terminal Cutover"
+REGISTERS = "POS Device Register"
 ZERO = ("pendingInvoices", "pendingOtherWrites", "savedCarts", "submissionIntents")
 
 
@@ -42,11 +44,18 @@ def _summary(shift, row):
 
 
 @frappe.whitelist(methods=["GET"])
-def status():
+def status(register=None):
     from frappe.sessions import get_csrf_token
 
     shift = _context()
-    return {**_summary(shift, _read(shift.name)), "csrf_token": get_csrf_token()}
+    row = _read(shift.name)
+    if register:
+        device = _register(register)
+        if device and device.opening == shift.name and device.terminal_user == shift.user and device.pos_profile == shift.pos_profile:
+            result = _summary(shift, row)
+            result.update(marker=register, state="Native" if device.state == "Active" else device.state)
+            return {**result, "csrf_token": get_csrf_token()}
+    return {**_summary(shift, row), "csrf_token": get_csrf_token()}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -60,7 +69,81 @@ def web_owner():
         return None
     shift = shifts[0]
     row = _read(shift.name)
-    return _summary(shift, row) if row and row.state == "Native" else None
+    if row and row.state == "Native":
+        return _summary(shift, row)
+    if (not row or row.state == "Web") and _active(shift.name):
+        return {**_summary(shift, row), "independent": True}
+    return None
+
+
+def _register(marker, lock=False):
+    require(isinstance(marker, str) and re.fullmatch(r"[a-zA-Z0-9-]{32,100}", marker))
+    return frappe.db.get_value(REGISTERS, marker,
+        ["state", "terminal", "opening", "terminal_user", "pos_profile", "device_id"],
+        as_dict=True, for_update=lock)
+
+
+def _active(opening, lock=False):
+    return frappe.db.get_value(REGISTERS, {"opening": opening, "state": "Active"}, "name", for_update=lock)
+
+
+def _writer(opening, user, profile, terminal, row):
+    digest = _device_id(terminal)
+    if row and row.state == "Native":
+        require(row.terminal_user == user and row.pos_profile == profile
+                and secrets.compare_digest(row.terminal, digest))
+        return None
+    require(not row or row.state == "Web")
+    device = frappe.db.get_value(REGISTERS, {"terminal": digest}, ["name", "opening", "terminal_user",
+        "pos_profile", "state"], as_dict=True, for_update=True)
+    require(device and device.state == "Active" and device.opening == opening
+            and device.terminal_user == user and device.pos_profile == profile)
+    return device.name
+
+
+def _change_register(shift, row, action, terminal, marker, report):
+    # The opening is already locked. Never use the public register ID as a credential.
+    digest = _device_id(terminal)
+    device = _register(marker, True)
+    if device:
+        require(device.opening == shift.name and device.terminal_user == shift.user
+                and device.pos_profile == shift.pos_profile and secrets.compare_digest(device.terminal, digest))
+    if action == "finish":
+        require(device and device.state in ("Active", "Finished"))
+        if device.state == "Active":
+            frappe.db.set_value(REGISTERS, marker, "state", "Finished")
+        return {**_summary(shift, row), "state": "Web", "marker": marker}
+    device_id = report.get("device") if isinstance(report, dict) else None
+    require(isinstance(device_id, str) and re.fullmatch(r"[a-zA-Z0-9-]{32,100}", device_id))
+    require(terminal not in (device_id, marker))
+    if device:
+        require(device.state == "Active" and device.device_id == device_id)
+    else:
+        if row and row.state == "Native":
+            # Only the existing exclusive owner can upgrade its live credential.
+            require(row.marker == marker and secrets.compare_digest(row.terminal, digest))
+            frappe.db.set_value(TABLE, shift.name, {"state": "Web", "terminal": "", "marker": ""})
+        else:
+            require(not row or row.state == "Web")
+        frappe.get_doc({"doctype": REGISTERS, "marker": marker, "device_id": device_id,
+                        "opening": shift.name, "terminal_user": shift.user, "pos_profile": shift.pos_profile,
+                        "state": "Active", "terminal": digest}).insert(ignore_permissions=True)
+    return {**_summary(shift, row), "state": "Native", "marker": marker}
+
+
+@frappe.whitelist(methods=["POST"])
+def retire_register(marker, confirm, reason):
+    frappe.only_for("System Manager")
+    require(marker == confirm and isinstance(reason, str) and 8 <= len(reason.strip()) <= 250)
+    device = _register(marker)
+    require(device)
+    _read(device.opening, True)
+    device = _register(marker, True)
+    require(device and device.state == "Active")
+    frappe.db.set_value(REGISTERS, marker, {"state": "Retired", "reason": reason.strip()})
+    frappe.get_doc("POS Opening Shift", device.opening).add_comment(
+        "Info", f"Register {marker} retired by {escape(frappe.session.user)}. {escape(reason.strip())}")
+    return {"state": "Retired"}
 
 
 def transition(previous, action, terminal, report):
@@ -100,6 +183,11 @@ def change(action, opening, marker="", terminal="", report=None):
             and current.user == shift.user and current.pos_profile == shift.pos_profile)
     if row:
         require(row.terminal_user == shift.user and row.pos_profile == shift.pos_profile)
+    if action in ("register", "finish"):
+        return _change_register(shift, row, action, terminal, marker,
+                                json.loads(report) if isinstance(report, str) else report)
+    if action in ("freeze", "start", "activate") and _active(opening, True):
+        frappe.throw("Independent registers are active. Continue using the web POS without handover.")
     if action == "activate" and row and row.state == "Ready":
         from frappe.utils import now_datetime, time_diff_in_seconds
 
@@ -138,14 +226,23 @@ def change(action, opening, marker="", terminal="", report=None):
 def check_writer(doc):
     opening = doc.get("posa_pos_opening_shift")
     if not opening or not frappe.db.exists("DocType", TABLE):
+        require(not getattr(frappe.flags, "pos_writer", None))
         return
     row = _read(opening, True)
-    if not row or row.state == "Web":
-        require(not getattr(frappe.flags,"pos_writer",None))
-        return
-    require(row.state == "Native" and row.terminal_user == frappe.session.user
-            and row.pos_profile == doc.get("pos_profile") and row.terminal
-            and secrets.compare_digest(row.terminal, _device_id(getattr(frappe.flags, "pos_writer", "") or "")))
+    terminal = getattr(frappe.flags, "pos_writer", None)
+    if terminal:
+        marker = _writer(opening, frappe.session.user, doc.get("pos_profile"), terminal, row)
+        label = marker or "Windows (legacy)"
+    else:
+        require(not row or row.state == "Web")
+        # Web labels are informational only. They cannot claim an authenticated native register.
+        label = doc.get("posa_device_register")
+        label = label if isinstance(label, str) and re.fullmatch(
+            r"Web-[a-f0-9-]{36}", label) else "Web"
+    if isinstance(doc, dict):
+        doc["posa_device_register"] = label
+    else:
+        doc.posa_device_register = label
 
 
 def require_web_opening(doc, method=None):
@@ -153,21 +250,22 @@ def require_web_opening(doc, method=None):
     if opening and frappe.db.exists("DocType", TABLE):
         row = _read(opening, True)
         require(not row or row.state == "Web")
+        active = _active(opening, True)
+        if active:
+            frappe.throw(f"Finish register {active} after syncing sales and closing its local shift. "
+                         "For a lost device, ask a System Manager to review POS Device Register.")
 
 
 @frappe.whitelist(methods=["POST"])
 def shift_report(opening, terminal, report):
     """Attach a cashier count to the current opening after its invoices have posted."""
     import math
-    import re
     from posawesome.posawesome.api.offline_cashier import validate_offline_cashier
 
     shift = _context()
     require(shift.name == opening and isinstance(report, dict))
     assignment = _read(opening, True)
-    require(assignment and assignment.state == "Native" and assignment.terminal_user == shift.user
-            and assignment.pos_profile == shift.pos_profile
-            and secrets.compare_digest(assignment.terminal, _device_id(terminal)))
+    marker = _writer(opening, shift.user, shift.pos_profile, terminal, assignment)
     key = report.get("id")
     require(isinstance(key, str) and re.fullmatch(r"shift-[a-z0-9-]{10,90}", key))
     cashier = validate_offline_cashier(report.get("openToken"), shift.pos_profile, report.get("opened"))
@@ -190,9 +288,17 @@ def shift_report(opening, terminal, report):
         require(doctype in ("Sales Invoice", "POS Invoice") and isinstance(name, str))
         require(frappe.db.exists(doctype, {"name": name, "docstatus": 1, "posa_pos_opening_shift": opening,
                                            "pos_profile": shift.pos_profile, "posa_cashier": cashier}))
+        if marker:
+            # Historical exclusive invoices may predate register attribution.
+            label = frappe.db.get_value(doctype, name, "posa_device_register")
+            require(label in (None, "", "Windows (legacy)", marker))
     # The opening lock serializes retries. Only retain the declared counts, never PIN grants.
     summary = {k: report[k] for k in ("opened", "closed", "count", "balances")}
     summary["cashier"] = cashier
+    # Keep retries of pre-upgrade shift reports idempotent.
+    old_digest = hashlib.sha256(json.dumps(summary, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if marker:
+        summary["register"] = marker
     text = json.dumps(summary, sort_keys=True, ensure_ascii=False)
     digest = hashlib.sha256(text.encode()).hexdigest()
     prefix = f"Offline cashier count {key} "
@@ -200,7 +306,7 @@ def shift_report(opening, terminal, report):
         "reference_name": opening, "comment_type": "Info", "content": ["like", "%" + prefix + "%"]},
         "content", for_update=True)
     if existing:
-        require(prefix + digest in existing)
+        require(prefix + digest in existing or (marker and prefix + old_digest in existing))
     else:
         frappe.get_doc("POS Opening Shift", opening).add_comment("Info", prefix + digest + " " + escape(text))
     return {"id": key, "opening": opening}
@@ -214,9 +320,7 @@ def lookup(opening, terminal, resource, query):
     shift = _context()
     require(shift.name == opening and resource in ("items", "customers"))
     require(isinstance(query, str) and 1 <= len(query.strip()) <= 140)
-    row = _read(opening)
-    require(row and row.state == "Native" and row.terminal_user == shift.user
-            and row.pos_profile == shift.pos_profile and secrets.compare_digest(row.terminal, _device_id(terminal)))
+    _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
     profile = get_authorized_pos_profile(shift.pos_profile, company=shift.company)
     if resource == "customers":
         from posawesome.posawesome.api.customers import get_customer_groups

@@ -396,7 +396,7 @@ def terminal_exchange(terminal, client_request_id, return_invoice, sale_invoice)
     """Serialize a native exchange and recover a lost response through the existing exchange ledger."""
     from posawesome.posawesome.api.exchange import get_item_exchange, submit_item_exchange
     from posawesome.posawesome.api.invoice_processing import creation
-    from posawesome.posawesome.api.terminal_cutover import check_writer, _read
+    from posawesome.posawesome.api.terminal_cutover import check_writer
 
     sale = _ensure_dict(sale_invoice)
     credit = _ensure_dict(return_invoice)
@@ -411,9 +411,6 @@ def terminal_exchange(terminal, client_request_id, return_invoice, sale_invoice)
             or not credit.get("return_against") or credit.get("customer") != sale.get("customer")
             or not sale.get("posa_cashier") or sale.get("posa_cashier") != credit.get("posa_cashier")):
         frappe.throw("Invalid exchange scope", frappe.PermissionError)
-    assignment = _read(opening, lock=True)
-    if not assignment or assignment.state != "Native":
-        frappe.throw("Windows billing required", frappe.PermissionError)
     previous = getattr(frappe.flags, "pos_writer", None)
     frappe.flags.pos_writer = terminal
     try:

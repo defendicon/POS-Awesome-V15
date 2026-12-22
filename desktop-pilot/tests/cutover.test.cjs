@@ -240,3 +240,60 @@ test("v2 catalog remains readable before first v3 refresh and gets a verified ba
 		copy.close();
 	}
 });
+
+test("independent registers survive response loss, preserve device identity and guard pending work", async () => {
+	const inventory = { pending: 0, drafts: 0, revision: 0 };
+	const store = {
+		inventory: () => inventory,
+		backup: () => ({ bytes: 100 }),
+		mark: (revision, record) => {
+			assert.equal(revision, inventory.revision++);
+			inventory.assignment = record;
+		},
+	};
+	const remote = { user: "t", profile: "Shop", opening: "S", state: "Web", csrf_token: "csrf" };
+	let lost = true;
+	const args = {
+		context: { ...context, independent: true }, store,
+		check: () => {}, generate: () => crypto.randomUUID(), now: Date.now, activate: true,
+		call: (op, data, csrf) => {
+			if (op === "handover") {
+				if (data) assert.deepEqual(data, { register: inventory.assignment.marker });
+				return remote;
+			}
+			assert.equal(csrf, "csrf");
+			assert.equal(data.action, args.activate ? "register" : "finish");
+			assert.notEqual(data.terminal, data.report.device);
+			remote.marker = data.marker;
+			remote.state = args.activate ? "Native" : "Finished";
+			if (lost) {
+				lost = false;
+				throw Error("lost");
+			}
+			return { ...remote, state: args.activate ? "Native" : "Web" };
+		},
+	};
+	await assert.rejects(transfer(args), /lost/);
+	const first = inventory.assignment;
+	await transfer(args);
+	assert.equal(inventory.assignment.terminal, first.terminal);
+	assert.equal(inventory.assignment.marker, first.marker);
+	inventory.pending = 1;
+	await transfer(args);
+	args.activate = false;
+	await assert.rejects(transfer(args), /pending/);
+	inventory.pending = 0;
+	inventory.drafts = 1;
+	await assert.rejects(transfer(args), /shifts/);
+	inventory.drafts = 0;
+	lost = true;
+	await assert.rejects(transfer(args), /lost/);
+	await transfer(args);
+	assert.equal(inventory.assignment.terminal, "");
+	remote.state = "Web";
+	args.activate = true;
+	await transfer(args);
+	assert.equal(inventory.assignment.device, first.device);
+	assert.notEqual(inventory.assignment.marker, first.marker);
+	assert.notEqual(inventory.assignment.terminal, first.terminal);
+});

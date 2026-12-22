@@ -1,0 +1,110 @@
+{
+ "doctype": "DocType",
+ "name": "POS Device Register",
+ "module": "POSAwesome",
+ "autoname": "field:marker",
+ "engine": "InnoDB",
+ "creation": "2026-12-21 10:00:00",
+ "modified": "2026-12-21 10:00:00",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "field_order": [
+  "marker",
+  "device_id",
+  "opening",
+  "terminal_user",
+  "pos_profile",
+  "state",
+  "terminal",
+  "reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "marker",
+   "label": "Marker",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 1,
+   "hidden": 0,
+   "search_index": 0,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "device_id",
+   "label": "Device Id",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 0,
+   "hidden": 0,
+   "search_index": 0,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "opening",
+   "label": "Opening",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 0,
+   "hidden": 0,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "terminal_user",
+   "label": "Terminal User",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 0,
+   "hidden": 0,
+   "search_index": 0,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "pos_profile",
+   "label": "Pos Profile",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 0,
+   "hidden": 0,
+   "search_index": 0,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "label": "State",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 0,
+   "hidden": 0,
+   "search_index": 0,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "terminal",
+   "label": "Terminal",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 1,
+   "hidden": 1,
+   "search_index": 0,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "reason",
+   "label": "Reason",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "unique": 0,
+   "hidden": 0,
+   "search_index": 0,
+   "in_list_view": 0
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "title_field": "device_id"
+}
