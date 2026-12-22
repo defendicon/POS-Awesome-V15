@@ -1,6 +1,7 @@
 import { resolveMixedQuantities } from "./promotions";
 import { recordShift, shiftView } from "./shifts";
 import { localOffer } from "./promotions";
+export { tenderSummary } from "./totals";
 import { tenderSummary, taxTotals } from "./totals";
 import {
 	localReturnSource,

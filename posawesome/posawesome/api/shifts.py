@@ -67,7 +67,7 @@ def create_opening_voucher(pos_profile, company, balance_details):
     return _create_opening(pos_profile, company, balance_details)
 
 
-def _create_opening(pos_profile, company, balance_details, register=None):
+def _create_opening(pos_profile, company, balance_details, register=None, *, started=None):
     profile = get_authorized_pos_profile(pos_profile, company=company)
     user = get_authenticated_pos_user()
     balance_details = json.loads(balance_details) if isinstance(balance_details, str) else balance_details
@@ -108,8 +108,8 @@ def _create_opening(pos_profile, company, balance_details, register=None):
         {
             "doctype": "POS Opening Shift",
             "posa_register_session": register,
-            "period_start_date": frappe.utils.get_datetime(),
-            "posting_date": frappe.utils.getdate(),
+            "period_start_date": started or frappe.utils.get_datetime(),
+            "posting_date": started.date() if started else frappe.utils.getdate(),
             "user": user,
             "pos_profile": profile.get("name"),
             "company": profile.get("company"),
@@ -120,6 +120,8 @@ def _create_opening(pos_profile, company, balance_details, register=None):
     previous = getattr(frappe.flags, "opening_register", None)
     try:
         frappe.flags.opening_register = register
+        if started:
+            new_pos_opening.flags.offline_register = register
         new_pos_opening.insert(ignore_permissions=True)
     finally:
         frappe.flags.opening_register = previous

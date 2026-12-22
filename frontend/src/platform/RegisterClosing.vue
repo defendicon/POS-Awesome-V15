@@ -4,11 +4,12 @@ import type { TerminalHost } from "./terminalHost";
 
 type Preview = {
 	opening: string;
+	starting?: boolean;
 	invoices: number;
 	rows: { mode: string; currency: string; expected: number }[];
 };
-const props = defineProps<{ host: TerminalHost; register: string }>();
-const emit = defineEmits<{ cancel: []; closed: [] }>();
+const props = defineProps<{ host: TerminalHost; register: string; local?: boolean }>();
+const emit = defineEmits<{ cancel: []; closed: [value: unknown] }>();
 const dialog = ref<HTMLDialogElement>();
 const preview = ref<Preview>();
 const counts = ref<(number | string)[]>([]);
@@ -19,13 +20,17 @@ async function request(submit = false) {
 	busy.value = true;
 	error.value = "";
 	try {
-		const response = await props.host.request(submit ? "release" : "previewClose", {
-			register: props.register,
-			counts: [...counts.value],
-		});
+		const response = await props.host.request(
+			props.local ? "localShift" : submit ? "release" : "previewClose",
+			{
+				preview: !submit,
+				register: props.register,
+				counts: [...counts.value],
+			},
+		);
 		if (response.error || !response.value)
 			throw Error(response.error || "Check the device shift online.");
-		if (submit) emit("closed");
+		if (submit) emit("closed", response.value);
 		else {
 			preview.value = response.value as Preview;
 			counts.value = preview.value.rows.map(() => "");
@@ -44,28 +49,45 @@ onMounted(() => {
 </script>
 <template>
 	<dialog ref="dialog" aria-label="Close device shift" @cancel.prevent="!busy && emit('cancel')">
-		<h2>Close device shift</h2>
-		<p>Only this register will close. Web and other tills stay open.</p>
+		<h2>{{ preview?.starting ? "Open device shift" : "Close device shift" }}</h2>
+		<p v-if="local">
+			Saved on this device. ERPNext will sync automatically when connected and unlocked.
+		</p>
+		<p v-else>Only this register will close. Web and other tills stay open.</p>
 		<p v-if="error" role="alert">{{ error }}</p>
 		<form v-if="preview" @submit.prevent="request(true)">
-			<strong>{{ preview.opening }} · {{ preview.invoices }} invoices</strong>
+			<strong v-if="preview.starting">Enter opening balances</strong>
+			<strong v-else>{{ preview.opening }} · {{ preview.invoices }} invoices</strong>
 			<label v-for="(row, i) in preview.rows" :key="i">
 				<span
-					>{{ row.mode }} · {{ row.currency }}<small>Expected {{ row.expected }}</small></span
+					>{{ row.mode }} · {{ row.currency
+					}}<small v-if="!preview.starting"
+						>{{ local ? "Local estimate" : "Expected" }} {{ row.expected }}</small
+					></span
 				>
 				<input
 					v-model.number="counts[i]"
-					:aria-label="'Counted ' + row.mode + ' ' + row.currency"
+					:aria-label="
+						(preview.starting ? 'Opening ' : 'Counted ') + row.mode + ' ' + row.currency
+					"
 					type="number"
 					required
 					min="0"
 					step="any"
-					placeholder="Counted"
+					:placeholder="preview.starting ? 'Opening' : 'Counted'"
 				/>
 			</label>
-			<button :disabled="busy" class="confirm">Submit closing and lock</button>
+			<button :disabled="busy" class="confirm">
+				{{
+					preview.starting
+						? "Start shift"
+						: local
+							? "Save closing on device"
+							: "Submit closing and lock"
+				}}
+			</button>
 		</form>
-		<p v-if="busy">Checking ERPNext…</p>
+		<p v-if="busy">{{ local ? "Checking register…" : "Checking ERPNext…" }}</p>
 		<button v-if="error" :disabled="busy" @click="request()">Refresh totals</button>
 		<button :disabled="busy" @click="emit('cancel')">Back</button>
 	</dialog>

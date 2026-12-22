@@ -293,7 +293,7 @@ async function restoreSession() {
 		connected.value ||
 		restoring.value ||
 		!retrySession ||
-		!state.value?.enabled
+		(!state.value?.enabled && !state.value?.queuedShifts)
 	)
 		return;
 	restoring.value = true;
@@ -318,6 +318,23 @@ async function restoreSession() {
 }
 const finishing = ref(false);
 const closingDevice = ref(false);
+const localShift = ref(false);
+const reviewShift = ref<{ request: string; opening: string }>();
+async function shiftSaved(value: unknown) {
+	if (!localShift.value) {
+		emit("lock");
+		return;
+	}
+	closingDevice.value = false;
+	localShift.value = false;
+	refreshed.value = value as Prepared;
+	customerName.value = "";
+	list.value = refreshed.value.priceList;
+	dashboard.value = false;
+	await send({ op: "read" });
+	retrySession = true;
+	resume();
+}
 async function finishRegister() {
 	if (busy.value || !state.value?.register) return;
 	busy.value = true;
@@ -360,9 +377,18 @@ async function connect() {
 	}
 }
 async function sync(resume = false, id?: string) {
-	if (!online.value || !connected.value || sending.value || busy.value || closed || closingDevice.value) return;
+	if (
+		!online.value ||
+		!connected.value ||
+		sending.value ||
+		busy.value ||
+		closed ||
+		closingDevice.value
+	)
+		return;
 	if (
 		!id &&
+		!state.value?.queuedShifts &&
 		!state.value?.shift?.pending &&
 		!state.value?.pending.some((row: any) => row.status !== "review")
 	) {
@@ -374,13 +400,19 @@ async function sync(resume = false, id?: string) {
 		const result = await props.host.request("sync", { resume, id });
 		if (result.error) throw Error(result.error);
 		const status = (result.value as any)?.state;
+		reviewShift.value =
+			status === "review" ? (result.value as { request: string; opening: string }) : undefined;
 		if (status === "auth") connected.value = false;
 		syncText.value =
-			status === "auth"
-				? "Sign in again to resume sync."
-				: status === "waiting"
-					? "Waiting for ERPNext. Retry is automatic."
-					: "Automatic sync enabled";
+			status === "shiftReview"
+				? "Device shift rejected. Check ERPNext before retrying."
+				: status === "review"
+					? "Invoice needs review"
+					: status === "auth"
+						? "Sign in again to resume sync."
+						: status === "waiting"
+							? "Waiting for ERPNext. Retry is automatic."
+							: "Automatic sync enabled";
 		if (!busy.value && state.value) {
 			const shown = state.value;
 			const history = await request({ op: "history" });
@@ -391,7 +423,8 @@ async function sync(resume = false, id?: string) {
 	} finally {
 		sending.value = false;
 	}
-	if (!state.value?.pending.length && !state.value?.shift?.pending) void refreshCatalog();
+	if (!state.value?.queuedShifts && !state.value?.pending.length && !state.value?.shift?.pending)
+		void refreshCatalog();
 }
 function resume() {
 	if (!connected.value) void restoreSession();
@@ -720,7 +753,11 @@ onUnmounted(() => {
 				>
 				<button
 					v-if="!connected"
-					:disabled="busy || restoring || (!state?.enabled && !state?.pending?.length)"
+					:disabled="
+						busy ||
+						restoring ||
+						(!state?.enabled && !state?.pending?.length && !state?.queuedShifts)
+					"
 					@click="connect"
 				>
 					Sign in and enable automatic sync
@@ -729,7 +766,7 @@ onUnmounted(() => {
 					!online ? "Saving locally" : sending ? "Checking ERPNext…" : syncText
 				}}</span>
 				<button
-					v-if="connected"
+					v-if="connected && state?.enabled && !state.queuedShifts"
 					:disabled="!online || fetching || sending || busy"
 					@click="refreshCatalog(true)"
 				>
@@ -752,6 +789,16 @@ onUnmounted(() => {
 					}}
 					<span v-if="state.shift.pending">· {{ state.shift.pending }} pending</span>
 				</button>
+				<button
+					v-if="state?.deviceIdle"
+					:disabled="busy || sending || fetching || restoring"
+					@click="
+						localShift = true;
+						closingDevice = true;
+					"
+				>
+					Open device shift
+				</button>
 				<button @click="emit('lock')"><v-icon icon="mdi-lock-outline" /> Lock terminal</button>
 				<details class="terminal-menu" @toggle="finishing = false">
 					<summary>Menu <v-icon icon="mdi-menu-down" /></summary>
@@ -761,9 +808,19 @@ onUnmounted(() => {
 							<button
 								v-if="info.dedicated"
 								:disabled="
-									!online || !connected || payment || busy || sending || fetching
+									(!state.localShifts && (!online || !connected)) ||
+									payment ||
+									busy ||
+									sending ||
+									fetching ||
+									restoring
 								"
-								@click="closingDevice = true"
+								@click="
+									localShift =
+										!!state.localShifts &&
+										(!online || !connected || !!state.queuedShifts);
+									closingDevice = true;
+								"
 							>
 								Close device shift
 							</button>
@@ -797,6 +854,16 @@ onUnmounted(() => {
 									Keep selling
 								</button>
 							</template>
+							<button
+								v-if="state.localShifts && online && connected && !state.queuedShifts"
+								:disabled="payment || busy || sending || fetching"
+								@click="
+									localShift = true;
+									closingDevice = true;
+								"
+							>
+								Save device closing locally
+							</button>
 						</template>
 						<button
 							:disabled="busy || restoring || sending || fetching"
@@ -812,16 +879,32 @@ onUnmounted(() => {
 				</details>
 			</header>
 			<RegisterClosing
-				v-if="closingDevice && state?.register"
+				v-if="closingDevice && (state?.register || state?.deviceIdle)"
+				:local="localShift"
 				:host="host"
-				:register="state.register"
+				:register="state.register || ''"
 				@cancel="closingDevice = false"
-				@closed="emit('lock')"
+				@closed="shiftSaved"
 			/>
 			<div v-if="info?.stale" role="alert">
 				Cached data is stale. Refresh online before relying on these values.
 			</div>
-			<div v-if="info && state && !state.enabled" role="alert">
+			<div v-if="state?.queuedShifts" class="notice" role="status">
+				Device shifts awaiting sync · {{ state.queuedShifts }}
+				<template v-if="reviewShift"
+					>{{ reviewShift.opening }} · {{ reviewShift.request }}
+					<button
+						:disabled="sending || !connected || !online"
+						@click="sync(true, reviewShift.request)"
+					>
+						Retry reviewed invoice
+					</button>
+				</template>
+			</div>
+			<div v-if="state?.deviceIdle" class="notice">
+				Device shift closed. Open another shift to continue billing.
+			</div>
+			<div v-else-if="info && state && !state.enabled" role="alert">
 				Billing is disabled · Lock terminal, sign in to ERPNext and prepare this register
 				online. You can still review saved invoices.
 			</div>

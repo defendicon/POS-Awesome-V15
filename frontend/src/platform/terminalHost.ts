@@ -9,6 +9,7 @@ export type TerminalAction =
 	| "checkout"
 	| "openRegister"
 	| "previewClose"
+	| "localShift"
 	| "release"
 	| "login"
 	| "status"

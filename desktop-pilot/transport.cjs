@@ -8,6 +8,7 @@ const paths = new Map(
 		changes: sync + "terminal_changes.changes",
 		delta: sync + "terminal_delta.page",
 		lookup: api + "terminal_cutover.lookup",
+		syncClose: api + "device_shifts.sync_close",
 		openShift: api + "device_shifts.open_shift",
 		previewClose: api + "device_shifts.preview_close",
 		shiftReport: api + "terminal_cutover.shift_report",
@@ -51,6 +52,7 @@ function transport(origin, fetch) {
 		if (!paths.has(operation)) throw Error("Unsupported request");
 		const url = new URL("/api/method/" + paths.get(operation), site);
 		const posting =
+			operation === "syncClose" ||
 			operation === "openShift" ||
 			operation === "previewClose" ||
 			operation === "shiftReport" ||
@@ -105,9 +107,12 @@ function transport(origin, fetch) {
 		if (posting && [400, 409, 417, 422].includes(response.status))
 			throw Object.assign(
 				Error(
-					["openShift", "previewClose", "changeWriter"].includes(
-						operation,
-					)
+					[
+						"openShift",
+						"previewClose",
+						"syncClose",
+						"changeWriter",
+					].includes(operation)
 						? "ERPNext rejected the shift change. Check the profile and reload the register."
 						: "ERPNext rejected invoice",
 				),

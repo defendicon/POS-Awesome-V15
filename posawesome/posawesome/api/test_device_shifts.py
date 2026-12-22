@@ -109,3 +109,53 @@ class DeviceShiftTests(unittest.TestCase):
         self.assertIsNone(self.frappe.flags.closing_register)
         self.assertEqual(closing.payment_reconciliation[0].closing_amount_in_currency, 60)
         build.assert_called_with({"name":"A"}, submit_printed=False)
+
+    def test_offline_reconciliation_matches_currency_and_mode_once(self):
+        cash = {"mode": "Cash", "currency": "PKR", "amount": 11}
+        other = {**cash, "currency": "USD", "amount": 2}
+        rows = [cash, other]
+        self.assertEqual(self.api._offline_counts(rows, [other, cash]), [11, 2])
+        for bad in ([cash, cash], [other], [other, {**cash, "amount": -1}]):
+            with self.assertRaises(PermissionError):
+                self.api._offline_counts(rows, bad)
+
+    def test_offline_close_after_lost_response_checks_owner_and_submits_once(self):
+        from datetime import datetime
+        self.frappe.utils = Row(get_datetime=lambda value: value)
+        self.shift.period_start_date = datetime(2026, 1, 1)
+        self.api._read = Mock()
+        terminal = "t" * 36
+        device = Row(state="Active", terminal_user="U", pos_profile="Profile", opening="A",
+                     terminal=self.api._device_id(terminal))
+        self.api._register = Mock(return_value=device)
+        self.api._context = Mock(return_value=self.shift)
+        self.api.close_device_shift = Mock()
+        self.api._capture = Mock(return_value=datetime(2025, 12, 31))
+        args = ("A", self.marker, terminal, {}, [])
+        with self.assertRaises(PermissionError):
+            self.api.sync_close(*args)
+        self.api._capture.return_value = datetime(2026, 1, 2)
+        reply = self.api.sync_close(*args)
+        device.state = "Finished"
+        self.assertEqual(self.api.sync_close(*args), reply)
+        with self.assertRaises(PermissionError):
+            self.api.sync_close("A", self.marker, "x"*36, {}, [])
+        self.api.close_device_shift.assert_called_once_with(
+            self.shift, self.marker, {"counted":[]}, ended=datetime(2026, 1, 2))
+        self.frappe.db.set_value.assert_called_once()
+
+    def test_offline_open_requires_finished_parent_on_same_device(self):
+        from datetime import datetime
+        create = Mock(return_value={"pos_opening_shift": Row(name="POSA-OFF-"+self.marker)})
+        sys.modules[API+"shifts"] = Row(_create_opening=create)
+        self.api._change_register = Mock()
+        self.api._capture = Mock(return_value=datetime(2026, 1, 2))
+        parent = Row(state="Active", terminal_user="U", device_id="d"*36, pos_profile="Profile")
+        self.api._register = lambda marker, lock: parent if marker == "parent" else None
+        args = (self.marker, "t"*36, "d"*36, "Profile", {"Cash":10}, {"previous":"parent"})
+        with self.assertRaises(PermissionError):
+            self.api.open_shift(*args)
+        parent.state = "Finished"
+        self.assertEqual(self.api.open_shift(*args)["register"], self.marker)
+        create.assert_called_once_with("Profile", "Co", [{"mode_of_payment":"Cash","amount":10}],
+                                       self.marker, started=datetime(2026, 1, 2))

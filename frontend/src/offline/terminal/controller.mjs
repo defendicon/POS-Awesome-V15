@@ -1,3 +1,11 @@
+import {
+	localMeta,
+	shiftStatus,
+	countSheet,
+	commitShift,
+	replayShifts,
+	hasWork,
+} from "./offlineShifts.mjs";
 import { discoverShift, openDeviceShift } from "./deviceShifts.mjs";
 import { currentContext, prepare } from "./prepare.mjs";
 import { policy, nextAttempt } from "./access.mjs";
@@ -56,6 +64,7 @@ function summary(context) {
 export function terminal({
 	store,
 	checkout,
+	tenderSummary,
 	registerFor,
 	restore,
 	forget,
@@ -70,15 +79,18 @@ export function terminal({
 		refreshing = false,
 		delivering = false,
 		preparedSession = null;
-	function bind(current, source, assignment, ticket) {
+	let offlinePreview = null;
+	async function activeSnapshot() {
+		const current = await store.active();
+		if (!current?.meta.openingBalances) return current;
+		const inv = await store.inventory();
+		return { ...current, meta: localMeta(current.meta, inv.assignment) };
+	}
+	const readShift = (current, user) => registerFor(store, current, { user });
+	function runner(current, source, assignment, check, user) {
 		const { meta } = current;
-		const check = () => {
-			stillCurrent(ticket);
-			view(current);
-		};
-		const cashier = access;
-		replay = createReplay({
-			read: () => registerFor(store, current, cashier),
+		return createReplay({
+			read: () => readShift(current, user),
 			call: (action, args, csrf) =>
 				action === "handover"
 					? ownerStatus(source.call, assignment)
@@ -100,12 +112,68 @@ export function terminal({
 			generate,
 		});
 	}
+	async function drain(current, source, check, retry) {
+		return replayShifts({
+			store,
+			current,
+			source,
+			check,
+			read: readShift,
+			retry,
+			runner: (target, item, user) =>
+				runner(target, source, item, check, user),
+		});
+	}
+	function bind(current, source, assignment, ticket) {
+		const check = () => {
+			stillCurrent(ticket);
+			view(current);
+		};
+		const cashier = access.user;
+		const sales = runner(current, source, assignment, check, cashier);
+		replay = async (trigger, id) => {
+			check();
+			const inv = await store.inventory();
+			if (hasWork(inv.assignment)) {
+				try {
+					const status = await drain(current, source, check, id);
+					if (status.state !== "ready") return status;
+				} catch (error) {
+					if (
+						/Access denied|Invalid ERPNext session/.test(
+							error.message,
+						)
+					)
+						return { state: "auth" };
+					if (error.review) return { state: "shiftReview" };
+					throw error;
+				}
+			}
+			check();
+			if (assignment?.state !== "native") return { state: "ready" };
+			return sales(trigger, id);
+		};
+	}
 	async function verifySession(current, source, ticket, silent) {
 		const { meta, id } = current;
 		const check = () => {
 			stillCurrent(ticket);
 			view(current);
 		};
+		const assignment = (await store.inventory()).assignment;
+		if (hasWork(assignment)) {
+			if (
+				source.site !== meta.site ||
+				(await source.call("user")) !== meta.user
+			)
+				throw Error("Invalid ERPNext session.");
+			check();
+			if (!silent) await source.remember?.(meta.user);
+			check();
+			session = source;
+			bind(current, source, assignment, ticket);
+			return;
+		}
 		const selected = await currentContext(
 			source.site,
 			source.call,
@@ -120,7 +188,6 @@ export function terminal({
 			throw Error(
 				"Profile, user or shift changed. Sign in and prepare again.",
 			);
-		const assignment = (await store.inventory()).assignment;
 		check();
 		if (
 			assignment?.state === "native" &&
@@ -158,6 +225,8 @@ export function terminal({
 		const source = session;
 		const { meta } = current;
 		const { assignment } = await store.inventory();
+		if (hasWork(assignment))
+			throw Error("Check pending device shifts before live lookup.");
 		if (
 			!access?.token ||
 			!source ||
@@ -188,13 +257,17 @@ export function terminal({
 		refreshing = true;
 		const ticket = revision;
 		try {
-			const current = await store.active();
+			const current = await activeSnapshot();
 			stillCurrent(ticket);
 			if (!current || !access?.token)
 				throw Error("Unlock this terminal first.");
 			view(current);
 			const before = await store.inventory();
-			if (before.pending || (before.openCarts ?? before.drafts))
+			if (
+				hasWork(before.assignment) ||
+				before.pending ||
+				(before.openCarts ?? before.drafts)
+			)
 				return { state: "deferred" };
 			const { source, assignment } = await remote(current, ticket);
 			const check = () => {
@@ -287,7 +360,7 @@ export function terminal({
 		revision = 0;
 	async function lock() {
 		revision++;
-		setup = closePreview = null;
+		setup = closePreview = offlinePreview = null;
 		preparedSession = null;
 		replay = null;
 		access = context = null;
@@ -300,7 +373,7 @@ export function terminal({
 			throw Error("Terminal locked. Please sign in again.");
 	}
 	async function status() {
-		const current = await store.active();
+		const current = await activeSnapshot();
 		const options =
 			current && !current.guard.revoked
 				? current.meta.cashiers
@@ -352,12 +425,12 @@ export function terminal({
 			const ticket = revision;
 			let source;
 			try {
-				const current = await store.active();
+				const current = await activeSnapshot();
 				stillCurrent(ticket);
 				view(current);
 				const { assignment } = await store.inventory();
 				if (
-					assignment?.state !== "native" ||
+					(!hasWork(assignment) && assignment?.state !== "native") ||
 					assignment.scope !== scopeOf(current.meta)
 				)
 					return { connected: false };
@@ -378,7 +451,7 @@ export function terminal({
 					revision === ticket &&
 					/retired|Profile,|Open a POS/.test(error.message)
 				) {
-					const old = await store.active();
+					const old = await activeSnapshot();
 					stillCurrent(ticket);
 					if (old && old.id === access?.id)
 						await store.guard(old.id, {
@@ -410,7 +483,7 @@ export function terminal({
 							error.message,
 						)
 					) {
-						const original = await store.active();
+						const original = await activeSnapshot();
 						stillCurrent(ticket);
 						if (original && original.id === access?.id)
 							await store.guard(original.id, {
@@ -437,7 +510,7 @@ export function terminal({
 		}
 		if (action === "lookup") {
 			const ticket = revision;
-			const current = await store.active();
+			const current = await activeSnapshot();
 			stillCurrent(ticket);
 			if (!current || !access?.token)
 				throw Error("Unlock this terminal first.");
@@ -507,6 +580,28 @@ export function terminal({
 				const next = await login(data);
 				try {
 					const user = await next.call("user");
+					const work = (await store.inventory?.())?.assignment;
+					if (hasWork(work)) {
+						const current = await activeSnapshot();
+						if (
+							!current ||
+							current.meta.site !== next.site ||
+							current.meta.user !== user
+						)
+							throw Error(
+								"Sign in to the original shift account.",
+							);
+						const status = await drain(current, next, () =>
+							stillCurrent(ticket),
+						);
+						if (
+							status.state !== "ready" ||
+							hasWork((await store.inventory()).assignment)
+						)
+							throw Error(
+								"Check pending device shifts. Retry after reconciliation.",
+							);
+					}
 					let target;
 					try {
 						const discovery = await discoverShift(
@@ -531,7 +626,7 @@ export function terminal({
 								error.message,
 							)
 						) {
-							const previous = await store.active();
+							const previous = await activeSnapshot();
 							if (
 								previous?.meta.site === next.site &&
 								previous.meta.user === user
@@ -543,7 +638,7 @@ export function terminal({
 						}
 						throw error;
 					}
-					const previous = await store.active();
+					const previous = await activeSnapshot();
 					const inventory = await store.inventory?.();
 					if (inventory) {
 						compatible(inventory, previous?.meta, target);
@@ -608,11 +703,15 @@ export function terminal({
 				};
 			}
 			if (action === "release" || action === "previewClose") {
+				if (hasWork((await store.inventory()).assignment))
+					throw Error(
+						"Check pending device shifts before closing online.",
+					);
 				if (!session || refreshing || delivering || resuming)
 					throw Error("Sign in and wait for sync to finish.");
 				let target = context;
 				if (access) {
-					const current = await store.active();
+					const current = await activeSnapshot();
 					view(current);
 					const { assignment } = await store.inventory();
 					if (
@@ -732,9 +831,9 @@ export function terminal({
 				policy(meta, {}, now());
 				const inv = await store.inventory?.();
 				if (inv) {
-					compatible(inv, (await store.active())?.meta, meta);
+					compatible(inv, (await activeSnapshot())?.meta, meta);
 					if (inv.pending || inv.drafts) {
-						const old = (await store.active()).meta;
+						const old = (await activeSnapshot()).meta;
 						if (
 							JSON.stringify(old.profile) !==
 								JSON.stringify(meta.profile) ||
@@ -804,7 +903,7 @@ export function terminal({
 				};
 				return view({ id, meta, guard: {} });
 			}
-			const current = await store.active();
+			const current = await activeSnapshot();
 			if (!current) throw Error("Prepare an open shift online first.");
 			const { id, meta, guard } = current;
 			if (action === "unlock") {
@@ -879,6 +978,51 @@ export function terminal({
 				}
 				return view(current);
 			}
+			if (action === "localShift") {
+				if (delivering || refreshing || resuming || !access?.token)
+					throw Error(
+						"Check that the terminal is unlocked and idle.",
+					);
+				const check = () => {
+					stillCurrent(ticket);
+					view(current);
+				};
+				check();
+				await store.guard(id, { ...guard, last: now() });
+				if (data?.preview === true) {
+					offlinePreview = null;
+					offlinePreview = await countSheet(
+						current,
+						await store.inventory(),
+						readShift,
+						tenderSummary,
+					);
+					check();
+					const { opening, rows, invoices } = offlinePreview;
+					return {
+						opening: meta.opening,
+						starting: opening,
+						rows,
+						invoices,
+					};
+				}
+				const next = await commitShift({
+					store,
+					current,
+					access,
+					preview: offlinePreview,
+					counts: data?.counts,
+					generate,
+					now,
+					check,
+				});
+				offlinePreview = null;
+				check();
+				const updated = await activeSnapshot();
+				check();
+				if (session && replay) bind(updated, session, next, ticket);
+				return view(updated);
+			}
 			if (action === "connect" || action === "official") {
 				const check = () => {
 					stillCurrent(ticket);
@@ -925,6 +1069,12 @@ export function terminal({
 				const enabled =
 					assignment?.state === "native" &&
 					assignment.scope === scopeOf(meta);
+				if (
+					assignment?.local &&
+					!enabled &&
+					!["read", "history", "receipt", "backup"].includes(data?.op)
+				)
+					throw Error("Checkout: Open a new device shift first.");
 				if (
 					!enabled &&
 					![
@@ -1033,10 +1183,20 @@ export function terminal({
 					now,
 				});
 				check();
+				if (data?.op === "history") {
+					const inv = await store.inventory();
+					return {
+						...result,
+						...shiftStatus(meta, inv.assignment),
+						devicePending: inv.pending,
+						deviceCarts: inv.drafts,
+					};
+				}
 				return data?.op === "read"
 					? {
 							...result,
 							enabled,
+							...shiftStatus(meta, assignment),
 							register:
 								enabled && assignment.independent
 									? assignment.marker
@@ -1172,7 +1332,7 @@ export function terminal({
 				) &&
 				session
 			) {
-				const old = await store.active();
+				const old = await activeSnapshot();
 				if (
 					old &&
 					old.meta.site === session.site &&

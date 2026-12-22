@@ -114,8 +114,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							check_opening_shift: {
 								pos_profile: profile,
 								device_registers: true,
+								offline_shifts: dedicated,
 								pos_opening_shift: {
 									name: "S1",
+									balance_details: [{mode_of_payment:"Cash", amount:10}],
 									company: "Store",
 									user,
 									status: "Open",
@@ -264,7 +266,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							let method = url.pathname.split(".").at(-1);
 							if (dedicated && method === "check_opening_shift") {
 								if (url.searchParams.get("native") !== "1") throw Error("Web opening requested");
-								if (!globalThis.testMarker) return Response.json({message:{
+								if (!url.searchParams.get("register")) return Response.json({message:{
 									profiles:[{name:"Shop",company:"Store",currency:"PKR",modes:["Cash"]}],csrf_token:"fixture"
 								}});
 								if (url.searchParams.get("register") !== globalThis.testMarker)
@@ -275,8 +277,21 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								const args=await request.json();
 								if (args.balances.Cash !== 10 || !args.terminal || !args.device ||
 									args.pos_profile !== "Shop" || request.method !== "POST") throw Error("Invalid opening");
+								if (args.offline) {
+									if (args.offline.previous !== globalThis.closedMarker || !args.offline.token)
+										throw Error("Missing previous closing");
+									data.check_opening_shift.pos_opening_shift.name = "POSA-OFF-"+args.marker;
+								}
 								globalThis.testMarker=args.marker;
 								return Response.json({message:{...data.check_opening_shift,register:args.marker}});
+							}
+							if (dedicated && method === "sync_close") {
+								const args=await request.json();
+								if (!globalThis.reported || globalThis.testPosts !== 1 || !args.offline.token ||
+									args.opening !== "S1" || args.marker !== globalThis.testMarker ||
+									args.counted[0].amount !== 133 || !args.terminal) throw Error("Out-of-order close");
+								globalThis.closedMarker=args.marker;
+								return Response.json({message:{opening:"S1",marker:args.marker,finished:true}});
 							}
 							if (dedicated && method === "preview_close") {
 								const args=await request.json();
@@ -314,7 +329,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							)
 								return Response.json({
 									message: {
-										opening: "S1",
+										opening: data.check_opening_shift.pos_opening_shift.name,
 										profile: "Shop",
 										user,
 										state: globalThis.testMarker && url.searchParams.get("register") === globalThis.testMarker
@@ -391,6 +406,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 									report.balances[0].difference !== -0.45
 								)
 									throw Error("Shift balance mismatch");
+								globalThis.reported=true;
 								return Response.json({
 									message: { id: report.id, opening },
 								});
@@ -768,6 +784,17 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.locator(".shift-sheet input").first().fill("133");
 				await page.getByText("Confirm closing").click();
 				await page.getByText(/Shift closed/).waitFor();
+				if (dedicated && process.env.POS_OFFLINE_SHIFTS) {
+					const close = page.getByRole("button",{name:"Close device shift"});
+					if (!(await close.isVisible())) await page.getByText("Menu",{exact:true}).click();
+					await close.click();
+					await page.getByLabel("Counted Cash PKR").fill("133");
+					await page.getByText("Save closing on device").click();
+					await page.getByRole("button",{name:"Open device shift"}).click();
+					await page.getByLabel("Opening Cash PKR").fill("10");
+					await page.getByText("Start shift",{exact:true}).click();
+					await page.getByText(/Device shifts awaiting sync · 2/).waitFor();
+				}
 				await page.context().setOffline(false);
 				await page.evaluate(() =>
 					window.dispatchEvent(new Event("online")),
@@ -782,6 +809,12 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByText(/Changes synced · 0 rows downloaded/)
 					.waitFor();
+				if (dedicated && process.env.POS_OFFLINE_SHIFTS) {
+					await page.getByText(/Device shifts awaiting sync/).waitFor({state:"hidden"});
+					assert.equal(await app.evaluate(() => globalThis.closedMarker), savedMarker);
+					assert.notEqual(await app.evaluate(() => globalThis.testMarker), savedMarker);
+					continue;
+				}
 				await page.getByText("Submitted · 1").click();
 				await page.getByText(/SINV-TEST/).waitFor();
 				const printWindow = app.waitForEvent("window", {

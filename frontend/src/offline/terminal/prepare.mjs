@@ -99,6 +99,18 @@ export function openingContext(site, user, response) {
 		site,
 		user,
 		opening: shift.name,
+		...(response.offline_shifts &&
+		response.register &&
+		shift.balance_details?.length
+			? {
+					openingBalances: Object.fromEntries(
+						shift.balance_details.map((row) => [
+							row.mode_of_payment,
+							Number(row.amount || 0),
+						]),
+					),
+				}
+			: {}),
 		...(response.register ? { register: response.register } : {}),
 		...(response.device_registers === true ? { independent: true } : {}),
 		profile: selected,

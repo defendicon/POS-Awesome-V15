@@ -72,6 +72,7 @@ export async function verifyOffline(signed) {
 		"changes",
 		"controller",
 		"deviceShifts",
+		"offlineShifts",
 		"grant",
 		"handover",
 		"prepare",

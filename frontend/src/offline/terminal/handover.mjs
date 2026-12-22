@@ -78,6 +78,10 @@ async function deviceRegister(
 	check();
 	const assignment = {
 		scope,
+		// A locally opened register may finish before the first catalog refresh.
+		...(resume && old.local && !activate
+			? { local: true, opening: old.opening, balances: old.balances }
+			: {}),
 		independent: true,
 		...(context.register
 			? { dedicated: true, site: context.site, user: context.user }

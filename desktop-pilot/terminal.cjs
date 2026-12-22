@@ -42,6 +42,7 @@ function attachTerminal(win) {
 					"release",
 					"openRegister",
 					"previewClose",
+					"localShift",
 					"status",
 					"lock",
 					"prepare",

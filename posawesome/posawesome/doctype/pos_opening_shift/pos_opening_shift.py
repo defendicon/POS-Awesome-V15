@@ -11,6 +11,12 @@ from posawesome.posawesome.api.status_updater import StatusUpdater
 
 
 class POSOpeningShift(StatusUpdater):
+    def autoname(self):
+        # Keep the exact opening referenced by the sealed invoices and receipts.
+        marker = getattr(self.flags, "offline_register", None)
+        if marker and marker == getattr(frappe.flags, "opening_register", None):
+            self.name = "POSA-OFF-" + marker
+
     def validate(self):
         self.validate_pos_profile_and_cashier()
         self.validate_unique_open_shift()

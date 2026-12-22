@@ -627,3 +627,75 @@ test("a mobile host retries a lost opening and a lost closing without reassignin
 	assert.equal(inv.assignment.state, "web");
 	assert.equal(inv.assignment.terminal, "");
 });
+
+test("offline register chain survives restart, review and lost opening and closing replies", async () => {
+	const {scopeOf} = require("../../frontend/src/offline/terminal/handover.mjs");
+	const {localMeta, countSheet, commitShift, replayShifts, shiftStatus} =
+		require("../../frontend/src/offline/terminal/offlineShifts.mjs");
+	const meta = {
+		site: "https://shop.test", user, opening: "S1", register: "first",
+		profile: {name: "P", warehouse: "W", company: "C"},
+		openingBalances: {Cash: 10}, companyCurrency: "PKR", cashiers: [{user}],
+		bootstrap: {checkout: {precision: 2}},
+	};
+	let revision = 0, n = 0, assignment = {
+		state: "native", dedicated: true, marker: "first", device: "device", terminal: "key", scope: scopeOf(meta),
+	};
+	const store = {
+		inventory: async () => structuredClone({revision, assignment}),
+		mark: async (expected, value) => {
+			assert.equal(expected, revision++);
+			assignment = JSON.parse(JSON.stringify(value));
+		},
+	};
+	const snapshot = () => ({meta: localMeta(meta, assignment)});
+	const check = () => {};
+	const sale = {own: true, invoice: {posa_client_request_id: "sale"}, journal: {state:"review"}};
+	const read = async ({meta}) => ({revision, sales: meta.opening === "S1" ? [sale] : []});
+	const totals = sales => sales.length ? [{mode:"Cash",currency:"PKR",pending:5,submitted:0}] : [];
+	for (const block of ["activeShifts","openCarts"]) {
+		await assert.rejects(countSheet(snapshot(),{assignment,revision,[block]:1},read,totals),/Clear drafts/);
+	}
+	async function record(amount) {
+		const current = snapshot();
+		const preview = await countSheet(current,await store.inventory(),read,totals);
+		const args = {current,store,preview,generate:()=>String(++n),check,now:()=>1000,access:{token:"grant"}};
+		await assert.rejects(commitShift({...args,counts:[-1]}),/Reload/);
+		await commitShift({...args,counts:[amount]});
+		await assert.rejects(commitShift({...args,counts:[amount]}),/Reload/);
+		return preview.rows[0].expected;
+	}
+	assert.equal(await record(15),15);
+	assert.equal(await record(7),0);
+	assert.equal(await record(8),7);
+	await record(9);
+	assert.equal(shiftStatus(snapshot().meta,assignment).queuedShifts,3);
+	const sequence = [];
+	let dropClose = true, dropOpen = true;
+	const source = {site:meta.site,call:async (op,args,csrf)=>{
+		if (op === "user") return user;
+		if (op === "opening") return {csrf_token:"csrf"};
+		assert.equal(csrf,"csrf");
+		assert.equal(args.offline.token,"grant");
+		sequence.push([op,args.marker]);
+		if (op === "openShift") {
+			if (dropOpen) { dropOpen=false; throw Error("lost opening"); }
+			return {register:args.marker,pos_opening_shift:{name:"POSA-OFF-"+args.marker,user,pos_profile:"P"}};
+		}
+		if (dropClose) { dropClose=false; throw Error("lost closing"); }
+		return {opening:args.opening,marker:args.marker,finished:true};
+	}};
+	const drain = () => replayShifts({store,current:snapshot(),check,source,read,
+		runner:()=>async()=>({state:"ready"})});
+	assert.equal((await drain()).request,"sale");
+	assert.deepEqual(sequence,[]);
+	sale.journal.state="submitted";
+	await assert.rejects(drain(),/lost closing/);
+	await assert.rejects(drain(),/lost opening/);
+	assert.equal((await drain()).state,"ready");
+	assert.deepEqual(sequence,[["syncClose","first"],["syncClose","first"],["openShift","1"],
+		["openShift","1"],["syncClose","1"],["openShift","3"]]);
+	assert.equal(snapshot().meta.opening,"POSA-OFF-3");
+	assert.equal(shiftStatus(snapshot().meta,assignment).queuedShifts,0);
+	assert.equal(JSON.stringify(assignment).includes("grant"),false);
+});

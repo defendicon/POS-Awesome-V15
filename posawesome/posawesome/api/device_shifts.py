@@ -1,4 +1,6 @@
 """One official opening per native register session, with ERPNext reconciliation."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import math
 import re
 import secrets
@@ -20,11 +22,22 @@ def _amount(value):
     return value
 
 
+def _capture(event, profile):
+    from frappe.utils import get_system_timezone
+    from posawesome.posawesome.api.offline_cashier import validate_offline_cashier
+
+    require(isinstance(event, dict))
+    captured = event.get("at")
+    require(validate_offline_cashier(event.get("token"), profile, captured))
+    return datetime.fromisoformat(captured.replace("Z", "+00:00")).astimezone(
+        ZoneInfo(get_system_timezone())).replace(tzinfo=None)
+
+
 def _response(shift, marker):
     from posawesome.posawesome.api.shifts import update_opening_shift_data
 
     require(shift.posa_register_session == marker)
-    data = {"pos_opening_shift": shift, "device_registers": True, "register": marker}
+    data = {"offline_shifts": True, "pos_opening_shift": shift, "device_registers": True, "register": marker}
     update_opening_shift_data(data, shift.pos_profile)
     return data
 
@@ -48,7 +61,7 @@ def native_context(user, register=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def open_shift(marker, terminal, device, pos_profile, balances):
+def open_shift(marker, terminal, device, pos_profile, balances, offline=None):
     from posawesome.posawesome.api.shifts import _create_opening
 
     user = get_authenticated_pos_user()
@@ -66,10 +79,18 @@ def open_shift(marker, terminal, device, pos_profile, balances):
         require(previous.state == "Active" and previous.terminal_user == user and previous.device_id == device
                 and previous.pos_profile == pos_profile and secrets.compare_digest(previous.terminal, digest))
         return _response(_context(previous.opening), marker)
-    data = _create_opening(pos_profile, profile.company, details, marker)
+    if offline is not None:
+        started = _capture(offline, pos_profile)
+        parent = _register(offline.get("previous"), True)
+        require(parent and parent.terminal_user == user and parent.device_id == device
+                and parent.pos_profile == pos_profile and parent.state == "Finished")
+        data = _create_opening(pos_profile, profile.company, details, marker, started=started)
+        require(data["pos_opening_shift"].name == "POSA-OFF-" + marker)
+    else:
+        data = _create_opening(pos_profile, profile.company, details, marker)
     shift = data["pos_opening_shift"]
     _change_register(shift, None, "register", terminal, marker, {"device": device})
-    return {**data, "device_registers": True, "register": marker}
+    return {**data, "device_registers": True, "register": marker, "offline_shifts": True}
 
 
 def _reconciliation(shift):
@@ -93,14 +114,54 @@ def preview_close(opening, terminal):
     return {"opening": opening, "rows": rows, "invoices": len(closing.pos_transactions)}
 
 
-def close_device_shift(shift, marker, report):
+@frappe.whitelist(methods=["POST"])
+def sync_close(opening, marker, terminal, offline, counted):
+    """The host replays only after all sales and local cashier counts are acknowledged."""
+    from posawesome.posawesome.api.terminal_cutover import REGISTERS
+
+    require(isinstance(opening, str) and isinstance(counted, list))
+    _read(opening, True)
+    device = _register(marker, True)
+    require(device and device.opening == opening and device.terminal_user == get_authenticated_pos_user()
+            and secrets.compare_digest(device.terminal, _device_id(terminal)))
+    if device.state == "Finished":
+        return {"opening": opening, "marker": marker, "finished": True}
+    require(device.state == "Active")
+    shift = _context(opening)
+    require(shift.posa_register_session == marker and device.pos_profile == shift.pos_profile)
+    ended = _capture(offline, shift.pos_profile)
+    require(ended >= frappe.utils.get_datetime(shift.period_start_date))
+    close_device_shift(shift, marker, {"counted": counted}, ended=ended)
+    frappe.db.set_value(REGISTERS, marker, "state", "Finished")
+    return {"opening": opening, "marker": marker, "finished": True}
+
+
+def _offline_counts(rows, counted):
+    by_key = {}
+    for entry in counted:
+        require(isinstance(entry, dict) and isinstance(entry.get("mode"), str)
+                and isinstance(entry.get("currency"), str))
+        key = (entry["mode"], entry["currency"])
+        require(key not in by_key)
+        by_key[key] = _amount(entry.get("amount"))
+    keys = [(row["mode"], row["currency"]) for row in rows]
+    require(len(keys) == len(by_key) and set(keys) == set(by_key))
+    return [by_key[key] for key in keys]
+
+
+def close_device_shift(shift, marker, report, *, ended=None):
     from posawesome.posawesome.doctype.pos_closing_shift.closing_processing.creation import normalize_pos_payment_references
 
     require(marker == shift.posa_register_session and isinstance(report, dict))
     closing, rows = _reconciliation(shift)
-    counts = report.get("counts")
-    require(isinstance(counts, list) and len(counts) == len(rows) and report.get("rows") == rows
-            and report.get("invoices") == len(closing.pos_transactions))
+    if ended is not None:
+        closing.period_end_date = ended
+        closing.posting_date = ended.date()
+        counts = _offline_counts(rows, report["counted"])
+    else:
+        counts = report.get("counts")
+        require(isinstance(counts, list) and len(counts) == len(rows) and report.get("rows") == rows
+                and report.get("invoices") == len(closing.pos_transactions))
     for row, amount in zip(closing.payment_reconciliation, counts):
         row.closing_amount_in_currency = _amount(amount)
     previous = getattr(frappe.flags, "closing_register", None)
