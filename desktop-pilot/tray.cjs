@@ -1,0 +1,174 @@
+const { app, Tray, Menu, nativeImage, powerMonitor } = require("electron");
+const { hasSession } = require("./auth.cjs");
+const { entry } = require("./boundary.cjs");
+
+// Small white till on teal, drawn at twice the Windows tray resolution.
+function icon() {
+	const pixels = Buffer.alloc(32 * 32 * 4);
+	for (let y = 0; y < 32; y++)
+		for (let x = 0; x < 32; x++) {
+			const white =
+				(y >= 6 &&
+					y < 16 &&
+					x >= 9 &&
+					x < 23 &&
+					(x < 12 || x >= 20 || y < 9 || y >= 13)) ||
+				(y >= 17 &&
+					y < 26 &&
+					x >= 5 &&
+					x < 27 &&
+					!(y >= 20 && y < 23 && x >= 17 && x < 24));
+			pixels.writeUInt32LE(
+				white ? 0xffffffff : 0xff007568,
+				(y * 32 + x) * 4,
+			);
+		}
+	return nativeImage.createFromBitmap(pixels, { width: 32, height: 32 });
+}
+
+function watch(win, controller) {
+	let tray,
+		timer,
+		running = false,
+		quitting = false,
+		resetting = false,
+		reopen = false;
+	let failures = 0,
+		rerun = false;
+	const describe = (text) => tray?.setToolTip("POS Awesome · " + text);
+	function schedule(ms) {
+		clearTimeout(timer);
+		if (!quitting && hasSession()) timer = setTimeout(tick, ms);
+	}
+	async function tick() {
+		if (quitting || !hasSession()) return;
+		if (running) {
+			rerun = true;
+			return;
+		}
+		running = true;
+		let state;
+		try {
+			state = await controller.background();
+		} catch (error) {
+			console.warn("Background sync deferred", error.name);
+			state = "waiting";
+		} finally {
+			running = false;
+		}
+		if (quitting || !hasSession()) return;
+		const labels = {
+			idle: "Queue synced",
+			busy: "Automatic sync",
+			auth: "Sign in to resume sync",
+			review: "Open POS to review pending work",
+			waiting: "Pending · retrying automatically",
+		};
+		describe(labels[state] || labels.waiting);
+		failures = state === "waiting" ? Math.min(4, failures + 1) : 0;
+		if (rerun) {
+			rerun = false;
+			schedule(1000);
+		} else if (state === "waiting") schedule(5000 * 2 ** failures);
+		else if (state === "review" || state === "auth") schedule(120000);
+		else if (state === "busy") schedule(15000);
+	}
+	function show() {
+		if (quitting || win.isDestroyed()) return;
+		if (resetting) {
+			reopen = true;
+			return;
+		}
+		if (win.isMinimized()) win.restore();
+		win.show();
+		win.focus();
+	}
+	function wake() {
+		if (quitting) return;
+		if (!hasSession()) {
+			clearTimeout(timer);
+			if (tray && win.isVisible()) {
+				tray.destroy();
+				tray = null;
+			}
+			return;
+		}
+		if (!tray) {
+			try {
+				tray = new Tray(icon());
+				tray.on("click", show);
+				tray.setContextMenu(
+					Menu.buildFromTemplate([
+						{ label: "Open POS", click: show },
+						{ label: "Sync now", click: () => void tick() },
+						{ type: "separator" },
+						{
+							label: "Exit POS and stop sync",
+							click: () => app.quit(),
+						},
+					]),
+				);
+				describe("Automatic sync · Close to tray");
+			} catch (error) {
+				tray?.destroy();
+				tray = null;
+				console.error("Tray unavailable", error.name);
+			}
+		}
+		failures = 0;
+		schedule(2500);
+	}
+	async function reset() {
+		if (resetting || quitting) return;
+		resetting = true;
+		win.hide();
+		try {
+			const locked = controller.lock();
+			for (const child of win.getChildWindows()) child.destroy();
+			await locked;
+		} catch (error) {
+			console.error("Session cleanup failed", error.name);
+		}
+		try {
+			if (!quitting) await win.loadURL(entry);
+		} catch (error) {
+			console.error("Locked screen reload failed", error.name);
+			app.quit();
+		} finally {
+			resetting = false;
+			if (reopen) {
+				reopen = false;
+				show();
+			}
+			wake();
+		}
+	}
+	function stop() {
+		quitting = true;
+		clearTimeout(timer);
+		controller.interruptBackground();
+		tray?.destroy();
+		tray = null;
+	}
+	app.on("before-quit", stop);
+	win.once("closed", stop);
+	win.on("query-session-end", stop);
+	win.on("close", (event) => {
+		if (quitting || !hasSession()) return;
+		if (!tray) wake();
+		if (!tray) return;
+		event.preventDefault();
+		void reset();
+	});
+	app.on("second-instance", show);
+	powerMonitor.on("resume", wake);
+	powerMonitor.on("lock-screen", () => {
+		if (!quitting && win.isVisible()) {
+			reopen = true;
+			void reset();
+		}
+	});
+	wake();
+	return wake;
+}
+module.exports = { watch };

@@ -16,15 +16,20 @@ function attachTerminal(win) {
 		...require("./generated/checkout.cjs"),
 		login: (site) => login(win, site),
 		restore: (site, user) => login(win, site, user),
+		restoreBackground: (site, user, signal) =>
+			login(null, site, user, signal),
 		forget,
 		progress: (event) => {
 			if (!wc.isDestroyed()) wc.send("terminal:progress", event);
 		},
 	});
+	const { watch } = require("./tray.cjs");
+	const wake = watch(win, controller);
 	const lock = () =>
 		controller
 			.lock()
-			.catch(() => console.error("Unable to clear ERP session"));
+			.catch(() => console.error("Unable to clear ERP session"))
+			.finally(wake);
 	wc.on("did-start-navigation", (_event, _url, inPlace, main) => {
 		if (main && !inPlace) void lock();
 	});
@@ -62,7 +67,20 @@ function attachTerminal(win) {
 			if (data !== undefined && JSON.stringify(data).length > 2048)
 				throw Error("Invalid terminal request");
 			try {
-				return { value: await controller.run(action, data) };
+				const value = await controller.run(action, data);
+				if (
+					[
+						"lock",
+						"forgetSession",
+						"release",
+						"prepare",
+						"unlock",
+						"login",
+						"connect",
+					].includes(action)
+				)
+					wake();
+				return { value };
 			} catch (error) {
 				console.warn("Terminal operation failed", action, error.name);
 				const message = error.message;

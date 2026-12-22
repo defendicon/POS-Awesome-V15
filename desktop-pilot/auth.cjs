@@ -10,12 +10,17 @@ async function forget() {
 	await fs.rm(savedFile() + ".tmp", { force: true });
 }
 
-async function login(parent, input, resumeUser) {
+async function login(parent, input, resumeUser, signal) {
 	const site = siteOrigin(input);
 	const id = createHash("sha256").update(site).digest("hex");
-	const partition = session.fromPartition("persist:pos-erp-" + id, {
-		cache: false,
-	});
+	// Silent delivery uses an in-memory cookie jar, separate from login and print.
+	if (signal && !resumeUser) throw Error("Invalid background account.");
+	const partition = session.fromPartition(
+		(signal ? "pos-sync-" : "persist:pos-erp-") + id,
+		{
+			cache: false,
+		},
+	);
 	await partition.clearStorageData();
 	partition.setPermissionRequestHandler((_wc, _permission, callback) =>
 		callback(false),
@@ -29,7 +34,14 @@ async function login(parent, input, resumeUser) {
 				!["data:", "blob:"].includes(url.protocol),
 		});
 	});
-	const call = transport(site, (url, opts) => partition.fetch(url, opts));
+	const call = transport(site, (url, opts) =>
+		partition.fetch(
+			url,
+			signal
+				? { ...opts, signal: AbortSignal.any([opts.signal, signal]) }
+				: opts,
+		),
+	);
 	const previews = new Set();
 	async function official({ erp, printFormat, letterHead, invoice }) {
 		const url = new URL("/printview", site);
@@ -125,7 +137,7 @@ async function login(parent, input, resumeUser) {
 				httpOnly: true,
 				path: "/",
 			});
-			return handle;
+			return signal ? { site, call, clear } : handle;
 		}
 		const win = new BrowserWindow({
 			parent,
@@ -196,4 +208,8 @@ async function login(parent, input, resumeUser) {
 		throw error;
 	}
 }
-module.exports = { login, forget };
+module.exports = {
+	login,
+	forget,
+	hasSession: () => require("node:fs").existsSync(savedFile()),
+};

@@ -76,6 +76,7 @@ function vault(file, safeStorage) {
 			const { pending, carts, revision, record } = await run("inventory");
 			let drafts = 0,
 				activeShifts = 0,
+				reports = 0,
 				openCarts = 0;
 			for (const row of carts) {
 				const cart = await open("cart/" + row.scope, row.cipher);
@@ -85,6 +86,7 @@ function vault(file, safeStorage) {
 					drafts++;
 					openCarts++;
 				}
+				reports += cart.shifts?.pending?.length || 0;
 				if (cart.shifts?.active || cart.exchange) activeShifts++;
 				if (cart.shifts?.active || cart.shifts?.pending?.length)
 					drafts++;
@@ -104,7 +106,7 @@ function vault(file, safeStorage) {
 				}
 			}
 			const assignment = record ? await open("handover", record) : null;
-			return { pending, drafts, openCarts, activeShifts, revision, assignment };
+			return { pending, drafts, openCarts, activeShifts, reports, revision, assignment };
 		},
 		async mark(revision, assignment) {
 			await run("mark", revision, await seal("handover", assignment));

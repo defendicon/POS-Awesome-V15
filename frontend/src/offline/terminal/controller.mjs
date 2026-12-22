@@ -67,6 +67,7 @@ export function terminal({
 	tenderSummary,
 	registerFor,
 	restore,
+	restoreBackground,
 	forget,
 	createReplay,
 	login,
@@ -358,7 +359,108 @@ export function terminal({
 		access = null,
 		busy = false,
 		revision = 0;
+	let job;
+	function interruptBackground() {
+		job?.abort();
+	}
+	// Host-only. No PIN unlock, renderer session, grant renewal or catalog publication.
+	async function background() {
+		if (
+			!restoreBackground ||
+			job ||
+			busy ||
+			delivering ||
+			refreshing ||
+			resuming ||
+			session ||
+			access ||
+			setup ||
+			context
+		)
+			return "busy";
+		const task = new AbortController();
+		job = task;
+		const check = () => task.signal.throwIfAborted();
+		let source;
+		try {
+			const current = await activeSnapshot();
+			check();
+			if (!current) return "idle";
+			const { meta, guard } = current;
+			const inv = await store.inventory();
+			const a = inv.assignment;
+			if (!hasWork(a) && !inv.pending && !inv.reports) return "idle";
+			if (
+				guard.revoked ||
+				!a ||
+				a.scope !== scopeOf(meta) ||
+				(!hasWork(a) && a.state !== "native")
+			)
+				return "review";
+			check();
+			source = await restoreBackground(meta.site, meta.user, task.signal);
+			check();
+			if (!source || source.site !== meta.site) return "auth";
+			if (hasWork(a)) {
+				const result = await drain(current, source, check);
+				if (result.state !== "ready") return result.state;
+				if (a.state !== "native") return "idle";
+			} else if ((await source.call("user")) !== meta.user) return "auth";
+			check();
+			const owner = await ownerStatus(source.call, a);
+			check();
+			if (
+				owner.user !== meta.user ||
+				owner.profile !== meta.profile.name ||
+				owner.opening !== meta.opening ||
+				owner.marker !== a.marker ||
+				owner.state !== "Native"
+			)
+				return "review";
+			let review = false;
+			for (const user of new Set(meta.cashiers.map((c) => c.user))) {
+				check();
+				const reg = await readShift(current, user);
+				const pending = reg.sales.filter(
+					(s) => s.own && s.journal.state !== "submitted",
+				);
+				if (pending.some((s) => s.journal.state === "review"))
+					review = true;
+				if (
+					!pending.some((s) => s.journal.state !== "review") &&
+					!reg.cart?.shifts?.pending?.length
+				)
+					continue;
+				check();
+				const result = await runner(
+					current,
+					source,
+					a,
+					check,
+					user,
+				)("online_resume");
+				if (result.state !== "ready") return result.state;
+			}
+			const after = await store.inventory();
+			if (!after.pending && !after.reports) return "idle";
+			return review ? "review" : "waiting";
+		} catch (error) {
+			if (task.signal.aborted) return "busy";
+			if (/Access denied|Invalid ERPNext session/.test(error.message))
+				return "auth";
+			if (error.review || /^Checkout:/.test(error.message))
+				return "review";
+			throw error;
+		} finally {
+			try {
+				await source?.clear();
+			} finally {
+				job = null;
+			}
+		}
+	}
 	async function lock() {
+		interruptBackground();
 		revision++;
 		setup = closePreview = offlinePreview = null;
 		preparedSession = null;
@@ -406,6 +508,8 @@ export function terminal({
 		};
 	}
 	async function run(action, data) {
+		if (["login", "unlock", "forgetSession"].includes(action))
+			interruptBackground();
 		if (action === "lock") {
 			await lock();
 			return status();
@@ -1346,5 +1450,5 @@ export function terminal({
 			busy = false;
 		}
 	}
-	return { run, lock };
+	return { run, lock, background, interruptBackground };
 }

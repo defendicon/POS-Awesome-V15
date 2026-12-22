@@ -248,7 +248,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								callback(true);
 							};
 						});
-						ses.protocol.handle("https", async (request) => {
+						const handleFixture = async (request) => {
 							const url = new URL(request.url);
 							if (url.pathname === "/printview")
 								return new Response("<p>Invoice fixture</p>", {
@@ -481,6 +481,16 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 									next_watermark: "2026-12-19",
 								},
 							});
+						};
+						ses.protocol.handle("https",handleFixture);
+						const background = session.fromPartition(
+							partition.replace("persist:pos-erp-", "pos-sync-"),
+							{ cache: false },
+						);
+						background.protocol.handle("https", (request) => {
+							globalThis.backgroundAttempts = (globalThis.backgroundAttempts || 0) + 1;
+							if (!globalThis.reconnected) return Response.json({}, { status: 503 });
+							return handleFixture(request);
 						});
 					},
 					{ partition, access: await provision(), savedMarker, dedicated },
@@ -794,6 +804,62 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					await page.getByLabel("Opening Cash PKR").fill("10");
 					await page.getByText("Start shift",{exact:true}).click();
 					await page.getByText(/Device shifts awaiting sync · 2/).waitFor();
+				}
+				if (process.env.POS_BACKGROUND) {
+					const hidden = process.env.POS_BACKGROUND === "tray";
+					if (hidden)
+						await app.evaluate(({ BrowserWindow }) =>
+							BrowserWindow.getAllWindows()[0].close(),
+						);
+					else await page.getByText("Lock terminal").click();
+					await page.getByLabel("Cashier PIN").waitFor();
+					const waitForMain = async (predicate) => {
+						for (let i = 0; i < 90; i++) {
+							if (await app.evaluate(predicate)) return;
+							await new Promise((resolve) => setTimeout(resolve, 500));
+						}
+						throw Error("Background delivery timeout");
+					};
+					await waitForMain(() => !!globalThis.backgroundAttempts);
+					assert.equal(await app.evaluate(() => globalThis.testPosts), 0);
+					await page.context().setOffline(false);
+					await app.evaluate(() => {
+						globalThis.reconnected = true;
+					});
+					await waitForMain(() => !!globalThis.reported);
+					if (process.env.POS_OFFLINE_SHIFTS) {
+						await waitForMain(
+							() =>
+								!!globalThis.closedMarker &&
+								globalThis.testMarker !== globalThis.closedMarker,
+						);
+						assert.equal(
+							await app.evaluate(() => globalThis.closedMarker),
+							savedMarker,
+						);
+					}
+					assert.equal(await app.evaluate(() => globalThis.testPosts), 1);
+					assert.equal(
+						await app.evaluate(({ BrowserWindow }) =>
+							BrowserWindow.getAllWindows()[0].isVisible(),
+						),
+						!hidden,
+					);
+					if (hidden)
+						await app.evaluate(({ app }) => {
+							app.emit("second-instance");
+						});
+					await page.getByLabel("Cashier PIN").waitFor();
+					assert.equal(await page.getByText("Lock terminal").count(), 0);
+					const db = new DatabaseSync(path.join(dir, "terminal.sqlite"), {
+						readOnly: true,
+					});
+					assert.equal(
+						db.prepare("SELECT count(*) n FROM delivery WHERE complete=1").get().n,
+						1,
+					);
+					db.close();
+					continue;
 				}
 				await page.context().setOffline(false);
 				await page.evaluate(() =>

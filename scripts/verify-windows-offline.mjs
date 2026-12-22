@@ -36,6 +36,7 @@ export async function verifyOffline(signed) {
 		"main",
 		"preload",
 		"terminal",
+		"tray",
 		"auth",
 		"transport",
 		"vault",

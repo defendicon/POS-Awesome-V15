@@ -699,3 +699,146 @@ test("offline register chain survives restart, review and lost opening and closi
 	assert.equal(shiftStatus(snapshot().meta,assignment).queuedShifts,0);
 	assert.equal(JSON.stringify(assignment).includes("grant"),false);
 });
+
+test("locked delivery checks scope, remembered account and ownership without granting access", async () => {
+	const {
+		terminal,
+	} = require("../../frontend/src/offline/terminal/controller.mjs");
+	const {
+		scopeOf,
+	} = require("../../frontend/src/offline/terminal/handover.mjs");
+	const meta = {
+		site: "https://shop.test",
+		user,
+		opening: "S1",
+		profile: { name: "Shop", company: "Co", warehouse: "W" },
+		cashiers: [{ user: "cashier" }, { user: "other" }],
+	};
+	const guard = {};
+	const assignment = {
+		scope: scopeOf(meta),
+		state: "native",
+		marker: "m",
+		terminal: "secret",
+	};
+	const inv = { assignment, pending: 2 };
+	const store = {
+		active: async () => ({ meta, guard, id: "g" }),
+		inventory: async () => inv,
+	};
+	const owner = {
+		user,
+		opening: "S1",
+		profile: "Shop",
+		marker: "m",
+		state: "Native",
+	};
+	let account = "other",
+		cleared = 0,
+		restored = 0;
+	const replayed = [];
+	const controller = terminal({
+		store,
+		restoreBackground: async (site, expected, signal) => {
+			restored++;
+			assert.equal(expected, user);
+			assert.equal(signal.aborted, false);
+			return {
+				site,
+				clear: async () => {
+					cleared++;
+				},
+				call: async (op) => (op === "user" ? account : owner),
+			};
+		},
+		registerFor: async (_store, _current, cashier) => ({
+			cashier: cashier.user,
+			sales: [{ own: true, journal: { state: "queued" } }],
+		}),
+		createReplay:
+			({ read }) =>
+			async () => {
+				replayed.push((await read()).cashier);
+				inv.pending--;
+				return { state: "ready" };
+			},
+	});
+	guard.revoked = true;
+	assert.equal(await controller.background(), "review");
+	guard.revoked = false;
+	assignment.scope = "wrong";
+	assert.equal(await controller.background(), "review");
+	assert.equal(restored, 0);
+	assignment.scope = scopeOf(meta);
+	assert.equal(await controller.background(), "auth");
+	account = user;
+	owner.marker = "wrong";
+	assert.equal(await controller.background(), "review");
+	assert.equal(cleared, 2);
+	assert.deepEqual(replayed, []);
+	owner.marker = "m";
+	assert.equal(await controller.background(), "idle");
+	assert.deepEqual(replayed, ["cashier", "other"]);
+	assert.equal(await controller.background(), "idle");
+	assert.equal(restored, 3);
+	assert.equal(cleared, 3);
+	await assert.rejects(controller.run("checkout", { op: "read" }), /Unlock/);
+	assert.deepEqual(await controller.run("sync"), { state: "auth" });
+});
+
+test("background delivery is single flight and forget interrupts it", async () => {
+	const {
+		terminal,
+	} = require("../../frontend/src/offline/terminal/controller.mjs");
+	const {
+		scopeOf,
+	} = require("../../frontend/src/offline/terminal/handover.mjs");
+	const meta = {
+		site: "https://shop.test",
+		user,
+		opening: "S1",
+		profile: { name: "P" },
+		cashiers: [],
+	};
+	let start,
+		release,
+		cleared = false,
+		forgotten = false;
+	const started = new Promise((resolve) => {
+		start = resolve;
+	});
+	const controller = terminal({
+		store: {
+			active: async () => ({ meta, guard: {} }),
+			inventory: async () => ({
+				pending: 1,
+				assignment: { scope: scopeOf(meta), state: "native" },
+			}),
+		},
+		forget: async () => {
+			forgotten = true;
+		},
+		restoreBackground: async (site, _user, signal) => ({
+			site,
+			clear: async () => {
+				cleared = true;
+			},
+			call: async (op) => {
+				assert.equal(op, "user");
+				start();
+				await new Promise((resolve) => {
+					release = resolve;
+				});
+				assert.ok(signal.aborted);
+				return user;
+			},
+		}),
+	});
+	const task = controller.background();
+	await started;
+	assert.equal(await controller.background(), "busy");
+	await controller.run("forgetSession");
+	release();
+	assert.equal(await task, "busy");
+	assert.ok(cleared && forgotten);
+});
