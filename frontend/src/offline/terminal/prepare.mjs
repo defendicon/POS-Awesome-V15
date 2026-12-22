@@ -223,6 +223,7 @@ export async function prepare(
 	stage,
 	previous = async () => null,
 	saved,
+	{ preserveAccess = false } = {},
 ) {
 	const p = context.profile;
 	const result = {
@@ -472,28 +473,43 @@ export async function prepare(
 	}
 	const employees = await call("cashiers", {
 		pos_profile: p.name,
-		include_offline_access: 1,
+		include_offline_access: preserveAccess ? 0 : 1,
 	});
 	requireData(Array.isArray(employees), "Invalid cashier response.");
-	result.cashiers = employees
-		.filter(
-			(row) =>
-				Number(row.enabled) === 1 &&
-				text(row.user) &&
-				row.offline_access?.version === 1 &&
-				Number.isFinite(row.offline_access.expires_at),
-		)
-		.map(({ user, full_name, offline_access }) => ({
-			user,
-			full_name,
-			offline_access,
-		}));
+	if (preserveAccess) {
+		requireData(
+			saved?.cashiers?.every((c) =>
+				employees.some(
+					(e) =>
+						e.user === c.user &&
+						Number(e.enabled) === 1 &&
+						(e.pin_length == null || Number(e.pin_length) >= 4),
+				),
+			),
+			"Profile, cashier access changed. Prepare again.",
+		);
+		result.cashiers = saved.cashiers;
+	} else
+		result.cashiers = employees
+			.filter(
+				(row) =>
+					Number(row.enabled) === 1 &&
+					text(row.user) &&
+					row.offline_access?.version === 1 &&
+					Number.isFinite(row.offline_access.expires_at),
+			)
+			.map(({ user, full_name, offline_access }) => ({
+				user,
+				full_name,
+				offline_access,
+			}));
 	const state = await call("terminal", { pos_profile: p.name });
 	requireData(
 		state?.pos_profile === p.name && typeof state.locked === "boolean",
 		"Invalid terminal state.",
 	);
 	result.onlineCashier =
+		!preserveAccess &&
 		!state.locked &&
 		employees.some(
 			(e) => Number(e.enabled) === 1 && e.user === state.active_cashier,

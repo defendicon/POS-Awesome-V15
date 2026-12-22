@@ -222,22 +222,23 @@ export function terminal({
 		session = source;
 		bind(current, source, assignment, ticket);
 	}
-	async function remote(current, ticket) {
-		const source = session;
+	async function remote(current, ticket, locked) {
+		const source = locked?.source ?? session;
 		const { meta } = current;
 		const { assignment } = await store.inventory();
 		if (hasWork(assignment))
 			throw Error("Check pending device shifts before live lookup.");
 		if (
-			!access?.token ||
+			(!locked && (!access?.token || !replay)) ||
 			!source ||
-			!replay ||
 			assignment?.state !== "native" ||
 			assignment.scope !== scopeOf(meta)
 		)
 			throw Error("Sign in and enable sync first.");
+		locked?.check();
 		const owner = await ownerStatus(source.call, assignment);
 		stillCurrent(ticket);
+		locked?.check();
 		if (
 			owner.user !== meta.user ||
 			owner.profile !== meta.profile.name ||
@@ -246,6 +247,7 @@ export function terminal({
 			owner.marker !== assignment.marker ||
 			!owner.csrf_token
 		) {
+			if (locked) throw Error("Checkout: Register ownership changed.");
 			await store.guard(current.id, { revoked: true, last: now() });
 			stillCurrent(ticket);
 			await lock();
@@ -253,16 +255,25 @@ export function terminal({
 		}
 		return { source, assignment, owner };
 	}
-	async function refresh() {
+	async function refresh(locked) {
 		if (refreshing || delivering || busy) return { state: "busy" };
 		refreshing = true;
 		const ticket = revision;
 		try {
 			const current = await activeSnapshot();
 			stillCurrent(ticket);
-			if (!current || !access?.token)
+			if (!current || (!locked && !access?.token))
 				throw Error("Unlock this terminal first.");
-			view(current);
+			if (locked) {
+				locked.check();
+				if (
+					current.id !== locked.id ||
+					current.guard.revoked ||
+					current.guard.last > now() ||
+					current.meta.prepared > now()
+				)
+					return { state: "review" };
+			} else view(current);
 			const before = await store.inventory();
 			if (
 				hasWork(before.assignment) ||
@@ -270,9 +281,14 @@ export function terminal({
 				(before.openCarts ?? before.drafts)
 			)
 				return { state: "deferred" };
-			const { source, assignment } = await remote(current, ticket);
+			const { source, assignment } = await remote(
+				current,
+				ticket,
+				locked,
+			);
 			const check = () => {
 				stillCurrent(ticket);
+				if (locked) return locked.check();
 				if (session !== source || !replay)
 					throw Error("Invalid ERPNext session.");
 				view(current);
@@ -310,16 +326,18 @@ export function terminal({
 						: null;
 				},
 				current.meta,
+				{ preserveAccess: !!locked },
 			);
 			check();
 			if (
-				!meta.cashiers.some((c) => c.user === access.user) ||
+				(!locked &&
+					!meta.cashiers.some((c) => c.user === access.user)) ||
 				current.meta.cashiers.some(
 					(c) => !meta.cashiers.some((next) => next.user === c.user),
 				)
 			)
 				throw Error("Profile, cashier access changed. Prepare again.");
-			await remote(current, ticket);
+			await remote(current, ticket, locked);
 			check();
 			if (busy || delivering) return { state: "deferred" };
 			busy = true;
@@ -333,6 +351,17 @@ export function terminal({
 					after.assignment?.marker !== assignment.marker
 				)
 					return { state: "deferred" };
+				if (locked) {
+					policy(meta, current.guard, now());
+					await store.publishLocked(
+						id,
+						meta,
+						{ ...current.guard, last: now() },
+						current.id,
+						before.revision,
+					);
+					return { state: "updated" };
+				}
 				policy(meta, {}, now(), access.expires);
 				await store.publish(id, meta);
 				stillCurrent(ticket);
@@ -363,7 +392,7 @@ export function terminal({
 	function interruptBackground() {
 		job?.abort();
 	}
-	// Host-only. No PIN unlock, renderer session, grant renewal or catalog publication.
+	// Host-only. No PIN unlock, renderer session or grant renewal.
 	async function background() {
 		if (
 			!restoreBackground ||
@@ -389,7 +418,10 @@ export function terminal({
 			const { meta, guard } = current;
 			const inv = await store.inventory();
 			const a = inv.assignment;
-			if (!hasWork(a) && !inv.pending && !inv.reports) return "idle";
+			const queued = hasWork(a) || inv.pending || inv.reports;
+			const catalog = !!store.publishLocked && a?.state === "native";
+			if (!queued && !catalog) return "idle";
+			if (!queued && (inv.openCarts ?? inv.drafts)) return "deferred";
 			if (
 				guard.revoked ||
 				!a ||
@@ -407,6 +439,12 @@ export function terminal({
 				if (a.state !== "native") return "idle";
 			} else if ((await source.call("user")) !== meta.user) return "auth";
 			check();
+			const updateCatalog = async () => {
+				if (!catalog) return "idle";
+				check();
+				return (await refresh({ source, check, id: current.id })).state;
+			};
+			if (!inv.pending && !inv.reports) return await updateCatalog();
 			const owner = await ownerStatus(source.call, a);
 			check();
 			if (
@@ -442,13 +480,18 @@ export function terminal({
 				if (result.state !== "ready") return result.state;
 			}
 			const after = await store.inventory();
-			if (!after.pending && !after.reports) return "idle";
+			if (!after.pending && !after.reports) return await updateCatalog();
 			return review ? "review" : "waiting";
 		} catch (error) {
 			if (task.signal.aborted) return "busy";
 			if (/Access denied|Invalid ERPNext session/.test(error.message))
 				return "auth";
-			if (error.review || /^Checkout:/.test(error.message))
+			if (
+				error.review ||
+				/^(Checkout:|Profile,|User, POS Profile|POS configuration|Open a POS)/.test(
+					error.message,
+				)
+			)
 				return "review";
 			throw error;
 		} finally {

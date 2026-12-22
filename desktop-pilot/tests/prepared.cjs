@@ -62,12 +62,14 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 	const partition =
 		"persist:pos-erp-" + createHash("sha256").update(site).digest("hex");
 	let savedMarker = "";
-	for (const phase of [0, 1, 2, 3]) {
+	for (const phase of process.env.POS_TRAY_START ? [0, 1] : [0, 1, 2, 3]) {
+		const startup = phase === 1 && !!process.env.POS_TRAY_START;
 		const first = phase === 0;
 		const dedicated = !process.env.POS_LEGACY_SHIFT;
 		const app = await _electron.launch({
 			executablePath,
 			args: [
+				...(startup ? ["--pos-tray"] : []),
 				"--user-data-dir=" + dir,
 				"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
 			],
@@ -78,7 +80,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			page.setDefaultTimeout(9500);
 			page.on("pageerror", (err) => console.error(err.message));
 			await page.getByText("Terminal setup").waitFor();
-			if (first || phase === 3) {
+			if (first || phase === 3 || startup) {
 				await app.evaluate(
 					({ session, app }, { partition, access, savedMarker, dedicated }) => {
 						globalThis.testMarker = savedMarker;
@@ -300,9 +302,38 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							}
 							data.checkpoint = {
 								epoch: "abc",
-								batch: 0,
+								batch: globalThis.newCatalog ? 1 : 0,
 								more: false,
 							};
+							if (method === "changes" && globalThis.newCatalog) {
+								return Response.json({
+									message: {
+										rows: {
+											items: [{ ...rows.sync_items[0][1], item_name: "Updated soap" }],
+											customers: [
+												{
+													...rows.sync_customers[0][1],
+													customer_name: "Updated customer",
+												},
+											],
+											prices: [
+												{ ...rows.sync_item_prices[0][1], price_list_rate: 131.25 },
+											],
+											stock: [{ ...rows.sync_stock[0][1], actual_qty: 27 }],
+											rules: [],
+										},
+										removed: {
+											items: [],
+											customers: [],
+											prices: [],
+											stock: [],
+											rules: [],
+										},
+										next: null,
+										reload: [],
+									},
+								});
+							}
 							let delta = null;
 							if (method === "page") {
 								delta = await request.json();
@@ -490,11 +521,67 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 						background.protocol.handle("https", (request) => {
 							globalThis.backgroundAttempts = (globalThis.backgroundAttempts || 0) + 1;
 							if (!globalThis.reconnected) return Response.json({}, { status: 503 });
+							if (request.url.includes("get_terminal_employees") &&
+								new URL(request.url).searchParams.get("include_offline_access") !== "0")
+								throw Error("Locked sync requested new grants");
 							return handleFixture(request);
 						});
 					},
 					{ partition, access: await provision(), savedMarker, dedicated },
 				);
+			}
+			if (startup) {
+				const db = new DatabaseSync(path.join(dir, "terminal.sqlite"), {
+					readOnly: true,
+				});
+				try {
+					const generation = () =>
+						db.prepare("SELECT generation FROM terminal").get().generation;
+					const old = generation();
+					assert.equal(
+						await app.evaluate(({ BrowserWindow }) =>
+							BrowserWindow.getAllWindows()[0].isVisible(),
+						),
+						false,
+					);
+					await app.evaluate(() => {
+						globalThis.reconnected = true;
+						globalThis.newCatalog = true;
+					});
+					for (let n = 0; n < 100 && old === generation(); n++)
+						await page.waitForTimeout(200);
+					assert.notEqual(generation(), old);
+					assert.equal(
+						await app.evaluate(({ BrowserWindow }) =>
+							BrowserWindow.getAllWindows()[0].isVisible(),
+						),
+						false,
+					);
+				} finally {
+					db.close();
+				}
+				await page.context().setOffline(true);
+				await app.evaluate(({ app }) => {
+					app.emit("second-instance", {}, ["POS"]);
+				});
+				await page.getByLabel("Cashier PIN").fill("2468");
+				await page.getByText("Unlock offline").click();
+				await page
+					.locator(".catalog")
+					.getByText("Updated soap", { exact: true })
+					.waitFor();
+				for (const [tab, value] of [
+					["Customers", "Updated customer"],
+					["Prices", "131.25"],
+					["Stock", "27"],
+				]) {
+					await page.getByText(tab + " 1").click();
+					await page
+						.locator(".catalog")
+						.getByRole("cell", { name: value, exact: true })
+						.waitFor();
+				}
+				continue;
 			}
 			if (first) {
 				await page.getByLabel("ERPNext site").fill(site);

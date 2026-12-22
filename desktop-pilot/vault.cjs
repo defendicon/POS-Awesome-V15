@@ -130,6 +130,12 @@ function vault(file, safeStorage) {
 				await seal([id, resource, index].join("/"), indexData),
 			);
 		},
+		async publishLocked(id, meta, guard, from, revision) {
+			// Guard ciphertext is authenticated against its catalog generation.
+			await run("publish", id, await seal(id,meta),meta.pages,{
+				from,revision,guard:await seal(id+"/guard",guard)
+			});
+		},
 		async publish(id, meta) {
 			await run("publish", id, await seal(id, meta), meta.pages);
 		},

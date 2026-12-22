@@ -842,3 +842,112 @@ test("background delivery is single flight and forget interrupts it", async () =
 	assert.equal(await task, "busy");
 	assert.ok(cleared && forgotten);
 });
+
+test("locked catalog refresh preserves grants and lockout and yields to a cashier", async () => {
+	const { terminal } = require("../../frontend/src/offline/terminal/controller.mjs");
+	const { scopeOf } = require("../../frontend/src/offline/terminal/handover.mjs");
+	const api = fixtures();
+	const meta = await prepare(context(), api, async () => {});
+	meta.cashiers = [{ user, offline_access: { version: 1, expires_at: 123 } }];
+	const guard = { failures: 4, locked_until: Date.now() + 90000, last: Date.now() };
+	const assignment = { state: "native", marker: "register", scope: scopeOf(meta) };
+	let revision = 1,
+		openCarts = 1,
+		restores = 0,
+		mode = "normal",
+		published;
+	const store = {
+		active: async () => ({ meta, guard, id: "old" }),
+		inventory: async () => ({ assignment, revision, openCarts }),
+		begin: async () => {},
+		stage: async () => {
+			if (mode === "abort") controller.interruptBackground();
+			if (mode === "cart") revision++;
+		},
+		publishLocked: async (...args) => {
+			published = args;
+		},
+	};
+	const controller = terminal({
+		store,
+		restoreBackground: async (site) => {
+			restores++;
+			return {
+				site,
+				clear: async () => {},
+				call: async (op, args) => {
+					if (op === "handover")
+						return {
+							user,
+							opening: meta.opening,
+							profile: meta.profile.name,
+							state: "Native",
+							marker: assignment.marker,
+							csrf_token: "csrf",
+						};
+					if (op === "cashiers") {
+						assert.equal(args.include_offline_access, 0);
+						return mode === "removed"
+							? []
+							: [
+									{
+										user,
+										enabled: 1,
+										pin_length: 4,
+										offline_access: { expires_at: 999 },
+									},
+								];
+					}
+					return api(op, args);
+				},
+			};
+		},
+	});
+	assert.equal(await controller.background(), "deferred");
+	assert.equal(restores, 0);
+	openCarts = 0;
+	for (const [scenario, state] of [
+		["removed", "review"],
+		["abort", "busy"],
+		["cart", "deferred"],
+	]) {
+		mode = scenario;
+		assert.equal(await controller.background(), state);
+		assert.equal(published, undefined);
+	}
+	mode = "normal";
+	assert.equal(await controller.background(), "updated");
+	const [id, updated, saved, from, version] = published;
+	assert.notEqual(id, "old");
+	assert.equal(from, "old");
+	assert.equal(version, revision);
+	assert.equal(saved.locked_until, guard.locked_until);
+	assert.equal(saved.failures, 4);
+	assert.deepEqual(updated.cashiers, meta.cashiers);
+	assert.equal(updated.onlineCashier, null);
+	await assert.rejects(controller.run("checkout", { op: "read" }), /Unlock/);
+});
+
+test("catalog activation rejects stale locked publications and swaps the guard atomically", () => {
+	const db = snapshots(":memory:");
+	try {
+		db.begin("a");
+		db.stage("a", "stock", 0, Buffer.from("one"));
+		db.publish("a", Buffer.from("old"), { stock: 1 });
+		db.guard("a", Buffer.from("old guard"));
+		db.begin("b");
+		db.stage("b", "stock", 0, Buffer.from("two"));
+		const lock = { guard: Buffer.from("new guard"), revision: 0, from: "a" };
+		const publish = (options) =>
+			db.publish("b", Buffer.from("new"), { stock: 1 }, options);
+		assert.throws(() => publish({ ...lock, revision: 1 }));
+		assert.throws(() => publish({ ...lock, from: "unknown" }));
+		assert.equal(db.active().generation, "a");
+		assert.equal(Buffer.from(db.active().guard).toString(), "old guard");
+		publish(lock);
+		assert.equal(db.active().generation, "b");
+		assert.equal(Buffer.from(db.active().guard).toString(), "new guard");
+	} finally {
+		db.close();
+	}
+});

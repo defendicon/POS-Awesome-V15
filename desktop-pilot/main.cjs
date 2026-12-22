@@ -83,6 +83,7 @@ async function launch() {
 		}
 	});
 	const win = new BrowserWindow({
+		show: !process.argv.includes("--pos-tray"),
 		width: 1040,
 		height: 740,
 		autoHideMenuBar: true,

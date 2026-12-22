@@ -1,17 +1,25 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.20.0
+## Release decision for 0.21.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Windows sign-in and locked catalog refresh in 0.21.0
+
+1. Exit the previous tray process and install 0.21 in place under the Windows account used by the register. The installer registers the quoted executable path with `--pos-tray` in that user's Run key. Uninstall removes the matching entry. A portable copy does not register startup. The existing 0.20 server and SQLite schema are compatible.
+2. Sign in to Windows. Look for POS in the notification area. The billing window stays hidden until you select **Open POS** or launch POS normally. If the saved ERPNext session has expired, open the app and sign in again. Explicit exit stops sync until launch or the next Windows sign-in.
+3. With a prepared active register and remembered session, the host checks the catalog on startup, lock, wake and every ten minutes while locked. **Sync now** requests an earlier check. Pending writes take priority. Resolve drafts, unfinished carts and review items on the original device before expecting a new catalog. Offline or interrupted refresh leaves the last complete catalog available.
+4. The host refreshes items, customers, prices, stock and related settings using the same journal and fallback as the foreground. It preserves PIN expiry, failed attempts and lockout when publishing. It cannot add cashier access or extend an offline grant. If profile or cashier access changes, sign in and prepare again.
+5. On staging, change one record in each resource and check the tray status. Disconnect, open the PIN screen and verify the four new values offline. For the simulated packaged test set `$env:POS_TRAY_START=1` in PowerShell, run `node scripts/test-installed-pos.mjs reconnect`, then clear the variable. This checks the hidden launch argument and encrypted database, not the actual Windows sign-in.
 
 ## Background delivery in 0.20.0
 
 - Finish any previous installer upgrade by choosing **Exit POS and stop sync** before running the next installer. The 0.20 upgrade from 0.19 uses the same server endpoints and SQLite schema.
 - Prepare the register and enable automatic sync with the original account. **Lock terminal** leaves the PIN screen visible. With a saved session, **X** locks the terminal and keeps POS running in the Windows notification area. Click the tray icon or launch POS again to show the locked window. Right-click for **Open POS**, **Sync now** and **Exit POS and stop sync**. Hover for delivery status.
 - While locked, a separate in-memory HTTPS session sends existing invoices, returns, exchange pairs, cashier reports and device shifts from the protected SQLite queue. It checks the saved account and register scope, preserves the captured grants and request IDs, and waits for acknowledgements. Unlocking or starting a login interrupts background work. A previously sent request may still complete. Check the original invoice before taking corrective action.
-- Catalog refresh, PIN access, new sales, printing and manual review remain foreground actions. If the saved session expires, sign in again. Forgetting the sign-in removes the saved session. Retries back off during outages. No worker runs after explicit exit, Windows sign-out or shutdown. Start POS again to resume, including after reboot. Keep the PC awake for continuous delivery.
+- In 0.20 catalog refresh requires the foreground. PIN access, new sales, printing and manual review still require the foreground in 0.21. If the saved session expires, sign in again. Forgetting the sign-in removes the saved session. Retries back off during outages. No worker runs after explicit exit, Windows sign-out or shutdown. For 0.20 start POS manually after reboot. Installed 0.21 starts on the next Windows sign-in. Keep the PC awake for continuous delivery.
 - On a test site, disconnect, save an invoice and close the window. Restore connectivity and verify the submitted document before reopening POS. Repeat from the PIN screen and check the cashier counts and register. For the packaged simulation in PowerShell, set `$env:POS_BACKGROUND='lock'` or set `$env:POS_BACKGROUND='tray'` with `$env:POS_OFFLINE_SHIFTS=1`, then run `node scripts/test-installed-pos.mjs reconnect`. Clear both variables afterwards.
 
 ## Offline device shifts in 0.19.0

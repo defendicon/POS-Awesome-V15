@@ -171,10 +171,13 @@ function snapshots(file, checkpoint = () => {}) {
 				cipher,
 			);
 		},
-		publish(id, manifest, pages) {
+		publish(id, manifest, pages, locked = null) {
 			assert(staging && id === staging);
 			db.exec("BEGIN IMMEDIATE");
 			try {
+				if (locked) {
+					assert(locked.guard && active().generation === locked.from && versionOfSales() === locked.revision);
+				}
 				const actual = db
 					.prepare(
 						"SELECT resource,count(*) AS n,min(page) AS first,max(page) AS last FROM pages WHERE generation=? GROUP BY resource",
@@ -198,8 +201,8 @@ function snapshots(file, checkpoint = () => {}) {
 				);
 				for (const ref of retained) remove.run(ref);
 				db.prepare(
-					"UPDATE terminal SET generation=?,manifest=?,guard=NULL WHERE singleton=1",
-				).run(id, manifest);
+					"UPDATE terminal SET generation=?,manifest=?,guard=? WHERE singleton=1",
+				).run(id, manifest, locked?.guard ?? null);
 				db.prepare("DELETE FROM pages WHERE generation<>?").run(id);
 				db.exec("COMMIT");
 				staging = null;

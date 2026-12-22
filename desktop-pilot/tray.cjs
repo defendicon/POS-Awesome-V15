@@ -59,6 +59,8 @@ function watch(win, controller) {
 		if (quitting || !hasSession()) return;
 		const labels = {
 			idle: "Queue synced",
+			updated: "Catalog synced",
+			deferred: "Catalog paused · finish saved work",
 			busy: "Automatic sync",
 			auth: "Sign in to resume sync",
 			review: "Open POS to review pending work",
@@ -72,6 +74,7 @@ function watch(win, controller) {
 		} else if (state === "waiting") schedule(5000 * 2 ** failures);
 		else if (state === "review" || state === "auth") schedule(120000);
 		else if (state === "busy") schedule(15000);
+		else schedule(10 * 60 * 1000);
 	}
 	function show() {
 		if (quitting || win.isDestroyed()) return;
@@ -85,14 +88,7 @@ function watch(win, controller) {
 	}
 	function wake() {
 		if (quitting) return;
-		if (!hasSession()) {
-			clearTimeout(timer);
-			if (tray && win.isVisible()) {
-				tray.destroy();
-				tray = null;
-			}
-			return;
-		}
+		if (!hasSession()) clearTimeout(timer);
 		if (!tray) {
 			try {
 				tray = new Tray(icon());
@@ -108,13 +104,19 @@ function watch(win, controller) {
 						},
 					]),
 				);
-				describe("Automatic sync · Close to tray");
+				describe(
+					hasSession()
+						? "Automatic sync · Close to tray"
+						: "Open POS to sign in",
+				);
 			} catch (error) {
 				tray?.destroy();
 				tray = null;
 				console.error("Tray unavailable", error.name);
+				show();
 			}
 		}
+		if (!hasSession()) describe("Open POS to sign in");
 		failures = 0;
 		schedule(2500);
 	}
@@ -160,7 +162,9 @@ function watch(win, controller) {
 		event.preventDefault();
 		void reset();
 	});
-	app.on("second-instance", show);
+	app.on("second-instance", (_event, args) => {
+		if (!args?.includes("--pos-tray")) show();
+	});
 	powerMonitor.on("resume", wake);
 	powerMonitor.on("lock-screen", () => {
 		if (!quitting && win.isVisible()) {
