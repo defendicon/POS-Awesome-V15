@@ -90,6 +90,10 @@ async function run(action: TerminalAction) {
 			if (ticket === epoch) {
 				profile.value = result;
 				activate.value = !!result.independent && result.mode !== "releasing";
+				if (result.recover && activate.value) {
+					running.value = "";
+					await run("prepare");
+				}
 			}
 		} else {
 			const credentials =

@@ -1,10 +1,21 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.24.0
+## Release decision for 0.25.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Automatic register recovery in 0.25.0
+
+Exit the old tray process, preserve the Windows data folder and upgrade in place. The existing independent register API and SQLite schema 4 are sufficient.
+
+- For a stale Windows registration on a shared ERPNext opening, sign in from Terminal setup using the original account and site. Windows automatically prepares the authorized profile and prompts for the existing cashier PIN. An unlocked cashier can also use **Sign in and enable automatic sync** when the cached profile and grant remain valid.
+- The opening, company, profile, warehouse and account must match. The server must allow independent registers. A missing registration in Web mode or a confirmed Finished or Retired register can be replaced with a fresh authorized session. The original credential stays invalid. An active conflicting owner or Ready reservation blocks recovery.
+- A device-wide check requires zero pending invoices, saved or active carts, exchanges, cashier shifts, reports and queued device shift operations. Reconcile outstanding work first. Never erase terminal.sqlite to force registration. Background or remembered sessions cannot issue replacement credentials.
+- A verified SQLite backup precedes replacement. The original device ID is retained when available. The encrypted registration intent survives a lost response. Retry the same interactive login. Check the existing history, one active replacement and zero duplicate submissions on staging.
+- Dedicated ERPNext openings are bound to their original session. Resolve these through shift reconciliation. Recovery does not create new accounting shifts or invent opening balances.
+- Run the packaged recovery case in PowerShell with `$env:POS_LEGACY_SHIFT=1`, `$env:POS_RECOVERY=1` and `node scripts/test-installed-pos.mjs reconnect` in a fresh shell.
 
 ## Sync details in 0.24.0
 

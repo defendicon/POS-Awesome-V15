@@ -335,3 +335,69 @@ test("v3 upgrade persists protected diagnostics across restart and backup", asyn
 	assert.ok(row.cipher.length);
 	assert.ok(!Buffer.from(row.cipher).includes("unavailable"));
 });
+
+test("recovery needs a verified empty register and a matching server scope", async () => {
+	const { needsRecovery, scopeOf } = require("../../frontend/src/offline/terminal/handover.mjs");
+	const target = { ...context, independent: true };
+	const old = { state: "native", scope: scopeOf(target), independent: true, marker: "old" };
+	const inv = { assignment: old, pending: 0, drafts: 0, activeShifts: 0, reports: 0, openCarts: 0 };
+	const remote = { user: "t", profile: "Shop", opening: "S", state: "Web", csrf_token: "csrf" };
+	const eligible = (local = {}, server = {}) => needsRecovery(target, { ...inv, ...local }, { ...remote, ...server });
+	assert.equal(eligible(), true);
+	assert.equal(eligible({}, { state: "Native", marker: "old" }), false);
+	for (const state of ["Retired", "Finished"])
+		assert.ok(eligible({}, { state, marker: "old" }));
+	for (const field of ["pending", "drafts", "activeShifts", "reports", "openCarts"]) {
+		assert.throws(() => eligible({ [field]: 1 }), /Reconcile/);
+		assert.throws(() => eligible({ [field]: undefined }), /Reconcile/);
+	}
+	for (const field of [{ start: {} }, { queue: [{}] }])
+		assert.throws(() => eligible({ assignment: { ...old, ...field } }), /Reconcile/);
+	for (const field of [{ dedicated: true }, { local: true }, { scope: "other" }, { state: "releasing" }])
+		assert.equal(eligible({ assignment: { ...old, ...field } }), false);
+	for (const server of [{ state: "Ready" }, { state: "Native", marker: "other" },
+		{ state: "Retired", marker: "other" }, { user: "other" }, { profile: "other" },
+		{ opening: "other" }, { csrf_token: "" }])
+		assert.throws(() => eligible({}, server), /Handover/);
+});
+
+test("fresh register keeps device and retries lost confirmation without a second session", async () => {
+	const { recoverRegister, scopeOf } = require("../../frontend/src/offline/terminal/handover.mjs");
+	const target = { ...context, independent: true };
+	const old = { state: "native", scope: scopeOf(target), independent: true, marker: "old", terminal: "secret", device: "pc" };
+	const inv = { assignment: old, revision: 1, pending: 0, drafts: 0, activeShifts: 0, reports: 0, openCarts: 0 };
+	const server = { user: "t", profile: "Shop", opening: "S", state: "Web", csrf_token: "csrf" };
+	let backups = 0;
+	const requests = [];
+	const args = {
+		context: target, check: () => {}, generate: () => crypto.randomUUID(), now: Date.now,
+		store: {
+			backup: () => ({ bytes: ++backups }),
+			mark: (revision, assignment) => {
+				assert.equal(revision, inv.revision++);
+				inv.assignment = assignment;
+			},
+		},
+		call: (op, data, csrf) => {
+			if (op === "handover") return server;
+			assert.equal(op, "changeWriter");
+			assert.equal(csrf, "csrf");
+			assert.equal(inv.assignment.state, "arming");
+			requests.push(data);
+			server.state = "Native";
+			server.marker = data.marker;
+			if (requests.length === 1) throw Error("lost response");
+			return server;
+		},
+	};
+	await assert.rejects(recoverRegister(args, inv, server), /lost response/);
+	assert.equal(inv.assignment.recovering, true);
+	assert.ok(await recoverRegister(args, inv, server));
+	assert.deepEqual(requests[0], requests[1]);
+	assert.equal(backups, 1);
+	assert.equal(inv.assignment.device, old.device);
+	assert.notEqual(inv.assignment.marker, old.marker);
+	assert.notEqual(inv.assignment.terminal, old.terminal);
+	assert.equal(inv.assignment.state, "native");
+	assert.equal(await recoverRegister(args, inv, server), false);
+});

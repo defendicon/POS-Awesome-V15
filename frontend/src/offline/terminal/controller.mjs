@@ -11,7 +11,15 @@ import { currentContext, prepare } from "./prepare.mjs";
 import { policy, nextAttempt } from "./access.mjs";
 import { openGrant, verifyGrant } from "./grant.mjs";
 
-import { compatible, scopeOf, transfer, ownerStatus } from "./handover.mjs";
+import {
+	compatible,
+	scopeOf,
+	transfer,
+	ownerStatus,
+	recoveryCandidate,
+	needsRecovery,
+	recoverRegister,
+} from "./handover.mjs";
 const labels = {
 	items: [
 		"item_code",
@@ -161,7 +169,8 @@ export function terminal({
 			stillCurrent(ticket);
 			view(current);
 		};
-		const assignment = (await store.inventory()).assignment;
+		const inventory = await store.inventory();
+		let assignment = inventory.assignment;
 		if (hasWork(assignment)) {
 			if (
 				source.site !== meta.site ||
@@ -191,25 +200,44 @@ export function terminal({
 			);
 		check();
 		if (
-			assignment?.state === "native" &&
+			(assignment?.state === "native" || assignment?.recovering) &&
 			meta.bootstrap?.checkout?.terminal_version >= 11
 		) {
 			const owner = await ownerStatus(source.call, assignment);
 			check();
 			if (
+				assignment.recovering ||
 				owner.state !== "Native" ||
 				owner.marker !== assignment.marker ||
 				owner.profile !== meta.profile.name ||
 				owner.user !== meta.user ||
 				owner.opening !== meta.opening
 			) {
-				await store.guard(id, {
-					revoked: true,
-					last: now(),
-				});
-				throw Error(
-					"Access denied. This terminal was retired. Preserve the database for reconciliation.",
-				);
+				try {
+					if (
+						silent ||
+						!(await recoverRegister(
+							{
+								store,
+								context: selected,
+								call: source.call,
+								check,
+								generate,
+								now,
+							},
+							inventory,
+							owner,
+						))
+					)
+						throw Error(
+							"Access denied. Register retired or ownership changed. Sign in from terminal setup.",
+						);
+					assignment = (await store.inventory()).assignment;
+					check();
+				} catch (error) {
+					await store.guard(id, { revoked: true, last: now() });
+					throw error;
+				}
 			}
 		}
 		if (
@@ -787,8 +815,21 @@ export function terminal({
 					}
 					const previous = await activeSnapshot();
 					const inventory = await store.inventory?.();
+					let recover = false;
 					if (inventory) {
 						compatible(inventory, previous?.meta, target);
+						if (
+							previous &&
+							scopeOf(previous.meta) === scopeOf(target) &&
+							recoveryCandidate(target, inventory.assignment)
+						) {
+							const owner = await ownerStatus(
+								next.call,
+								inventory.assignment,
+							);
+							stillCurrent(ticket);
+							recover = needsRecovery(target, inventory, owner);
+						}
 						if (
 							(inventory.pending || inventory.drafts) &&
 							JSON.stringify(previous.meta.profile) !==
@@ -814,6 +855,7 @@ export function terminal({
 					context = target;
 					return {
 						...summary(target),
+						recover,
 						mode: inventory?.assignment?.state || "web",
 						register:
 							inventory?.assignment?.independent &&
@@ -1003,16 +1045,28 @@ export function terminal({
 						throw Error(
 							"Handover: Configure offline cashier PIN access first.",
 						);
-					await transfer({
+					const options = {
 						store,
 						context: expected,
 						call: source.call,
-						activate: true,
-						direct: data.direct === true,
 						check: () => stillCurrent(ticket),
 						generate,
 						now,
-					});
+					};
+					const latest = await store.inventory();
+					const recovered =
+						recoveryCandidate(expected, latest.assignment) &&
+						(await recoverRegister(
+							options,
+							latest,
+							await ownerStatus(source.call, latest.assignment),
+						));
+					if (!recovered)
+						await transfer({
+							...options,
+							activate: true,
+							direct: data.direct === true,
+						});
 				}
 				stillCurrent(ticket);
 				if (

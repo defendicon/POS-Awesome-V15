@@ -41,8 +41,88 @@ export function ownerStatus(call, assignment) {
 		: call("handover");
 }
 
+// Only an interactive login may replace a stale writer. Never move queued work
+// to a different credential, even when the new owner has the same profile.
+export function recoveryCandidate(context, old) {
+	return (
+		context.independent &&
+		!context.register &&
+		!old?.dedicated &&
+		!old?.local &&
+		old?.scope === scopeOf(context) &&
+		!!old.marker &&
+		(old.state === "native" ||
+			(old.state === "arming" && old.recovering === true))
+	);
+}
+export function needsRecovery(context, inventory, remote) {
+	const old = inventory.assignment;
+	if (!recoveryCandidate(context, old)) return false;
+	if (
+		remote.user !== context.user ||
+		remote.profile !== context.profile.name ||
+		remote.opening !== context.opening ||
+		!remote.csrf_token
+	)
+		fail("Server opening or profile changed.");
+	const retry = old.state === "arming";
+	if (remote.state === "Native" && remote.marker === old.marker && !retry)
+		return false;
+	if (
+		remote.state !== "Web" &&
+		!(retry && remote.state === "Native" && remote.marker === old.marker) &&
+		!(
+			old.independent &&
+			!retry &&
+			["Finished", "Retired"].includes(remote.state) &&
+			remote.marker === old.marker
+		)
+	)
+		fail("Check the existing register owner before reconnecting.");
+	if (
+		["pending", "drafts", "reports", "activeShifts", "openCarts"].some(
+			(key) => inventory[key] !== 0,
+		) ||
+		old.start ||
+		old.queue?.length
+	)
+		fail(
+			"Reconcile pending work, carts and cashier shifts before register recovery.",
+		);
+	return true;
+}
+
+export async function recoverRegister(options, inventory, remote) {
+	options.check();
+	if (!needsRecovery(options.context, inventory, remote)) return false;
+	const old = inventory.assignment;
+	// Keep the original device ID. A replacement session gets both a new
+	// marker and a new secret. Retry an interrupted registration in place.
+	await deviceRegister(
+		{ ...options, activate: true, recovering: true },
+		old.state === "arming"
+			? inventory
+			: {
+					...inventory,
+					assignment: { state: "web", device: old.device },
+				},
+	);
+	options.check();
+	return true;
+}
+
 async function deviceRegister(
-	{ store, context, call, activate, check, generate, now, reconciliation },
+	{
+		store,
+		context,
+		call,
+		activate,
+		check,
+		generate,
+		now,
+		reconciliation,
+		recovering = false,
+	},
 	inventory,
 ) {
 	const { assignment: old, revision, pending, drafts } = inventory;
@@ -74,7 +154,8 @@ async function deviceRegister(
 		fail("Register retired. Keep the database for reconciliation.");
 	if (resume && old.state === "native" && remote.state !== "Native")
 		fail("Register unavailable. Keep the database for reconciliation.");
-	const backup = await store.backup();
+	const backup =
+		recovering && old.recovering ? old.backup : await store.backup();
 	check();
 	const assignment = {
 		scope,
@@ -83,6 +164,7 @@ async function deviceRegister(
 			? { local: true, opening: old.opening, balances: old.balances }
 			: {}),
 		independent: true,
+		...(recovering ? { recovering: true } : {}),
 		...(context.register
 			? { dedicated: true, site: context.site, user: context.user }
 			: {}),
@@ -114,8 +196,10 @@ async function deviceRegister(
 		reply.state !== (activate ? "Native" : "Web")
 	)
 		fail("Unconfirmed device register. Retry online.");
+	const confirmed = { ...assignment };
+	delete confirmed.recovering;
 	await store.mark(revision + 1, {
-		...assignment,
+		...confirmed,
 		state: activate ? "native" : "web",
 		terminal: activate ? assignment.terminal : "",
 	});

@@ -62,7 +62,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 	const partition =
 		"persist:pos-erp-" + createHash("sha256").update(site).digest("hex");
 	let savedMarker = "";
-	for (const phase of process.env.POS_REALTIME ? [0] : process.env.POS_TRAY_START ? [0, 1] : [0, 1, 2, 3]) {
+	for (const phase of (process.env.POS_REALTIME || process.env.POS_RECOVERY) ? [0] : process.env.POS_TRAY_START ? [0, 1] : [0, 1, 2, 3]) {
 		const startup = phase === 1 && !!process.env.POS_TRAY_START;
 		const first = phase === 0;
 		const dedicated = !process.env.POS_LEGACY_SHIFT;
@@ -366,10 +366,13 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										opening: data.check_opening_shift.pos_opening_shift.name,
 										profile: "Shop",
 										user,
-										state: globalThis.testMarker && url.searchParams.get("register") === globalThis.testMarker
+										state: globalThis.retiredMarker && url.searchParams.get("register") === globalThis.retiredMarker
+											? "Retired"
+											: globalThis.testMarker && url.searchParams.get("register") === globalThis.testMarker
 											? "Native"
 											: "Web",
-										marker: globalThis.testMarker,
+										marker: globalThis.retiredMarker && url.searchParams.get("register") === globalThis.retiredMarker
+											? globalThis.retiredMarker : globalThis.testMarker,
 										csrf_token: "fixture",
 									},
 								});
@@ -662,6 +665,30 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByText(/Changes synced · 0 rows downloaded/)
 					.waitFor();
+				if (process.env.POS_RECOVERY) {
+					await page.getByText("Lock terminal").click();
+					await page.getByLabel("Cashier PIN").waitFor();
+					await app.evaluate((_, retired) => {
+						if (retired) globalThis.retiredMarker = globalThis.testMarker;
+						globalThis.testMarker = "";
+					}, process.env.POS_RECOVERY === "retired");
+					await page.getByLabel("ERPNext site").fill(site);
+					const popup = app.waitForEvent("window");
+					await page.getByRole("button", {name:"Sign in to ERPNext"}).click();
+					await (await popup).getByText("Fixture login").click();
+					await page.getByText(/Profile saved/).waitFor();
+					await page.getByLabel("Cashier PIN").waitFor();
+					const replacement = await app.evaluate(() => globalThis.testMarker);
+					assert.ok(replacement.length >= 32 && replacement !== savedMarker);
+					await page.getByLabel("Cashier PIN").fill("2468");
+					await page.getByText("Unlock offline").click();
+					await page.getByText("Automatic sync enabled").waitFor();
+					await syncButton.click();
+					await syncPanel.getByRole("button",{name:"Sync history"}).click();
+					await syncPanel.locator(".events").getByText(/ERPNext is unavailable/).first().waitFor();
+					await closeSync();
+					continue;
+				}
 				if (process.env.POS_REALTIME) {
 					await app.evaluate(({ BrowserWindow }) => {
 						globalThis.newCatalog = true;

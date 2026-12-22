@@ -65,6 +65,7 @@ export interface TerminalSummary {
 	dedicated?: boolean;
 	site: string;
 	mode?: string;
+	recover?: boolean;
 	independent?: boolean;
 	register?: string;
 	pending?: number;
