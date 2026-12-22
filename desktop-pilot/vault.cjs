@@ -72,6 +72,15 @@ function vault(file, safeStorage, delivery = () => {}) {
 		await unlocking;
 	}
 	return {
+		history: {
+			async load() {
+				const cipher = await run("readHistory");
+				return cipher ? open("sync-history/v1", cipher) : null;
+			},
+			async save(data) {
+				await run("writeHistory", await seal("sync-history/v1", data));
+			},
+		},
 		async inventory() {
 			const { pending, carts, revision, record } = await run("inventory");
 			let drafts = 0,

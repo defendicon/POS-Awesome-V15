@@ -1,17 +1,19 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.23.0
+## Release decision for 0.24.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
 
-## Sync details in 0.23.0
+## Sync details in 0.24.0
 
-- Exit the previous tray process and upgrade in place. The 0.22 server endpoints and SQLite schema still apply. Select the status button in the billing header or on the prepared PIN screen to open **Sync details**. Escape closes the dialog without changing payment inputs.
+- Exit the previous tray process and upgrade in place. The 0.22 realtime endpoints still apply. This update requires no new server changes. Back up before upgrading. Select the status button in the billing header or on the prepared PIN screen to open **Sync details**. Escape closes the dialog without changing payment inputs.
 - **Live** means the realtime socket is connected. **Scheduled** indicates the socket is unavailable and scheduled checks remain enabled. **Offline** reflects the Windows network hint. Network availability alone cannot confirm an ERPNext login or delivery. **Syncing** indicates work in progress.
-- **Last sync** shows the later of the saved catalog time and the last confirmed invoice upload in this app run, using the PC clock. The catalog time comes from the active SQLite snapshot and survives restart. The invoice time and current alerts are in memory. A failed refresh or a notification alone does not change the catalog time.
+- **Last sync** shows the later of the saved catalog time and the last confirmed invoice upload, using the PC clock. The catalog time comes from the active SQLite snapshot and survives restart. The invoice time survives restart. Current alerts reflect this session. A failed refresh or a notification alone does not change the catalog time.
 - **Pending** counts outbound work for all cashiers on this device. It counts each invoice or exchange request once, plus cashier reports and individual device opening and closing requests. A closed shift whose opening has not reached ERPNext contributes two requests. Draft carts are excluded. A catalog notification carries no row counts, so its pending status appears separately. A dash means the value is unavailable.
+- **Sync history** lists the latest 100 events on this device since upgrading, newest first. Use **Errors only** to find past failures even after recovery or restart. Consecutive matching failures less than one minute apart share a count and the latest timestamp. History uses Windows encryption in SQLite. It is diagnostic information, not an accounting audit log. Preserve the database if a History alert appears.
+- **Overview** shows current work. Unlock as the cashier and connect to retry a pending invoice, return or exchange by its original request ID. Check rejected documents in ERPNext first. Retry shift work in queue order, including dependent reports. Finish pending work and carts before retrying the catalog. Historical entries cannot resubmit a completed sale.
 - Active errors show a timestamp and a suggested action. Check the original invoice before retrying an uncertain submission. The PIN screen uses aggregate counts and fixed messages. It never displays customer records, server tracebacks, credentials or invoice payloads.
 - On staging, save a sale offline and close the cashier shift. Check one invoice and one cashier report. Restore connectivity with POS locked, then verify zero pending and the upload time. Test a failed catalog request followed by a successful retry. Confirm that the previous catalog remains available and the catalog alert clears on success.
 
@@ -72,7 +74,7 @@ The shared controller, preparation and handover modules keep registration inside
 
 ## Online and offline operation
 
-Use the matching app and ERPNext server revision. The Windows host connects to ERPNext over HTTPS. It never connects to the server database. Windows migrates terminal.sqlite to schema 3 on first launch. Server install and migrate attempt MariaDB journal setup automatically.
+Use the matching app and ERPNext server revision. The Windows host connects to ERPNext over HTTPS. It never connects to the server database. Windows migrates terminal.sqlite to schema 4 on first launch. Server install and migrate attempt MariaDB journal setup automatically.
 
 - Sign in once after upgrading and enable automatic sync for the assigned opening. Direct activation also remembers the validated ERPNext session. On lock or restart, use the prepared cashier PIN. Once online the host checks the saved site, user, profile and opening ownership before it resumes posting. Local billing works within the existing PIN and cache limits while offline. From 0.20, queued writes can sync at the PIN screen and in the tray.
 - Windows protects the session in `pos-session.bin` in the application data folder. The app does not store the ERPNext password. The local copy lasts up to 30 days, subject to earlier cookie expiry, ERPNext logout or revocation. It belongs to the same Windows account and machine. Treat it as sensitive and exclude it from transferable backups. **Menu → Forget ERPNext sign-in and lock** removes the local copy. Release also removes it. Use ERPNext to revoke a lost device's server session.
@@ -229,7 +231,7 @@ Stop the old device and isolate it from further use. Preserve its data and backu
 
 ## Backups, upgrade and device loss
 
-The current Windows user data folder is normally `%APPDATA%\POS Offline Pilot`. Preserve the entire folder including terminal.sqlite, WAL/SHM files, handover metadata, backups and operating-system key material. The diagnostic pilot.sqlite is separate. Schema 1 and 2 upgrades keep a verified terminal.sqlite.v1 or terminal.sqlite.v2 before migrating to schema 3. The old encrypted pages remain readable until the first successful refresh. Do not downgrade on the active data folder or restore an older backup over pending invoices. A missing or damaged database with surviving evidence blocks startup. Keep interrupted backup files for investigation.
+The current Windows user data folder is normally `%APPDATA%\POS Offline Pilot`. Preserve the entire folder including terminal.sqlite, WAL/SHM files, handover metadata, backups and operating-system key material. The diagnostic pilot.sqlite is separate. Upgrades keep a verified terminal.sqlite.v1, terminal.sqlite.v2 or terminal.sqlite.v3 matching the previous schema before migrating to schema 4. The old encrypted pages remain readable until the first successful refresh. Do not downgrade on the active data folder or restore an older backup over pending invoices. A missing or damaged database with surviving evidence blocks startup. Keep interrupted backup files for investigation.
 
 **Verify and back up** creates a consistent terminal.sqlite.backup using SQLite, checks integrity and compares record counts. It replaces the previous local backup only after verification. Encrypted payloads depend on the original Windows user and machine. This local copy is not disaster recovery. Never run a restored copy as a second writer. Never restore an earlier queue over a newer one.
 

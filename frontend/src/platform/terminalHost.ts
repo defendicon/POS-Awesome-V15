@@ -18,6 +18,13 @@ export type TerminalAction =
 	| "lock"
 	| "unlock";
 export interface SyncSnapshot {
+	history?: {
+		source: string;
+		message: string;
+		at: number;
+		failed: boolean;
+		count: number;
+	}[];
 	realtime: "live" | "connecting" | "disabled" | "expired" | "fallback";
 	lastCatalog: number | null;
 	lastInvoice: number | null;

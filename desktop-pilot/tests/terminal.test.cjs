@@ -1039,3 +1039,22 @@ test("a signal arriving during a catalog download remains pending until the next
 	assert.equal(status.catalogPending, false);
 	assert.equal(status.lastCatalog, 700);
 });
+
+test("history bounds, groups retries and protects unreadable storage", async () => {
+	const { syncMonitor } = require("../../frontend/src/offline/terminal/syncStatus.mjs");
+	const store = {active:async()=>null,inventory:async()=>({pending:0})};
+	let saves = 0;
+	const monitor = syncMonitor(()=>{},()=>456,{
+		load:async()=>{throw Error("private");},
+		save:async()=>{saves++;},
+	});
+	for(let i=0;i<105;i++) monitor.delivery("submitted");
+	monitor.delivery("review");
+	monitor.delivery("review");
+	const state = await monitor.snapshot(store);
+	assert.equal(state.history.length,100);
+	assert.equal(state.history[0].count,2);
+	assert.equal(state.errors[0].source,"History");
+	assert.equal(saves,0);
+	assert.doesNotMatch(JSON.stringify(state),/private/);
+});

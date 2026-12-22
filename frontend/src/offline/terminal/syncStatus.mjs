@@ -34,7 +34,7 @@ function problem(state, error) {
 	return "";
 }
 
-export function syncMonitor(notify, now = Date.now) {
+export function syncMonitor(notify, now = Date.now, storage) {
 	let realtime = "disabled",
 		lastInvoice = null,
 		active = 0,
@@ -46,6 +46,62 @@ export function syncMonitor(notify, now = Date.now) {
 		notify();
 	}
 	const issues = new Map();
+	// Durable diagnostics never own the outbox or decide whether a sale is eligible.
+	let history = [],
+		readable = true;
+	let writes = Promise.resolve();
+	if (storage) {
+		writes = writes
+			.then(async () => {
+				const saved = await storage.load();
+				if (!saved) return;
+				if (!Array.isArray(saved.history))
+					throw Error("Invalid sync history");
+				history = saved.history.slice(0, 100);
+				lastInvoice =
+					Math.max(lastInvoice || 0, saved.lastInvoice || 0) || null;
+			})
+			.catch(() => {
+				readable = false;
+				issue(
+					"History",
+					"Cannot read saved sync history. Preserve the database.",
+				);
+				notify();
+			});
+	}
+	function record(source, message, failed = false) {
+		const at = now();
+		writes = writes
+			.then(async () => {
+				const last = history[0];
+				if (
+					last?.source === source &&
+					last.message === message &&
+					failed &&
+					at - last.at < 60000
+				) {
+					history[0] = { ...last, at, count: last.count + 1 };
+				} else {
+					history = [
+						{ source, message, at, failed, count: 1 },
+						...history.slice(0, 99),
+					];
+				}
+				if (storage && readable) {
+					await storage.save({ history, lastInvoice });
+					issue("History", "");
+				}
+			})
+			.catch(() => {
+				issue(
+					"History",
+					"Could not save sync history. Check device storage.",
+				);
+			})
+			.finally(notify);
+	}
+
 	function issue(source, message) {
 		if (!message) issues.delete(source);
 		else issues.set(source, { source, message, at: now() });
@@ -53,6 +109,16 @@ export function syncMonitor(notify, now = Date.now) {
 	function connection(value) {
 		if (value === realtime) return;
 		realtime = value;
+		if (value === "live")
+			record("Realtime", "Live connection established.");
+		if (value === "fallback")
+			record(
+				"Realtime",
+				"Live connection unavailable. Scheduled checks active.",
+				true,
+			);
+		if (value === "expired")
+			record("Realtime", "Saved session expired.", true);
 		issue(
 			"Realtime",
 			value === "fallback"
@@ -64,7 +130,13 @@ export function syncMonitor(notify, now = Date.now) {
 		notify();
 	}
 	function delivery(state) {
-		if (state === "submitted") lastInvoice = now();
+		if (state === "submitted") {
+			lastInvoice = now();
+			record("Invoices", "Upload confirmed by ERPNext.");
+		} else if (state === "uncertain")
+			record("Invoices", problem("waiting"), true);
+		else if (state === "review")
+			record("Invoices", problem("review"), true);
 		if (state === "review")
 			issue(
 				"Invoices",
@@ -94,7 +166,19 @@ export function syncMonitor(notify, now = Date.now) {
 				skipped = true;
 				return result;
 			}
-			issue(source, problem(state));
+			const message = problem(state);
+			issue(source, message);
+			if (message) record(source, message, true);
+			else if (state === "updated" || action === "prepare")
+				record("Catalog", "Catalog saved on device.");
+			else if (
+				state === "ready" &&
+				action === "sync" &&
+				!issues.has("Invoices")
+			)
+				record(source, "Queue checked.");
+			else if (action === "connect" || result?.connected)
+				record(source, "ERPNext session verified.");
 			if (state === "updated" || action === "prepare") {
 				issue("Delivery", "");
 				deferred = false;
@@ -110,15 +194,19 @@ export function syncMonitor(notify, now = Date.now) {
 				issue("Session", "");
 			return result;
 		} catch (error) {
-			issue(source, problem(null, error));
+			const message = problem(null, error);
+			issue(source, message);
+			record(source, message, true);
 			throw error;
 		} finally {
 			active--;
 			clearTimeout(timer);
+			await writes;
 			if (!skipped || action !== "background") notify();
 		}
 	}
 	async function snapshot(store) {
+		await writes;
 		let lastCatalog = null,
 			pending = null;
 		try {
@@ -145,6 +233,7 @@ export function syncMonitor(notify, now = Date.now) {
 			realtime,
 			lastCatalog,
 			lastInvoice,
+			history: history.slice(),
 			pending,
 			deferred,
 			catalogPending: signal > published,

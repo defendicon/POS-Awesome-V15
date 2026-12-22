@@ -618,6 +618,15 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByText("Unlock offline").click();
 			} else {
 				await page.context().setOffline(true);
+				if (phase === 1) {
+					await syncButton.click();
+					assert.equal(await syncPanel.getByRole("button",{name:/Retry/}).count(),0);
+					await syncPanel.getByRole("button",{name:"Sync history"}).click();
+					await syncPanel.getByLabel("Errors only").check();
+					await syncPanel.locator(".events").getByText(/ERPNext is unavailable/).first().waitFor();
+					if (process.env.POS_HISTORY_SCREENSHOT) await page.screenshot({path:process.env.POS_HISTORY_SCREENSHOT});
+					await closeSync();
+				}
 				await page.getByLabel("Cashier PIN").fill("1111");
 				await page.getByText("Unlock offline").click();
 				await page.getByText(/Invalid PIN/).waitFor();
@@ -986,12 +995,19 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					window.dispatchEvent(new Event("online")),
 				);
 				await page.getByText(/Waiting for ERPNext/).waitFor();
-				await page.context().setOffline(true);
-				await page.waitForTimeout(5500);
-				await page.context().setOffline(false);
-				await page.evaluate(() =>
-					window.dispatchEvent(new Event("online")),
-				);
+				if (process.env.POS_MANUAL_RETRY) {
+					await syncButton.click();
+					await syncPanel.getByRole("button",{name:"Retry invoice"}).click();
+					await syncButton.filter({hasText:"0 pending"}).waitFor();
+					await closeSync();
+				} else {
+					await page.context().setOffline(true);
+					await page.waitForTimeout(5500);
+					await page.context().setOffline(false);
+					await page.evaluate(() =>
+						window.dispatchEvent(new Event("online")),
+					);
+				}
 				await page
 					.getByText(/Changes synced · 0 rows downloaded/)
 					.waitFor();

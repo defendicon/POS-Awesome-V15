@@ -40,7 +40,7 @@ test("migration preserves v1 and creates a verified snapshot including pending w
 	db.close();
 	for (const [suffix, v] of [
 		[".v1", 1],
-		[".backup", 3],
+		[".backup", 4],
 	]) {
 		const copy = new DatabaseSync(file + suffix, { readOnly: true });
 		assert.equal(copy.prepare("PRAGMA user_version").get().user_version, v);
@@ -296,4 +296,42 @@ test("independent registers survive response loss, preserve device identity and 
 	assert.equal(inventory.assignment.device, first.device);
 	assert.notEqual(inventory.assignment.marker, first.marker);
 	assert.notEqual(inventory.assignment.terminal, first.terminal);
+});
+
+test("v3 upgrade persists protected diagnostics across restart and backup", async (t) => {
+	const { vault } = require("../vault.cjs");
+	const { syncMonitor } = require("../../frontend/src/offline/terminal/syncStatus.mjs");
+	const file = temporary(t);
+	snapshots(file).close();
+	const raw = new DatabaseSync(file);
+	raw.exec("DROP TABLE sync_history; PRAGMA user_version=3");
+	raw.close();
+	const safe = {
+		encryptStringAsync: async s => Buffer.from(s).reverse(),
+		decryptStringAsync: async buf => ({result:Buffer.from(buf).reverse().toString()}),
+	};
+	let store = vault(file, safe);
+	try {
+		const monitor = syncMonitor(() => {}, () => 123, store.history);
+		monitor.delivery("submitted");
+		await assert.rejects(monitor.track("refresh",async () => { throw Error("HTTP 503 secret"); }));
+		await store.close();
+		store = vault(file, safe);
+		const state = await syncMonitor(() => {}, Date.now, store.history).snapshot(store);
+		assert.equal(state.lastInvoice,123);
+		assert.equal(state.errors.length,0);
+		assert.match(state.history[0].message,/unavailable/);
+		assert.doesNotMatch(JSON.stringify(state),/secret/);
+		assert.ok(fs.existsSync(file + ".v3"));
+	} finally {
+		await store.close();
+	}
+	const db = install(file, snapshots);
+	db.backup();
+	db.close();
+	const backup = new DatabaseSync(file + ".backup",{readOnly:true});
+	const row = backup.prepare("SELECT cipher FROM sync_history").get();
+	backup.close();
+	assert.ok(row.cipher.length);
+	assert.ok(!Buffer.from(row.cipher).includes("unavailable"));
 });

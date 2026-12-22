@@ -12,7 +12,7 @@ function snapshots(file, checkpoint = () => {}) {
 		"PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL",
 	);
 	const version = db.prepare("PRAGMA user_version").get().user_version;
-	if (version > 3) throw Error("Newer snapshot database");
+	if (version > 4) throw Error("Newer snapshot database");
 	if (!version)
 		db.exec(`BEGIN IMMEDIATE;
  CREATE TABLE pages(generation TEXT,resource TEXT,page INTEGER,cipher BLOB NOT NULL, PRIMARY KEY(generation,resource,page)) STRICT, WITHOUT ROWID;
@@ -34,6 +34,10 @@ function snapshots(file, checkpoint = () => {}) {
  CREATE TABLE IF NOT EXISTS catalog_rows(ref TEXT PRIMARY KEY, cipher BLOB NOT NULL) STRICT, WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS catalog_secret(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT;
  PRAGMA user_version=3; COMMIT;`);
+	if (version < 4)
+		db.exec(`BEGIN IMMEDIATE;
+ CREATE TABLE IF NOT EXISTS sync_history(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT;
+ PRAGMA user_version=4; COMMIT;`);
 	// Only encrypted page indexes are generation-specific. A row can cross page
 	// boundaries without changing its authenticated reference or ciphertext.
 	let keys, retained, additions, existing;
@@ -91,6 +95,12 @@ function snapshots(file, checkpoint = () => {}) {
 	}
 	return {
 		active,
+		readHistory() {
+			return db.prepare("SELECT cipher FROM sync_history WHERE singleton=1").get()?.cipher;
+		},
+		writeHistory(cipher) {
+			db.prepare("INSERT OR REPLACE INTO sync_history VALUES(1,?)").run(cipher);
+		},
 		inventory() {
 			const pending = db
 				.prepare(

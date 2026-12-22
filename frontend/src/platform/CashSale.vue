@@ -769,7 +769,23 @@ onUnmounted(() => {
 			<header v-if="info" class="topbar">
 				<strong>{{ info.company }}</strong>
 				<span class="operator">{{ info.name }} · {{ info.cashier }}</span>
-				<SyncStatus v-if="props.host.syncStatus" :host="props.host" />
+				<SyncStatus
+					v-if="props.host.syncStatus"
+					:host="props.host"
+					:queue="state?.pending"
+					:connected="connected"
+					:blocked="busy || sending || fetching || restoring || payment || closingDevice"
+					:shift-pending="!!(state?.queuedShifts || state?.shift?.pending)"
+					:can-refresh="
+						!!state?.enabled &&
+						!state.queuedShifts &&
+						!state.pending.length &&
+						!state.lines.length
+					"
+					@retry="sync(false, $event)"
+					@retry-shift="sync(true, reviewShift?.request)"
+					@refresh="refreshCatalog(true)"
+				/>
 				<span v-else class="connection" :class="{ disconnected: !online }"
 					><v-icon :icon="online ? 'mdi-wifi' : 'mdi-wifi-off'" />
 					{{ online ? "Online" : "Offline" }}</span

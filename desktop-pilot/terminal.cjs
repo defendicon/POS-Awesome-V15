@@ -16,12 +16,13 @@ function attachTerminal(win) {
 			if (!wc.isDestroyed()) wc.send("terminal:syncChanged");
 		}, 120);
 	}
-	const monitor = syncMonitor(notify);
+	let monitor;
 	const store = vault(
 		join(app.getPath("userData"), "terminal.sqlite"),
 		safeStorage,
-		monitor.delivery,
+		(state) => monitor.delivery(state),
 	);
+	monitor = syncMonitor(notify, Date.now, store.history);
 	ipcMain.handle("terminal:syncStatus", (event, ...args) => {
 		if (!authorize(wc, event, args))
 			throw Error("Unauthorized sync status");

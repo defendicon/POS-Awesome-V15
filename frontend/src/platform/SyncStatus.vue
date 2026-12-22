@@ -2,7 +2,28 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import type { SyncSnapshot, TerminalHost } from "./terminalHost";
 
-const props = defineProps<{ host: TerminalHost }>();
+const props = defineProps<{
+	host: TerminalHost;
+	queue?: {
+		id: string;
+		status: string;
+		date: string;
+		time: string;
+		exchange?: unknown;
+		returnAgainst?: string;
+	}[];
+	blocked?: boolean;
+	connected?: boolean;
+	shiftPending?: boolean;
+	canRefresh?: boolean;
+}>();
+const emit = defineEmits<{ retry: [id: string]; retryShift: []; refresh: [] }>();
+const historyOpen = ref(false);
+const errorsOnly = ref(false);
+const disabled = computed(
+	() => !online.value || !props.connected || props.blocked || status.value?.syncing,
+);
+
 const status = ref<SyncSnapshot>();
 const online = ref(navigator.onLine);
 const dialog = ref<HTMLDialogElement>();
@@ -26,6 +47,8 @@ function network() {
 	void read();
 }
 function open() {
+	historyOpen.value = false;
+	errorsOnly.value = false;
 	void read();
 	dialog.value?.showModal();
 }
@@ -123,35 +146,101 @@ const records = [
 						Could not read the current status. Reopen this panel to retry.
 					</p>
 					<template v-else-if="status">
-						<dl>
-							<div>
-								<dt>Last catalog sync</dt>
-								<dd>{{ stamp(status.lastCatalog) }}</dd>
-							</div>
-							<div>
-								<dt>Last invoice upload this run</dt>
-								<dd>{{ stamp(status.lastInvoice) }}</dd>
-							</div>
-						</dl>
-						<p v-if="status.catalogPending && !status.deferred">Catalog update pending</p>
-						<p v-if="status.deferred">
-							Catalog refresh deferred. Finish carts and pending work first.
-						</p>
-						<h3>
-							Pending on this register <b>{{ pending?.total ?? "—" }}</b>
-						</h3>
-						<dl v-if="pending">
-							<div v-for="[key, title] of records" :key="key">
-								<dt>{{ title }}</dt>
-								<dd>{{ pending[key] }}</dd>
-							</div>
-						</dl>
-						<h3>Sync errors</h3>
-						<p v-if="!status.errors.length">No current sync errors.</p>
-						<div class="sync-error" v-for="error in status.errors" :key="error.source">
-							<b>{{ error.source }} · {{ stamp(error.at) }}</b>
-							<p>{{ error.message }}</p>
+						<nav aria-label="Sync views">
+							<button :aria-pressed="!historyOpen" @click="historyOpen = false">
+								Overview
+							</button>
+							<button :aria-pressed="historyOpen" @click="historyOpen = true">
+								Sync history
+							</button>
+						</nav>
+						<div v-if="historyOpen" class="events">
+							<label><input type="checkbox" v-model="errorsOnly" /> Errors only</label>
+							<p v-if="!status.history?.some((row) => !errorsOnly || row.failed)">
+								No matching events.
+							</p>
+							<article
+								v-for="(row, index) in status.history?.filter(
+									(row) => !errorsOnly || row.failed,
+								)"
+								:key="index"
+								:class="{ problem: row.failed }"
+							>
+								<b
+									>{{ row.source }} · {{ row.failed ? "Error" : "Success" }}
+									<span v-if="row.count > 1">×{{ row.count }}</span></b
+								>
+								<small>{{ stamp(row.at) }}</small>
+								<p>{{ row.message }}</p>
+							</article>
 						</div>
+						<template v-else>
+							<dl>
+								<div>
+									<dt>Last catalog sync</dt>
+									<dd>{{ stamp(status.lastCatalog) }}</dd>
+								</div>
+								<div>
+									<dt>Last invoice upload</dt>
+									<dd>{{ stamp(status.lastInvoice) }}</dd>
+								</div>
+							</dl>
+							<p v-if="status.catalogPending && !status.deferred">
+								Catalog update pending
+							</p>
+							<p v-if="status.deferred">
+								Catalog refresh deferred. Finish carts and pending work first.
+							</p>
+							<h3>
+								Pending on this register <b>{{ pending?.total ?? "—" }}</b>
+							</h3>
+							<dl v-if="pending">
+								<div v-for="[key, title] of records" :key="key">
+									<dt>{{ title }}</dt>
+									<dd>{{ pending[key] }}</dd>
+								</div>
+							</dl>
+							<p v-if="!queue && pending?.total">Unlock to retry pending work.</p>
+							<div v-if="queue" class="retries">
+								<p v-if="!connected && online">Sign in to retry sync.</p>
+								<button
+									v-if="shiftPending"
+									:disabled="disabled"
+									@click="emit('retryShift')"
+								>
+									Retry shift queue
+								</button>
+								<button v-if="canRefresh" :disabled="disabled" @click="emit('refresh')">
+									Retry catalog
+								</button>
+								<article v-for="row in queue" :key="row.id">
+									<b>{{ row.date }} {{ row.time }} · {{ row.status }}</b>
+									<small>{{ row.id }}</small>
+									<p v-if="row.status === 'review'">
+										Check ERPNext for a draft or validation error before retrying.
+									</p>
+									<button
+										:disabled="disabled || row.status === 'sending'"
+										@click="emit('retry', row.id)"
+									>
+										Retry
+										{{
+											row.exchange
+												? "exchange"
+												: row.returnAgainst
+													? "return"
+													: "invoice"
+										}}
+									</button>
+								</article>
+							</div>
+							<h3>Sync errors</h3>
+							<p v-if="!status.errors.length">No current sync errors.</p>
+							<div class="sync-error" v-for="error in status.errors" :key="error.source">
+								<b>{{ error.source }} · {{ stamp(error.at) }}</b>
+								<p>{{ error.message }}</p>
+							</div>
+						</template>
 					</template>
 				</section>
 			</dialog>
@@ -287,5 +376,64 @@ h3 b {
 }
 p {
 	margin: 4px 0;
+}
+nav {
+	display: flex;
+	background: #eef3f6;
+	padding: 4px;
+	border-radius: 12px;
+	margin: 14px 0;
+}
+nav button,
+.retries button {
+	cursor: pointer;
+	font-weight: 600;
+	color: #375067;
+	border: 0;
+	background: transparent;
+	min-height: 40px;
+	border-radius: 9px;
+	flex: 1;
+}
+nav button[aria-pressed="true"] {
+	color: #076653;
+	background: white;
+	box-shadow: 0 1px 4px #16303b20;
+}
+.retries button {
+	padding: 0 14px;
+	margin: 8px 6px 0 0;
+	background: #087761;
+	color: white;
+}
+.retries button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+article {
+	padding: 12px 0;
+	border-bottom: 1px solid #e8eef2;
+	overflow-wrap: anywhere;
+}
+article small {
+	display: block;
+	color: #52677b;
+	margin-top: 4px;
+}
+.events b {
+	color: #076653;
+}
+.events .problem b {
+	color: #934707;
+}
+.events label {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+.events input {
+	width: 18px;
+	height: 18px;
+	accent-color: #087761;
 }
 </style>
