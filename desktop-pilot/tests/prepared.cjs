@@ -80,6 +80,9 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			page.setDefaultTimeout(9500);
 			page.on("pageerror", (err) => console.error(err.message));
 			await page.getByText("Terminal setup").waitFor();
+			const syncButton = page.getByRole("button", { name: "Sync details", exact: true });
+			const syncPanel = page.getByRole("dialog", { name: "Sync details" });
+			const closeSync = () => syncPanel.getByRole("button", { name: "Close sync details" }).click();
 			if (first || phase === 3 || startup) {
 				await app.evaluate(
 					({ session, app }, { partition, access, savedMarker, dedicated }) => {
@@ -604,6 +607,11 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByRole("button", { name: "Prepare this profile" })
 					.click();
 				await page.getByLabel("Cashier PIN").waitFor();
+				await syncButton.click();
+				await syncPanel.getByText("Last catalog sync").waitFor();
+				assert.notEqual(await syncPanel.locator("dd").first().innerText(), "—");
+				assert.ok(!(await syncPanel.innerText()).includes("terminal@test.invalid"));
+				await closeSync();
 				savedMarker = await app.evaluate(() => globalThis.testMarker);
 				assert.ok(savedMarker.length >= 32);
 				await page.getByLabel("Cashier PIN").fill("2468");
@@ -624,6 +632,8 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			if (first) {
 				await page.getByText("Automatic sync enabled").waitFor();
 				await page.getByLabel("Search items").fill("ABC");
+				// Wait for the debounced SQLite search before simulating a failed refresh.
+				await page.locator(".catalog").getByText("Synthetic soap", { exact: true }).waitFor();
 				await page.getByText("Check ERPNext", { exact: true }).click();
 				await page.getByText(/Live soap/).waitFor();
 				await app.evaluate(() => {
@@ -631,6 +641,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				});
 				await page.getByText("Refresh now", { exact: true }).click();
 				await page.getByText(/Using saved catalog/).waitFor();
+				await syncButton.click();
+				await syncPanel.getByText(/ERPNext is unavailable/).waitFor();
+				if (process.env.POS_SYNC_SCREENSHOT) await page.screenshot({path:process.env.POS_SYNC_SCREENSHOT});
+				await closeSync();
 				await page
 					.locator(".catalog")
 					.getByText("Synthetic soap", { exact: true })
@@ -890,6 +904,11 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.locator(".shift-sheet input").first().fill("133");
 				await page.getByText("Confirm closing").click();
 				await page.getByText(/Shift closed/).waitFor();
+				await syncButton.filter({ hasText: "2 pending" }).waitFor();
+				await syncButton.click();
+				await syncPanel.getByText("Offline", { exact: true }).waitFor();
+				assert.deepEqual((await syncPanel.locator("dd").allTextContents()).slice(-4), ["1","1","0","0"]);
+				await closeSync();
 				if (dedicated && process.env.POS_OFFLINE_SHIFTS) {
 					const close = page.getByRole("button",{name:"Close device shift"});
 					if (!(await close.isVisible())) await page.getByText("Menu",{exact:true}).click();
@@ -900,6 +919,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					await page.getByLabel("Opening Cash PKR").fill("10");
 					await page.getByText("Start shift",{exact:true}).click();
 					await page.getByText(/Device shifts awaiting sync · 2/).waitFor();
+					await syncButton.filter({ hasText: "4 pending" }).waitFor();
 				}
 				if (process.env.POS_BACKGROUND) {
 					const hidden = process.env.POS_BACKGROUND === "tray";
@@ -947,6 +967,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 						});
 					await page.getByLabel("Cashier PIN").waitFor();
 					assert.equal(await page.getByText("Lock terminal").count(), 0);
+					await syncButton.filter({ hasText: "0 pending" }).waitFor();
+					await syncButton.click();
+					assert.notEqual(await syncPanel.locator("dd").nth(1).innerText(), "—");
+					await closeSync();
 					const db = new DatabaseSync(path.join(dir, "terminal.sqlite"), {
 						readOnly: true,
 					});

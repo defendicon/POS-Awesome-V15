@@ -973,3 +973,69 @@ test("catalog listener coalesces writes and catches up after reconnect without f
 	assert.equal(socket.listenerCount("posa_catalog_changed"), 0);
 	assert.deepEqual(calls, [[], [], []]);
 });
+
+test("sync status exposes committed times and device-wide counts without customer data", async () => {
+	const { syncMonitor } = require("../../frontend/src/offline/terminal/syncStatus.mjs");
+	let now = 900;
+	const monitor = syncMonitor(() => {}, () => now);
+	const inv = {
+		pending: 3, reports: 2, drafts: 8,
+		assignment: { start: { token: "secret" }, queue: [{}, { start: { token: "secret" } }] },
+	};
+	const store = {
+		active: async () => ({meta: {prepared: 500, user: "secret"}}),
+		inventory: async () => inv,
+	};
+	monitor.connection("fallback");
+	await assert.rejects(monitor.track("refresh", async () => { throw Error("HTTP 503 secret"); }));
+	monitor.delivery("uncertain");
+	let state = await monitor.snapshot(store);
+	assert.equal(state.lastCatalog, 500);
+	assert.equal(state.lastInvoice, null);
+	assert.deepEqual(state.pending, {invoices:3,reports:2,openings:2,closings:2,total:9});
+	assert.equal(state.errors.length, 2);
+	assert.equal(JSON.stringify(state).includes("secret"), false);
+	monitor.connection("live");
+	await monitor.track("background", async () => {
+		assert.equal((await monitor.snapshot(store)).syncing, true);
+		return "updated";
+	});
+	monitor.delivery("submitted");
+	now++;
+	state = await monitor.snapshot(store);
+	assert.equal(state.lastInvoice, 900);
+	assert.equal(state.realtime, "live");
+	assert.equal(state.syncing, false);
+	assert.deepEqual(state.errors, []);
+	await monitor.track("sync", async () => ({state:"waiting"}));
+	assert.match((await monitor.snapshot(store)).errors[0].message, /confirmation/);
+	await monitor.track("sync", async () => ({state:"ready"}));
+	assert.deepEqual((await monitor.snapshot(store)).errors, []);
+	store.inventory = async () => { throw Error("secret"); };
+	state = await monitor.snapshot(store);
+	assert.equal(state.pending, null);
+	assert.equal(state.errors[0].source, "Storage");
+	assert.equal(JSON.stringify(state).includes("secret"), false);
+});
+
+test("a signal arriving during a catalog download remains pending until the next successful refresh", async () => {
+	const { syncMonitor } = require("../../frontend/src/offline/terminal/syncStatus.mjs");
+	const monitor = syncMonitor(() => {});
+	const store = {
+		active: async () => ({meta: {prepared: 700}}),
+		inventory: async () => ({pending:0}),
+	};
+	monitor.catalogChanged();
+	await monitor.track("refresh", async () => {
+		monitor.catalogChanged();
+		return {state:"updated"};
+	});
+	assert.equal((await monitor.snapshot(store)).catalogPending, true);
+	await monitor.track("background", async () => "deferred");
+	assert.equal((await monitor.snapshot(store)).deferred, true);
+	await monitor.track("background", async () => "updated");
+	const status = await monitor.snapshot(store);
+	assert.equal(status.deferred, false);
+	assert.equal(status.catalogPending, false);
+	assert.equal(status.lastCatalog, 700);
+});

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SyncStatus from "./SyncStatus.vue";
 import RegisterClosing from "./RegisterClosing.vue";
 import type { RegisterProfile } from "./terminalHost";
 import PosCatalog from "./PosCatalog.vue";
@@ -160,6 +161,7 @@ onUnmounted(() => {
 <template>
 	<CashSale v-if="info?.billing" :host="host" :info="info" @lock="run('lock')" />
 	<div v-else class="terminal">
+		<SyncStatus v-if="locked.prepared" :host="host" />
 		<p>Cash sales are saved locally. Enable automatic sync to post them to ERPNext.</p>
 		<p v-if="error" role="alert">{{ error }}</p>
 		<p v-if="notice" role="status">{{ notice }}</p>

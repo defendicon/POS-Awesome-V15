@@ -3,14 +3,30 @@ const { join } = require("node:path");
 const { vault } = require("./vault.cjs");
 const { login, forget } = require("./auth.cjs");
 const { authorize } = require("./boundary.cjs");
+const { syncMonitor } = require("./terminal/syncStatus.mjs");
 const { terminal } = require("./terminal/controller.mjs");
 
 function attachTerminal(win) {
+	const wc = win.webContents;
+	let timer;
+	function notify() {
+		if (timer || wc.isDestroyed()) return;
+		timer = setTimeout(() => {
+			timer = null;
+			if (!wc.isDestroyed()) wc.send("terminal:syncChanged");
+		}, 120);
+	}
+	const monitor = syncMonitor(notify);
 	const store = vault(
 		join(app.getPath("userData"), "terminal.sqlite"),
 		safeStorage,
+		monitor.delivery,
 	);
-	const wc = win.webContents;
+	ipcMain.handle("terminal:syncStatus", (event, ...args) => {
+		if (!authorize(wc, event, args))
+			throw Error("Unauthorized sync status");
+		return monitor.snapshot(store);
+	});
 	const controller = terminal({
 		store,
 		...require("./generated/checkout.cjs"),
@@ -24,7 +40,7 @@ function attachTerminal(win) {
 		},
 	});
 	const { watch } = require("./tray.cjs");
-	const wake = watch(win, controller);
+	const wake = watch(win, controller, monitor);
 	const lock = () =>
 		controller
 			.lock()
@@ -67,7 +83,23 @@ function attachTerminal(win) {
 			if (data !== undefined && JSON.stringify(data).length > 2048)
 				throw Error("Invalid terminal request");
 			try {
-				const value = await controller.run(action, data);
+				const value = await monitor.track(action, () =>
+					controller.run(action, data),
+				);
+				if (
+					["localShift", "release", "forgetSession"].includes(
+						action,
+					) ||
+					(action === "checkout" &&
+						[
+							"pay",
+							"return",
+							"cancel",
+							"finishExchange",
+							"closeShift",
+						].includes(data?.op))
+				)
+					notify();
 				if (
 					[
 						"lock",

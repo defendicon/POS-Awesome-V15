@@ -28,7 +28,7 @@ function icon() {
 	return nativeImage.createFromBitmap(pixels, { width: 32, height: 32 });
 }
 
-function watch(win, controller) {
+function watch(win, controller, monitor) {
 	let tray,
 		timer,
 		running = false,
@@ -37,10 +37,11 @@ function watch(win, controller) {
 		reopen = false;
 	let subscription,
 		serial = 0;
-	function detach() {
-		if (!subscription) return;
+	function detach(state = "disabled") {
+		if (!subscription) return monitor.connection(state);
 		clearTimeout(subscription.expiry);
 		subscription.stop();
+		monitor.connection(state);
 		subscription = undefined;
 	}
 	async function subscribe() {
@@ -54,7 +55,7 @@ function watch(win, controller) {
 			saved.expires <= Date.now() ||
 			!saved.value
 		)
-			return detach();
+			return detach(saved ? "expired" : "disabled");
 		if (
 			subscription?.saved.value === saved.value &&
 			subscription.saved.site === saved.site &&
@@ -78,15 +79,21 @@ function watch(win, controller) {
 		});
 		function expire() {
 			const remaining = saved.expires - Date.now();
-			if (remaining <= 0) return detach();
+			if (remaining <= 0) return detach("expired");
 			subscription.expiry = setTimeout(
 				expire,
 				Math.min(remaining, 86400000),
 			);
 		}
+		monitor.connection("connecting");
+		socket.on("connect", () => monitor.connection("live"));
+		const fallback = () => monitor.connection("fallback");
+		socket.on("disconnect", fallback);
+		socket.on("connect_error", fallback);
 		const stop = listenCatalog(socket, () => {
 			if (quitting || !hasSession() || Date.now() >= saved.expires)
 				return detach();
+			monitor.catalogChanged();
 			if (!win.isDestroyed()) win.webContents.send("terminal:catalog");
 			void tick();
 		});
@@ -109,7 +116,9 @@ function watch(win, controller) {
 		running = true;
 		let state;
 		try {
-			state = await controller.background();
+			state = await monitor.track("background", () =>
+				controller.background(),
+			);
 		} catch (error) {
 			console.warn("Background sync deferred", error.name);
 			state = "waiting";
@@ -150,6 +159,7 @@ function watch(win, controller) {
 		if (quitting) return;
 		if (!hasSession()) clearTimeout(timer);
 		void subscribe().catch((error) => {
+			monitor.connection("fallback");
 			console.warn(
 				"Realtime unavailable. Scheduled sync remains active.",
 				error.name,

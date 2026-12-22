@@ -3,7 +3,7 @@ const digest = (value) =>
 	createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const { Worker } = require("node:worker_threads");
 const { join } = require("node:path");
-function vault(file, safeStorage) {
+function vault(file, safeStorage, delivery = () => {}) {
 	const worker = new Worker(join(__dirname, "snapshotWorker.cjs"), {
 		workerData: file,
 	});
@@ -213,6 +213,7 @@ function vault(file, safeStorage) {
 						journal.state === "submitted",
 						cipher,
 					);
+					delivery(journal.state);
 				},
 				async change(draft, request, sale, check) {
 					const cipher = draft

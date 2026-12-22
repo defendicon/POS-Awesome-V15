@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SyncStatus from "./SyncStatus.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
 import "@vuepic/vue-datepicker/dist/main.css";
 import { computed, nextTick, ref, onMounted, onUnmounted } from "vue";
@@ -768,7 +769,8 @@ onUnmounted(() => {
 			<header v-if="info" class="topbar">
 				<strong>{{ info.company }}</strong>
 				<span class="operator">{{ info.name }} · {{ info.cashier }}</span>
-				<span class="connection" :class="{ disconnected: !online }"
+				<SyncStatus v-if="props.host.syncStatus" :host="props.host" />
+				<span v-else class="connection" :class="{ disconnected: !online }"
 					><v-icon :icon="online ? 'mdi-wifi' : 'mdi-wifi-off'" />
 					{{ online ? "Online" : "Offline" }}</span
 				>

@@ -17,7 +17,25 @@ export type TerminalAction =
 	| "search"
 	| "lock"
 	| "unlock";
+export interface SyncSnapshot {
+	realtime: "live" | "connecting" | "disabled" | "expired" | "fallback";
+	lastCatalog: number | null;
+	lastInvoice: number | null;
+	pending: {
+		invoices: number;
+		reports: number;
+		openings: number;
+		closings: number;
+		total: number;
+	} | null;
+	deferred: boolean;
+	catalogPending: boolean;
+	syncing: boolean;
+	errors: { source: string; message: string; at: number }[];
+}
 export interface TerminalHost {
+	syncStatus?(): Promise<SyncSnapshot>;
+	onSyncChanged?(handler: () => void): () => void;
 	receiptPrinters?(): Promise<string[]>;
 	printOn?(printer: string, text: string): Promise<void>;
 	printReceipt?(receipt: unknown): Promise<void>;

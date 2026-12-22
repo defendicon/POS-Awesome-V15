@@ -1,10 +1,19 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.22.0
+## Release decision for 0.23.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Sync details in 0.23.0
+
+- Exit the previous tray process and upgrade in place. The 0.22 server endpoints and SQLite schema still apply. Select the status button in the billing header or on the prepared PIN screen to open **Sync details**. Escape closes the dialog without changing payment inputs.
+- **Live** means the realtime socket is connected. **Scheduled** indicates the socket is unavailable and scheduled checks remain enabled. **Offline** reflects the Windows network hint. Network availability alone cannot confirm an ERPNext login or delivery. **Syncing** indicates work in progress.
+- **Last sync** shows the later of the saved catalog time and the last confirmed invoice upload in this app run, using the PC clock. The catalog time comes from the active SQLite snapshot and survives restart. The invoice time and current alerts are in memory. A failed refresh or a notification alone does not change the catalog time.
+- **Pending** counts outbound work for all cashiers on this device. It counts each invoice or exchange request once, plus cashier reports and individual device opening and closing requests. A closed shift whose opening has not reached ERPNext contributes two requests. Draft carts are excluded. A catalog notification carries no row counts, so its pending status appears separately. A dash means the value is unavailable.
+- Active errors show a timestamp and a suggested action. Check the original invoice before retrying an uncertain submission. The PIN screen uses aggregate counts and fixed messages. It never displays customer records, server tracebacks, credentials or invoice payloads.
+- On staging, save a sale offline and close the cashier shift. Check one invoice and one cashier report. Restore connectivity with POS locked, then verify zero pending and the upload time. Test a failed catalog request followed by a successful retry. Confirm that the previous catalog remains available and the catalog alert clears on success.
 
 ## Live catalog updates in 0.22.0
 
