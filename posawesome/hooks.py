@@ -177,6 +177,15 @@ doc_events = {
     },
 }
 
+# Keep existing document handlers. on_change includes normal saves and db_set.
+for _source in ("Item", "Customer", "Item Price", "Bin", "Stock Ledger Entry",
+                "Stock Reconciliation", "Item Group", "Customer Group", "Price List"):
+    for _event in ("on_change", "after_delete", "after_rename"):
+        doc_events.setdefault(_source, {})[_event] = (
+            "posawesome.posawesome.stock_realtime.notify_catalog"
+        )
+del _source, _event
+
 # Scheduled Tasks
 # ---------------
 

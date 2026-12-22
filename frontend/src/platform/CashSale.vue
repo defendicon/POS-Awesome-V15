@@ -217,6 +217,14 @@ const info = computed(() => refreshed.value || props.info);
 const fetching = ref(false),
 	catalogStatus = ref("");
 let nextRefresh = Date.now() + 600000;
+let stopCatalogEvents: (() => void) | undefined;
+let catalogDirty = false;
+function invalidateCatalog() {
+	if (closed) return;
+	catalogDirty = true;
+	nextRefresh = 0;
+	if (!fetching.value && !busy.value && !sending.value) resume();
+}
 async function refreshCatalog(force = false) {
 	if (
 		!connected.value ||
@@ -240,6 +248,7 @@ async function refreshCatalog(force = false) {
 		if (force) catalogStatus.value = "Finish sales and sync before refreshing.";
 		return;
 	}
+	catalogDirty = false;
 	fetching.value = true;
 	catalogStatus.value = "Updating catalog…";
 	nextRefresh = Date.now() + 60000;
@@ -263,7 +272,10 @@ async function refreshCatalog(force = false) {
 						snapshot.downloaded +
 						" rows downloaded";
 			if (!busy.value && !state.value.lines.length && !payment.value) await send({ op: "read" });
-		} else catalogStatus.value = "Catalog refresh deferred";
+		} else {
+			catalogStatus.value = "Catalog refresh deferred";
+			nextRefresh = 0;
+		}
 	} catch (error) {
 		const text = String(error);
 		if (/ownership changed|Terminal locked|Authorization changed/.test(text)) emit("lock");
@@ -276,6 +288,10 @@ async function refreshCatalog(force = false) {
 		} else catalogStatus.value = "Using saved catalog · retry scheduled";
 	} finally {
 		fetching.value = false;
+		if (catalogDirty && !closed) {
+			nextRefresh = 0;
+			void refreshCatalog();
+		}
 	}
 }
 const connected = ref(!!props.info?.connected),
@@ -591,7 +607,10 @@ async function send(action: any, printAfterSave = false) {
 		if (/expired|locked|access denied|fresh sync|clock/i.test(message.value)) emit("lock");
 	} finally {
 		busy.value = false;
-		if (!closed && ["pay", "return", "finishExchange", "closeShift"].includes(action.op))
+		if (
+			!closed &&
+			(catalogDirty || ["pay", "return", "finishExchange", "closeShift"].includes(action.op))
+		)
 			void sync();
 	}
 }
@@ -673,6 +692,7 @@ function pay(print = false) {
 	);
 }
 onMounted(() => {
+	stopCatalogEvents = props.host.onCatalogChange?.(invalidateCatalog);
 	window.addEventListener("keydown", paymentKey);
 	window.addEventListener("offline", network);
 	window.addEventListener("online", network);
@@ -691,6 +711,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
 	closed = true;
+	stopCatalogEvents?.();
 	window.removeEventListener("keydown", paymentKey);
 	window.removeEventListener("offline", network);
 	window.removeEventListener("online", network);

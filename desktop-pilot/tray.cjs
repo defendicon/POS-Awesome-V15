@@ -1,5 +1,7 @@
 const { app, Tray, Menu, nativeImage, powerMonitor } = require("electron");
-const { hasSession } = require("./auth.cjs");
+const { hasSession, readSession } = require("./auth.cjs");
+const { siteOrigin } = require("./transport.cjs");
+const { listenCatalog } = require("./terminal/catalogEvents.mjs");
 const { entry } = require("./boundary.cjs");
 
 // Small white till on teal, drawn at twice the Windows tray resolution.
@@ -33,6 +35,64 @@ function watch(win, controller) {
 		quitting = false,
 		resetting = false,
 		reopen = false;
+	let subscription,
+		serial = 0;
+	function detach() {
+		if (!subscription) return;
+		clearTimeout(subscription.expiry);
+		subscription.stop();
+		subscription = undefined;
+	}
+	async function subscribe() {
+		const ticket = ++serial;
+		if (!hasSession()) return detach();
+		const saved = await readSession();
+		if (ticket !== serial || quitting) return;
+		if (
+			!saved ||
+			!Number.isFinite(saved.expires) ||
+			saved.expires <= Date.now() ||
+			!saved.value
+		)
+			return detach();
+		if (
+			subscription?.saved.value === saved.value &&
+			subscription.saved.site === saved.site &&
+			subscription.saved.namespace === saved.namespace &&
+			subscription.saved.expires === saved.expires
+		)
+			return;
+		detach();
+		const origin = siteOrigin(saved.site);
+		const name = saved.namespace || new URL(origin).hostname;
+		if (!/^[a-z0-9_][a-z0-9_.-]*$/i.test(name))
+			throw Error("Invalid site namespace");
+		const { io } = require("./generated/socket.cjs");
+		const socket = io(origin + "/" + name, {
+			forceNew: true,
+			autoConnect: false,
+			transports: ["websocket"],
+			extraHeaders: { Origin: origin, Cookie: "sid=" + saved.value },
+			reconnectionDelayMax: 30000,
+			timeout: 12000,
+		});
+		function expire() {
+			const remaining = saved.expires - Date.now();
+			if (remaining <= 0) return detach();
+			subscription.expiry = setTimeout(
+				expire,
+				Math.min(remaining, 86400000),
+			);
+		}
+		const stop = listenCatalog(socket, () => {
+			if (quitting || !hasSession() || Date.now() >= saved.expires)
+				return detach();
+			if (!win.isDestroyed()) win.webContents.send("terminal:catalog");
+			void tick();
+		});
+		subscription = { saved, stop };
+		expire();
+	}
 	let failures = 0,
 		rerun = false;
 	const describe = (text) => tray?.setToolTip("POS Awesome · " + text);
@@ -89,6 +149,12 @@ function watch(win, controller) {
 	function wake() {
 		if (quitting) return;
 		if (!hasSession()) clearTimeout(timer);
+		void subscribe().catch((error) => {
+			console.warn(
+				"Realtime unavailable. Scheduled sync remains active.",
+				error.name,
+			);
+		});
 		if (!tray) {
 			try {
 				tray = new Tray(icon());
@@ -147,6 +213,7 @@ function watch(win, controller) {
 	}
 	function stop() {
 		quitting = true;
+		detach();
 		clearTimeout(timer);
 		controller.interruptBackground();
 		tray?.destroy();

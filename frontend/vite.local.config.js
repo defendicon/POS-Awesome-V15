@@ -23,6 +23,14 @@ export default defineConfig({
 			name: "local-asset-list",
 			async buildStart() {
 				await bundleCheckout({
+					absWorkingDir: root,
+					entryPoints: ["socket.io-client"],
+					bundle: true,
+					platform: "node",
+					format: "cjs",
+					outfile: root + "../desktop-pilot/generated/socket.cjs",
+				});
+				await bundleCheckout({
 					entryPoints: [root + "src/offline/terminal/checkout.ts"],
 					bundle: true,
 					platform: "neutral",

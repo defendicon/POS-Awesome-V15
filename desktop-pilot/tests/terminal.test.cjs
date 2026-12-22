@@ -951,3 +951,25 @@ test("catalog activation rejects stale locked publications and swaps the guard a
 		db.close();
 	}
 });
+
+test("catalog listener coalesces writes and catches up after reconnect without forwarding payloads", async () => {
+	const { listenCatalog } = require("../../frontend/src/offline/terminal/catalogEvents.mjs");
+	const { EventEmitter } = require("node:events");
+	const socket = new EventEmitter();
+	socket.connect = () => socket.emit("connect");
+	socket.disconnect = () => { socket.closed = true; };
+	const calls = [];
+	const stop = listenCatalog(socket, (...args) => calls.push(args), 5);
+	const wait = () => new Promise(resolve => setTimeout(resolve, 25));
+	await wait();
+	for (let i = 0; i < 50; i++) socket.emit("posa_catalog_changed", { item: i });
+	await wait();
+	socket.emit("connect");
+	await wait();
+	socket.emit("posa_catalog_changed");
+	stop();
+	await wait();
+	assert.equal(socket.closed, true);
+	assert.equal(socket.listenerCount("posa_catalog_changed"), 0);
+	assert.deepEqual(calls, [[], [], []]);
+});

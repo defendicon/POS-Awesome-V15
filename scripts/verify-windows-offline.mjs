@@ -48,6 +48,7 @@ export async function verifyOffline(signed) {
 		"worker",
 		"values",
 		"generated/checkout",
+		"generated/socket",
 	].map((n) => n + ".cjs");
 	const files = new Map(
 		[
@@ -74,6 +75,7 @@ export async function verifyOffline(signed) {
 		"controller",
 		"deviceShifts",
 		"offlineShifts",
+		"catalogEvents",
 		"grant",
 		"handover",
 		"prepare",

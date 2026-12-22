@@ -76,3 +76,9 @@ def _flush_stock_change_queue():
         "source_doctype": "Bin",
     }
     frappe.publish_realtime(STOCK_CHANGE_EVENT, payload)
+
+
+def notify_catalog(doc, method=None, *args, **kwargs):
+    """One content-free Desk notification per committed transaction."""
+    # Explicit room avoids routing background job events to a task room.
+    frappe.publish_realtime("posa_catalog_changed", {}, room="all", after_commit=True)

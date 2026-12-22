@@ -25,6 +25,7 @@ export interface TerminalHost {
 		action: TerminalAction,
 		data?: unknown,
 	): Promise<{ value?: unknown; error?: string }>;
+	onCatalogChange?(handler: () => void): () => void;
 	onProgress(
 		handler: (event: { resource: string; count: number }) => void,
 	): () => void;

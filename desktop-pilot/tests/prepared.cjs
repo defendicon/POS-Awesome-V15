@@ -62,7 +62,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 	const partition =
 		"persist:pos-erp-" + createHash("sha256").update(site).digest("hex");
 	let savedMarker = "";
-	for (const phase of process.env.POS_TRAY_START ? [0, 1] : [0, 1, 2, 3]) {
+	for (const phase of process.env.POS_REALTIME ? [0] : process.env.POS_TRAY_START ? [0, 1] : [0, 1, 2, 3]) {
 		const startup = phase === 1 && !!process.env.POS_TRAY_START;
 		const first = phase === 0;
 		const dedicated = !process.env.POS_LEGACY_SHIFT;
@@ -639,6 +639,15 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByText(/Changes synced · 0 rows downloaded/)
 					.waitFor();
+				if (process.env.POS_REALTIME) {
+					await app.evaluate(({ BrowserWindow }) => {
+						globalThis.newCatalog = true;
+						BrowserWindow.getAllWindows()[0].webContents.send("terminal:catalog");
+					});
+					await page.locator(".catalog").getByText("Updated soap", { exact: true }).waitFor();
+					await page.getByText(/Changes synced · 4 rows downloaded/).waitFor();
+					continue;
+				}
 			}
 			if (!first) {
 				await page.locator(".customer .dp__input").waitFor();

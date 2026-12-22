@@ -10,6 +10,20 @@ async function forget() {
 	await fs.rm(savedFile() + ".tmp", { force: true });
 }
 
+async function readSession() {
+	let saved;
+	try {
+		const bytes = await fs.readFile(savedFile());
+		saved = JSON.parse(
+			(await safeStorage.decryptStringAsync(bytes)).result,
+		);
+	} catch (error) {
+		if (error.code === "ENOENT") return null;
+		throw Error("Windows protected session unavailable. Sign in again.");
+	}
+	return saved;
+}
+
 async function login(parent, input, resumeUser, signal) {
 	const site = siteOrigin(input);
 	const id = createHash("sha256").update(site).digest("hex");
@@ -34,7 +48,7 @@ async function login(parent, input, resumeUser, signal) {
 				!["data:", "blob:"].includes(url.protocol),
 		});
 	});
-	const call = transport(site, (url, opts) =>
+	const request = transport(site, (url, opts) =>
 		partition.fetch(
 			url,
 			signal
@@ -42,6 +56,13 @@ async function login(parent, input, resumeUser, signal) {
 				: opts,
 		),
 	);
+	let namespace;
+	async function call(op, ...args) {
+		const response = await request(op, ...args);
+		if ((op === "opening" || op === "openShift") && response?.realtime_site)
+			namespace = response.realtime_site;
+		return response;
+	}
 	const previews = new Set();
 	async function official({ erp, printFormat, letterHead, invoice }) {
 		const url = new URL("/printview", site);
@@ -100,7 +121,13 @@ async function login(parent, input, resumeUser, signal) {
 			Date.now() + 30 * 86400000,
 		);
 		const cipher = await safeStorage.encryptStringAsync(
-			JSON.stringify({ site, user, expires, value: sid.value }),
+			JSON.stringify({
+				site,
+				user,
+				expires,
+				namespace,
+				value: sid.value,
+			}),
 		);
 		const file = savedFile();
 		await fs.writeFile(file + ".tmp", cipher);
@@ -109,18 +136,8 @@ async function login(parent, input, resumeUser, signal) {
 	const handle = { site, call, clear, official, remember };
 	try {
 		if (resumeUser) {
-			let saved;
-			try {
-				const bytes = await fs.readFile(savedFile());
-				saved = JSON.parse(
-					(await safeStorage.decryptStringAsync(bytes)).result,
-				);
-			} catch (error) {
-				if (error.code === "ENOENT") return null;
-				throw Error(
-					"Windows protected session unavailable. Sign in again.",
-				);
-			}
+			const saved = await readSession();
+			if (!saved) return null;
 			if (
 				saved.site !== site ||
 				saved.user !== resumeUser ||
@@ -209,6 +226,7 @@ async function login(parent, input, resumeUser, signal) {
 	}
 }
 module.exports = {
+	readSession,
 	login,
 	forget,
 	hasSession: () => require("node:fs").existsSync(savedFile()),

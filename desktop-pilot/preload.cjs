@@ -5,6 +5,12 @@ contextBridge.exposeInMainWorld("posPilot", {
 	terminal: {
 		request: (action, data) =>
 			ipcRenderer.invoke("terminal:request", action, data),
+		onCatalogChange: (handler) => {
+			const listener = () => handler();
+			ipcRenderer.on("terminal:catalog", listener);
+			return () =>
+				ipcRenderer.removeListener("terminal:catalog", listener);
+		},
 		onProgress: (handler) => {
 			const listener = (_event, message) => handler(message);
 			ipcRenderer.on("terminal:progress", listener);

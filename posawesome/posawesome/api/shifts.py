@@ -187,6 +187,8 @@ def get_opening_layout():
 
 
 def update_opening_shift_data(data, pos_profile):
+    if data.get("register"):
+        data["realtime_site"] = frappe.local.site
     data["pos_profile"] = checkout_profile(get_authorized_pos_profile(pos_profile))
     data["pos_profile"].apply_fieldlevel_read_permissions()
     if data["pos_profile"].get("posa_language"):

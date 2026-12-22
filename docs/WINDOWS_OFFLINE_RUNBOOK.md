@@ -1,10 +1,19 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.21.0
+## Release decision for 0.22.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Live catalog updates in 0.22.0
+
+1. Deploy this revision to the ERPNext site and run `bench --site <site> migrate`, `bench build --app posawesome` and `bench restart`. Check that Frappe realtime is running and the HTTPS reverse proxy accepts WebSocket upgrades at `/socket.io/`. Exit the previous tray process and install the matching Windows build in place.
+2. Sign in once with the original account and enable automatic sync. On sites served through a domain alias, prepare the assigned register again so the protected session records the Frappe site namespace. The connection stays on the configured HTTPS origin. An expired or forgotten session needs a new login.
+3. A committed Item, Customer, Item Price or stock document change sends a content-free signal. The host groups signals received within 650 milliseconds and requests a profile-scoped refresh using the existing change journal. Connection recovery also requests a refresh. The same flow works at the PIN screen and in the tray. The app keeps the last complete SQLite catalog until publication succeeds.
+4. Finish active sales, payment, drafts and queued uploads before checking changes. An active checkout keeps its original values. The ten-minute check remains a fallback for missed signals, direct database writes that skip document hooks, older sites and unavailable WebSockets. The signal does not guarantee instant visibility or reserve inventory.
+5. On a test site, record baseline values, then separately change the item name, customer name, selling price and warehouse stock. Verify each update without **Refresh now** in billing, then repeat while locked and in the tray. Disconnect after the refresh and verify the same records offline. Check that cancelled writes never appear. Reconnect during a test sale and verify its price, quantity, payments, stock and receipt.
+6. For the packaged desktop signal test in PowerShell, set `$env:POS_REALTIME=1`, run `node scripts/test-installed-pos.mjs reconnect`, then clear the variable. This test injects the host notification and exercises the catalog and UI against simulated ERPNext responses. Verify an actual site event separately.
 
 ## Windows sign-in and locked catalog refresh in 0.21.0
 
