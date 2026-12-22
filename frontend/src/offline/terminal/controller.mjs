@@ -1,3 +1,4 @@
+import { discoverShift, openDeviceShift } from "./deviceShifts.mjs";
 import { currentContext, prepare } from "./prepare.mjs";
 import { policy, nextAttempt } from "./access.mjs";
 import { openGrant, verifyGrant } from "./grant.mjs";
@@ -43,6 +44,7 @@ function summary(context) {
 		opening,
 		name: p.name,
 		independent: !!context.independent,
+		dedicated: !!context.register,
 		company: p.company,
 		warehouse: p.warehouse,
 		currency: p.currency,
@@ -104,7 +106,11 @@ export function terminal({
 			stillCurrent(ticket);
 			view(current);
 		};
-		const selected = await currentContext(source.site, source.call);
+		const selected = await currentContext(
+			source.site,
+			source.call,
+			meta.register,
+		);
 		check();
 		if (
 			selected.user !== meta.user ||
@@ -197,7 +203,11 @@ export function terminal({
 					throw Error("Invalid ERPNext session.");
 				view(current);
 			};
-			const expected = await currentContext(source.site, source.call);
+			const expected = await currentContext(
+				source.site,
+				source.call,
+				current.meta.register,
+			);
 			check();
 			if (
 				Object.keys(expected).some(
@@ -268,6 +278,8 @@ export function terminal({
 			refreshing = false;
 		}
 	}
+	let setup = null,
+		closePreview = null;
 	let session = null,
 		context = null,
 		access = null,
@@ -275,6 +287,7 @@ export function terminal({
 		revision = 0;
 	async function lock() {
 		revision++;
+		setup = closePreview = null;
 		preparedSession = null;
 		replay = null;
 		access = context = null;
@@ -496,7 +509,18 @@ export function terminal({
 					const user = await next.call("user");
 					let target;
 					try {
-						target = await currentContext(next.site, next.call);
+						const discovery = await discoverShift(
+							store,
+							next,
+							user,
+							() => stillCurrent(ticket),
+						);
+						if (discovery.setup) {
+							session = next;
+							setup = discovery.setup;
+							return { profiles: setup.profiles };
+						}
+						target = discovery.target;
 						if (target.user !== user)
 							throw Error(
 								"Invalid ERPNext session. Sign in again.",
@@ -563,7 +587,27 @@ export function terminal({
 				}
 			}
 			const ticket = revision;
-			if (action === "release") {
+			if (action === "openRegister") {
+				if (!setup || !session || access)
+					throw Error("Sign in before opening a register.");
+				context = await openDeviceShift(
+					store,
+					session,
+					setup,
+					data,
+					generate,
+					() => stillCurrent(ticket),
+				);
+				setup = null;
+				return {
+					...summary(context),
+					mode: "arming",
+					register: context.register,
+					pending: 0,
+					drafts: 0,
+				};
+			}
+			if (action === "release" || action === "previewClose") {
 				if (!session || refreshing || delivering || resuming)
 					throw Error("Sign in and wait for sync to finish.");
 				let target = context;
@@ -584,7 +628,66 @@ export function terminal({
 				}
 				if (!target)
 					throw Error("Sign in before finishing this register.");
+				let reconciliation;
+				if (target.register) {
+					if (action === "previewClose") {
+						const inv = await store.inventory();
+						const key = inv.assignment;
+						if (
+							inv.pending ||
+							inv.drafts ||
+							key?.marker !== target.register ||
+							key.scope !== scopeOf(target)
+						)
+							throw Error(
+								"Check the register. Sync sales, clear carts and close local cashier shifts first.",
+							);
+						const owner = await ownerStatus(session.call, key);
+						stillCurrent(ticket);
+						if (
+							owner.state !== "Native" ||
+							owner.opening !== target.opening ||
+							owner.marker !== key.marker
+						)
+							throw Error("Invalid register status.");
+						const result = await session.call(
+							"previewClose",
+							{ opening: target.opening, terminal: key.terminal },
+							owner.csrf_token,
+						);
+						stillCurrent(ticket);
+						if (
+							result?.opening !== target.opening ||
+							!Array.isArray(result.rows)
+						)
+							throw Error("Invalid closing summary.");
+						closePreview = {
+							...result,
+							marker: key.marker,
+							revision: inv.revision,
+						};
+						return result;
+					}
+					if (
+						closePreview?.marker !== target.register ||
+						closePreview.revision !==
+							(await store.inventory()).revision ||
+						!Array.isArray(data?.counts) ||
+						data.counts.length !== closePreview.rows.length ||
+						data.counts.some((n) => !Number.isFinite(n) || n < 0)
+					)
+						throw Error(
+							"Check the closing counts and refresh the shift summary.",
+						);
+					reconciliation = {
+						rows: closePreview.rows,
+						invoices: closePreview.invoices,
+						counts: data.counts,
+					};
+				} else if (action === "previewClose")
+					throw Error("Invalid register type.");
 				const backup = await transfer({
+					reconciliation,
 					store,
 					context: target,
 					call: session.call,
@@ -605,7 +708,11 @@ export function terminal({
 				const expected = context,
 					source = session;
 				const id = generate();
-				const confirm = await currentContext(source.site, source.call);
+				const confirm = await currentContext(
+					source.site,
+					source.call,
+					expected.register,
+				);
 				if (JSON.stringify(expected) !== JSON.stringify(confirm))
 					throw Error("Your opening changed. Sign in again.");
 				await store.begin(id);

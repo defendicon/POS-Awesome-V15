@@ -7,6 +7,8 @@ export type TerminalAction =
 	| "lookup"
 	| "official"
 	| "checkout"
+	| "openRegister"
+	| "previewClose"
 	| "release"
 	| "login"
 	| "status"
@@ -26,7 +28,14 @@ export interface TerminalHost {
 		handler: (event: { resource: string; count: number }) => void,
 	): () => void;
 }
+export interface RegisterProfile {
+	name: string;
+	company: string;
+	currency: string;
+	modes: string[];
+}
 export interface TerminalSummary {
+	dedicated?: boolean;
 	site: string;
 	mode?: string;
 	independent?: boolean;

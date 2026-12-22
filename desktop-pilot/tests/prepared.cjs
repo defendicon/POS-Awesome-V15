@@ -64,6 +64,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 	let savedMarker = "";
 	for (const phase of [0, 1, 2, 3]) {
 		const first = phase === 0;
+		const dedicated = !process.env.POS_LEGACY_SHIFT;
 		const app = await _electron.launch({
 			executablePath,
 			args: [
@@ -79,7 +80,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			await page.getByText("Terminal setup").waitFor();
 			if (first || phase === 3) {
 				await app.evaluate(
-					({ session, app }, { partition, access, savedMarker }) => {
+					({ session, app }, { partition, access, savedMarker, dedicated }) => {
 						globalThis.testMarker = savedMarker;
 						const ses = session.fromPartition(partition, {
 							cache: false,
@@ -261,6 +262,27 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 									},
 								);
 							let method = url.pathname.split(".").at(-1);
+							if (dedicated && method === "check_opening_shift") {
+								if (url.searchParams.get("native") !== "1") throw Error("Web opening requested");
+								if (!globalThis.testMarker) return Response.json({message:{
+									profiles:[{name:"Shop",company:"Store",currency:"PKR",modes:["Cash"]}],csrf_token:"fixture"
+								}});
+								if (url.searchParams.get("register") !== globalThis.testMarker)
+									throw Error("Wrong device register");
+								return Response.json({message:{...data.check_opening_shift,register:globalThis.testMarker}});
+							}
+							if (dedicated && method === "open_shift") {
+								const args=await request.json();
+								if (args.balances.Cash !== 10 || !args.terminal || !args.device ||
+									args.pos_profile !== "Shop" || request.method !== "POST") throw Error("Invalid opening");
+								globalThis.testMarker=args.marker;
+								return Response.json({message:{...data.check_opening_shift,register:args.marker}});
+							}
+							if (dedicated && method === "preview_close") {
+								const args=await request.json();
+								if (args.opening !== "S1" || !args.terminal) throw Error("Invalid closing");
+								return Response.json({message:{opening:"S1",invoices:1,rows:[{mode:"Cash",currency:"PKR",expected:133.45}]}});
+							}
 							data.checkpoint = {
 								epoch: "abc",
 								batch: 0,
@@ -312,6 +334,8 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										!req.report.device || req.terminal === req.marker)
 								)
 									throw Error("Independent registration expected");
+								if (dedicated && req.action === "finish" && (req.report.counts[0] !== 133 || req.report.rows[0].expected !== 133.45))
+									throw Error("Missing closing counts");
 								if (req.action === "finish") globalThis.finishedRegister = req.marker;
 								globalThis.testMarker = req.marker;
 								return Response.json({
@@ -443,7 +467,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							});
 						});
 					},
-					{ partition, access: await provision(), savedMarker },
+					{ partition, access: await provision(), savedMarker, dedicated },
 				);
 			}
 			if (first) {
@@ -458,7 +482,11 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					"undefined",
 				);
 				await auth.getByText("Fixture login").click({ timeout: 5000 });
-				await page.getByText(/Independent register/).waitFor();
+				if (dedicated) {
+					await page.getByLabel("Cash", {exact:true}).fill("10");
+					await page.getByRole("button",{name:"Open device shift"}).click();
+					await page.getByText(/Independent device shift/).waitFor();
+				} else await page.getByText(/Independent register/).waitFor();
 				await page
 					.getByRole("button", { name: "Prepare this profile" })
 					.click();
@@ -534,10 +562,10 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			await page.getByText("Stock 1").click();
 			await page.getByRole("cell", { name: "17", exact: true }).waitFor();
 			if (phase === 1) {
-				await page.getByText("Open Shift", { exact: true }).click();
+				await page.getByText(dedicated ? "Open cashier shift" : "Open Shift", { exact: true }).click();
 				await page.locator(".shift-sheet input").first().fill("10");
 				await page.getByText("Confirm opening").click();
-				await page.getByText("Close Shift", { exact: true }).waitFor();
+				await page.getByText(dedicated ? "Close cashier shift" : "Close Shift", { exact: true }).waitFor();
 				await page.getByLabel("Invoice item search").fill("321");
 				await page
 					.locator(".catalog")
@@ -736,7 +764,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByText("PKR 76.55", { exact: true }).waitFor();
 				await page.getByText("Save pending invoice").click();
 				await page.getByText(/Saved locally/).waitFor();
-				await page.getByText("Close Shift", { exact: true }).click();
+				await page.getByText(dedicated ? "Close cashier shift" : "Close Shift", { exact: true }).click();
 				await page.locator(".shift-sheet input").first().fill("133");
 				await page.getByText("Confirm closing").click();
 				await page.getByText(/Shift closed/).waitFor();
@@ -780,13 +808,21 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					.getByText(/Changes synced · 0 rows downloaded/)
 					.waitFor();
 				await page.getByText("Menu", { exact: true }).click();
-				await page.getByText("Finish register", { exact: true }).click();
-				if (process.env.POS_FINISH_FROM_MENU) {
+				if (dedicated) {
+					await page.getByRole("button",{name:"Close device shift"}).click();
+					await page.getByText("Expected 133.45").waitFor();
+					await page.getByLabel("Counted Cash PKR").fill("133");
+					await page.getByText("Submit closing and lock").click();
+					await page.getByLabel("Cashier PIN").waitFor();
+					assert.equal(await app.evaluate(() => globalThis.finishedRegister),savedMarker);
+				} else if (process.env.POS_FINISH_FROM_MENU) {
+					await page.getByText("Finish register", { exact: true }).click();
 					await page.getByText("Confirm finish and lock").click();
 					await page.getByLabel("Cashier PIN").waitFor();
 					assert.equal(fs.existsSync(path.join(dir, "pos-session.bin")), false);
 					assert.equal(await app.evaluate(() => globalThis.finishedRegister), savedMarker);
 				} else {
+					await page.getByText("Finish register", { exact: true }).click();
 					await page.getByText("Keep selling").click();
 					await page.getByText("Forget ERPNext sign-in and lock").click();
 					await page.getByLabel("Cashier PIN").waitFor();

@@ -17,19 +17,19 @@ class POSOpeningShift(StatusUpdater):
         self.set_status()
 
     def validate_unique_open_shift(self):
-        """Reject creating a second open shift for the same user + POS Profile.
-
-        Note: this is a best-effort guard at validate time. A truly
-        race-proof solution would also need a DB-level partial unique
-        constraint on (user, pos_profile, status='Open'); recommended as a
-        follow-up.
-        """
+        # Empty scope preserves the existing web and pre-upgrade openings.
+        register = self.get("posa_register_session")
+        if register and self.is_new() and getattr(frappe.flags, "opening_register", None) != register:
+            frappe.throw(_("Device openings must be created by the register."), frappe.PermissionError)
+        if not self.is_new() and self.has_value_changed("posa_register_session"):
+            frappe.throw(_("The register cannot be changed."), frappe.PermissionError)
         existing = frappe.db.get_value(
             "POS Opening Shift",
             {
                 "user": self.user,
                 "pos_profile": self.pos_profile,
                 "status": "Open",
+                "posa_register_session": register or ["is", "not set"],
                 "docstatus": 1,
                 "name": ["!=", self.name],
             },

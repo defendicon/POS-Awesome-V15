@@ -40,6 +40,8 @@ function attachTerminal(win) {
 				![
 					"login",
 					"release",
+					"openRegister",
+					"previewClose",
 					"status",
 					"lock",
 					"prepare",

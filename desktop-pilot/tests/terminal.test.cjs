@@ -586,3 +586,44 @@ test("stale journal, migration and incomplete patch cannot advance a local curso
 		/Incomplete/,
 	);
 });
+
+test("a mobile host retries a lost opening and a lost closing without reassigning sales", async () => {
+	const { discoverShift, openDeviceShift } = require("../../frontend/src/offline/terminal/deviceShifts.mjs");
+	const inv = { revision: 0, pending: 0, drafts: 0 };
+	const store = {
+		inventory: () => inv,
+		mark: (rev, assignment) => {
+			assert.equal(rev, inv.revision++);
+			inv.assignment = assignment;
+		},
+	};
+	const profiles = [{ name: "Main", company: "A", modes: ["Cash"] }];
+	const check = () => {};
+	let created, finished;
+	const source = { site: "https://example.test", call: (op, args) => {
+		if (op === "openShift") {
+			assert.equal(inv.assignment.marker, args.marker);
+			created = args.marker;
+			throw Error("lost response");
+		}
+		assert.equal(args.native, 1);
+		if (created) assert.equal(args.register, created);
+		return created && !finished ? { ...opening, register: created, device_registers: true }
+			: { profiles, csrf_token: "csrf", finished };
+	}};
+	const {setup} = await discoverShift(store, source, user, check);
+	await assert.rejects(openDeviceShift(store, source, setup, {profile:"Main", balances:{Cash:10}},
+		()=>crypto.randomUUID(),check), /lost response/);
+	await assert.rejects(discoverShift(store, source, "wrong", check), /original/);
+	const {target} = await discoverShift(store, source, user, check);
+	assert.equal(target.opening, "Open1");
+	assert.equal(inv.assignment.state, "arming");
+	inv.assignment.state = "releasing";
+	inv.pending = 1;
+	finished = created;
+	await assert.rejects(discoverShift(store, source, user, check), /original/);
+	inv.pending = 0;
+	await discoverShift(store, source, user, check);
+	assert.equal(inv.assignment.state, "web");
+	assert.equal(inv.assignment.terminal, "");
+});

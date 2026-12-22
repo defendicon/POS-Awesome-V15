@@ -866,6 +866,7 @@ def _resolve_current_invoice_opening_shift(profile_doc, opening_shift=None):
                 "pos_profile": profile_name,
                 "company": company,
                 "user": session_user,
+                "posa_register_session": ["is", "not set"],
                 "docstatus": 1,
                 "status": "Open",
                 "pos_closing_shift": ["is", "not set"],
@@ -916,6 +917,8 @@ def trusted_invoice_shift_reassignment(invoice, data, source):
         and not _doc_value(original_shift, "pos_closing_shift")
         and str(_doc_value(original_shift, "user") or "").strip() == session_user
     )
+    if not original_is_current and original_shift and _doc_value(original_shift, "posa_register_session"):
+        _permission_denied(_("Reconcile this invoice on its original device shift."))
     selected_shift = (
         original_shift
         if original_is_current

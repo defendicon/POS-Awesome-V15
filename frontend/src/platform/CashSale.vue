@@ -13,6 +13,7 @@ import { resolveCounterGridPaymentShortcut } from "../posapp/utils/counterGridPa
 import CustomerSearch from "./CustomerSearch.vue";
 import PosCatalog from "./PosCatalog.vue";
 import CartItemRow from "../posapp/components/pos/invoice/CartItemRow.vue";
+import RegisterClosing from "./RegisterClosing.vue";
 import RegisterDashboard from "./RegisterDashboard.vue";
 import type { TerminalHost, Prepared } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; info?: Prepared; currency?: string }>();
@@ -66,7 +67,15 @@ function suggestions(index: number) {
 	);
 }
 function paymentKey(event: KeyboardEvent) {
-	if (dashboard.value || busy.value || receipt.value || event.isComposing || shiftPanel.value) return;
+	if (
+		closingDevice.value ||
+		dashboard.value ||
+		busy.value ||
+		receipt.value ||
+		event.isComposing ||
+		shiftPanel.value
+	)
+		return;
 	if (event.key === "Escape" && payment.value) {
 		editCart();
 		return;
@@ -221,6 +230,7 @@ async function refreshCatalog(force = false) {
 		return;
 	if (!force && Date.now() < nextRefresh) return;
 	if (
+		closingDevice.value ||
 		payment.value ||
 		state.value.lines.length ||
 		state.value.drafts?.length ||
@@ -307,6 +317,7 @@ async function restoreSession() {
 	}
 }
 const finishing = ref(false);
+const closingDevice = ref(false);
 async function finishRegister() {
 	if (busy.value || !state.value?.register) return;
 	busy.value = true;
@@ -349,7 +360,7 @@ async function connect() {
 	}
 }
 async function sync(resume = false, id?: string) {
-	if (!online.value || !connected.value || sending.value || busy.value || closed) return;
+	if (!online.value || !connected.value || sending.value || busy.value || closed || closingDevice.value) return;
 	if (
 		!id &&
 		!state.value?.shift?.pending &&
@@ -730,7 +741,15 @@ onUnmounted(() => {
 					@click="toggleShift"
 				>
 					<v-icon icon="mdi-cash-register" />
-					{{ state.shift.id ? "Close Shift" : "Open Shift" }}
+					{{
+						info.dedicated
+							? state.shift.id
+								? "Close cashier shift"
+								: "Open cashier shift"
+							: state.shift.id
+								? "Close Shift"
+								: "Open Shift"
+					}}
 					<span v-if="state.shift.pending">· {{ state.shift.pending }} pending</span>
 				</button>
 				<button @click="emit('lock')"><v-icon icon="mdi-lock-outline" /> Lock terminal</button>
@@ -740,7 +759,16 @@ onUnmounted(() => {
 						<template v-if="state?.register">
 							<span>Register {{ state.register.slice(0, 8) }}</span>
 							<button
-								v-if="!finishing"
+								v-if="info.dedicated"
+								:disabled="
+									!online || !connected || payment || busy || sending || fetching
+								"
+								@click="closingDevice = true"
+							>
+								Close device shift
+							</button>
+							<button
+								v-else-if="!finishing"
 								:disabled="!online || !connected || payment || busy"
 								@click="finishing = true"
 							>
@@ -783,6 +811,13 @@ onUnmounted(() => {
 					</div>
 				</details>
 			</header>
+			<RegisterClosing
+				v-if="closingDevice && state?.register"
+				:host="host"
+				:register="state.register"
+				@cancel="closingDevice = false"
+				@closed="emit('lock')"
+			/>
 			<div v-if="info?.stale" role="alert">
 				Cached data is stale. Refresh online before relying on these values.
 			</div>

@@ -29,7 +29,7 @@ class TestCutover(unittest.TestCase):
     def test_cashier_count_checks_owner_and_deduplicates_after_lost_response(self):
         from unittest.mock import Mock
         shift = types.SimpleNamespace(name="O", user="t", pos_profile="P")
-        self.api._context = lambda: shift
+        self.api._context = lambda *_: shift
         self.api._read = lambda *_: types.SimpleNamespace(
             state="Native", terminal_user="t", pos_profile="P", terminal=self.api._device_id(self.key))
         self.frappe.get_cached_doc = lambda *_: types.SimpleNamespace(
@@ -78,7 +78,7 @@ class TestCutover(unittest.TestCase):
         shift = types.SimpleNamespace(name="OPEN", pos_profile="Shop", company="Co")
         get = Mock(return_value={"changes": []})
         modules = {"frappe": self.frappe, package+"terminal_cutover": self.api,
-                   package+"shifts": types.SimpleNamespace(_open_vouchers=lambda user: [shift]),
+                   package+"shifts": types.SimpleNamespace(_open_vouchers=lambda user, opening: [shift]),
                    package+"pos_access": types.SimpleNamespace(get_authenticated_pos_user=lambda: "t",
                        get_authorized_pos_profile=lambda *a, **kw: {"selling_price_list":"Retail","customer":"C"})}
         for module, method in (("items","sync_items"), ("customers","sync_customers"),
@@ -100,7 +100,7 @@ class TestCutover(unittest.TestCase):
 
     def test_live_lookup_checks_assignment_profile_and_public_fields(self):
         from unittest.mock import Mock
-        self.api._context = lambda: types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co")
+        self.api._context = lambda *_: types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co")
         self.api._read = lambda *_: types.SimpleNamespace(
             state="Native", terminal_user="t", pos_profile="P", terminal=self.api._device_id(self.key))
         profile = dict(warehouse="WH", selling_price_list="Retail", customer_groups=[{"customer_group": "A"}])
@@ -154,7 +154,7 @@ class TestCutover(unittest.TestCase):
 
         shift = Row(name="OPEN", user="t", pos_profile="Shop", status="Open", docstatus=1)
         row = Row()
-        self.api._context = lambda: shift
+        self.api._context = lambda *_: shift
         self.api._read = lambda *_: row or None
         self.frappe.db.get_value = lambda table, *_args, **_kw: shift if table == "POS Opening Shift" else 0
         self.frappe.db.set_value = lambda table, opening, fields: row.update(fields)
@@ -236,13 +236,13 @@ class TestCutover(unittest.TestCase):
             __getattr__ = dict.get
 
         shift = Row(name="S", user="t", pos_profile="P", status="Open", docstatus=1)
-        self.api._context = lambda: shift
+        self.api._context = lambda *_: shift
         self.api._read = lambda *_: None
         devices = {}
 
         def get_value(table, filters, fields, **kwargs):
             if table == "POS Opening Shift":
-                return shift
+                return shift.get(fields) if isinstance(fields, str) else shift
             if isinstance(filters, str):
                 return devices.get(filters)
             row = next((d for d in devices.values() if all(d[k] == v for k, v in filters.items())), None)

@@ -42,7 +42,7 @@ export function ownerStatus(call, assignment) {
 }
 
 async function deviceRegister(
-	{ store, context, call, activate, check, generate, now },
+	{ store, context, call, activate, check, generate, now, reconciliation },
 	inventory,
 ) {
 	const { assignment: old, revision, pending, drafts } = inventory;
@@ -79,6 +79,9 @@ async function deviceRegister(
 	const assignment = {
 		scope,
 		independent: true,
+		...(context.register
+			? { dedicated: true, site: context.site, user: context.user }
+			: {}),
 		device: old?.device || generate(),
 		terminal: resume ? old.terminal : generate(),
 		marker: resume ? old.marker : generate(),
@@ -96,7 +99,7 @@ async function deviceRegister(
 			opening: context.opening,
 			terminal: assignment.terminal,
 			marker: assignment.marker,
-			report: { device: assignment.device },
+			report: { device: assignment.device, ...reconciliation },
 		},
 		remote.csrf_token,
 	);
@@ -121,6 +124,7 @@ export async function transfer({
 	call,
 	activate,
 	direct = false,
+	reconciliation,
 	check,
 	generate,
 	now,
@@ -134,7 +138,16 @@ export async function transfer({
 		fail("This server must support device registers.");
 	if (context.independent && (activate || inventory.assignment?.independent))
 		return deviceRegister(
-			{ store, context, call, activate, check, generate, now },
+			{
+				store,
+				context,
+				call,
+				activate,
+				check,
+				generate,
+				now,
+				reconciliation,
+			},
 			inventory,
 		);
 	const { assignment: old, revision, pending, drafts } = inventory;

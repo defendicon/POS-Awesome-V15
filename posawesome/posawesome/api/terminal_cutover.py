@@ -30,7 +30,15 @@ def _read(opening, lock=False):
                                as_dict=True, for_update=lock)
 
 
-def _context():
+def _context(opening=None):
+    if opening:
+        from posawesome.posawesome.api.pos_access import get_authenticated_pos_user, get_authorized_pos_profile
+        require(isinstance(opening, str))
+        shift = frappe.get_doc("POS Opening Shift", opening)
+        require(shift.user == get_authenticated_pos_user() and shift.status == "Open"
+                and shift.docstatus == 1 and not shift.pos_closing_shift)
+        get_authorized_pos_profile(shift.pos_profile, company=shift.company)
+        return shift
     from posawesome.posawesome.api.shifts import check_opening_shift
 
     shift = (check_opening_shift() or {}).get("pos_opening_shift")
@@ -47,10 +55,10 @@ def _summary(shift, row):
 def status(register=None):
     from frappe.sessions import get_csrf_token
 
-    shift = _context()
+    device = _register(register) if register else None
+    shift = _context(device.opening if device else None)
     row = _read(shift.name)
     if register:
-        device = _register(register)
         if device and device.opening == shift.name and device.terminal_user == shift.user and device.pos_profile == shift.pos_profile:
             result = _summary(shift, row)
             result.update(marker=register, state="Native" if device.state == "Active" else device.state)
@@ -111,6 +119,9 @@ def _change_register(shift, row, action, terminal, marker, report):
     if action == "finish":
         require(device and device.state in ("Active", "Finished"))
         if device.state == "Active":
+            if getattr(shift, "posa_register_session", None):
+                from posawesome.posawesome.api.device_shifts import close_device_shift
+                close_device_shift(shift, marker, report)
             frappe.db.set_value(REGISTERS, marker, "state", "Finished")
         return {**_summary(shift, row), "state": "Web", "marker": marker}
     device_id = report.get("device") if isinstance(report, dict) else None
@@ -173,7 +184,7 @@ def transition(previous, action, terminal, report):
 
 @frappe.whitelist(methods=["POST"])
 def change(action, opening, marker="", terminal="", report=None):
-    shift = _context()
+    shift = _context(opening)
     require(shift.name == opening)
     row = _read(opening, True)
     # The shift could have closed while this request was waiting for the row lock.
@@ -183,6 +194,9 @@ def change(action, opening, marker="", terminal="", report=None):
             and current.user == shift.user and current.pos_profile == shift.pos_profile)
     if row:
         require(row.terminal_user == shift.user and row.pos_profile == shift.pos_profile)
+    dedicated = getattr(shift, "posa_register_session", None)
+    if dedicated:
+        require(action in ("register", "finish") and marker == dedicated)
     if action in ("register", "finish"):
         return _change_register(shift, row, action, terminal, marker,
                                 json.loads(report) if isinstance(report, str) else report)
@@ -235,6 +249,7 @@ def check_writer(doc):
         label = marker or "Windows (legacy)"
     else:
         require(not row or row.state == "Web")
+        require(not frappe.db.get_value("POS Opening Shift", opening, "posa_register_session", for_update=True))
         # Web labels are informational only. They cannot claim an authenticated native register.
         label = doc.get("posa_device_register")
         label = label if isinstance(label, str) and re.fullmatch(
@@ -251,9 +266,17 @@ def require_web_opening(doc, method=None):
         row = _read(opening, True)
         require(not row or row.state == "Web")
         active = _active(opening, True)
-        if active:
+        if active and getattr(frappe.flags, "closing_register", None) != active:
             frappe.throw(f"Finish register {active} after syncing sales and closing its local shift. "
                          "For a lost device, ask a System Manager to review POS Device Register.")
+        # Never let a stale closing dialog attach another register's invoices.
+        transactions = doc.get("pos_transactions") or []
+        for kind, field in (("Sales Invoice", "sales_invoice"), ("POS Invoice", "pos_invoice")):
+            names = {r.get(field) for r in transactions if r.get(field)}
+            if names:
+                matched = frappe.get_all(kind, filters={"name": ["in", list(names)],
+                    "posa_pos_opening_shift": opening, "docstatus": 1}, pluck="name", limit_page_length=0)
+                require(set(matched) == names)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -262,7 +285,7 @@ def shift_report(opening, terminal, report):
     import math
     from posawesome.posawesome.api.offline_cashier import validate_offline_cashier
 
-    shift = _context()
+    shift = _context(opening)
     require(shift.name == opening and isinstance(report, dict))
     assignment = _read(opening, True)
     marker = _writer(opening, shift.user, shift.pos_profile, terminal, assignment)
@@ -317,7 +340,7 @@ def lookup(opening, terminal, resource, query):
     """Read-only live catalog preview. Checkout always uses a complete scoped snapshot."""
     from posawesome.posawesome.api.pos_access import get_authorized_pos_profile
 
-    shift = _context()
+    shift = _context(opening)
     require(shift.name == opening and resource in ("items", "customers"))
     require(isinstance(query, str) and 1 <= len(query.strip()) <= 140)
     _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))

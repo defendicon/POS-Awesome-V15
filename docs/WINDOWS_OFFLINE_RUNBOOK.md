@@ -1,12 +1,22 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.17.0
+## Release decision for 0.18.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep the official ERPNext opening and closing, accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
 
-## Independent registers in 0.17.0
+## Separate ERPNext shifts in 0.18.0
+
+- Back up the site and the complete app data directory. Deploy the matching revision, run `bench --site <site> migrate`, `bench build --app posawesome`, and `bench restart`. Confirm **Device Register Session** exists on POS Opening Shift. Upgrade the app in place.
+- Finish any existing shared 0.17 register using the original device, including pending invoices, drafts and local counts. These sessions retain their original opening and closing rules. Never move an unresolved sale to a different shift. An old exclusive assignment still needs the original operator or the documented recovery procedure.
+- On the upgraded server, sign in on a clean Windows register. Select an authorized POS Profile, enter the opening float per method in company currency, click **Open device shift**, then **Prepare this profile**. No web opening is required. Signing in again discovers the existing opening by register ID. A profile without offline PIN access must be configured before billing.
+- Record cashier shifts and counts locally as before. These are sub-shifts within the device opening. Avoid counting the same float twice. The official closing uses the device opening float and ERPNext payment records. Finish cashier shifts, sync each cashier and clear drafts on this device only.
+- When online use **Menu → Close device shift** or the setup screen for this register. Review the server invoice count and expected balances. Enter actual counts in the displayed tender currencies and select **Submit closing and lock**. Refresh the summary if totals changed. If the response is lost, sign in on the same installation to reconcile before retrying. Official openings and closings require connectivity on the register performing them.
+- Test with a web opening and two separate Windows installations on the same account and profile. Check all three opening names differ. Disconnect A and record a sale. Close and reopen web and B. Confirm their closings exclude A. Reconnect A, verify the sale submits once under A's original opening and reconcile A. Check both invoice modes, change, returns, non-cash tenders, shift totals and printouts. Repeat interrupted opening and closing responses. Browser tabs still use the existing web shift rules.
+- Lost device registration retirement is a recovery action. Reconcile any offline records before manually closing an orphaned opening. Never use retirement as routine closing.
+
+## Legacy shared registers in 0.17.0
 
 1. Back up the site and each device. Deploy the matching server and web revision, run `bench --site <site> migrate`, `bench build --app posawesome` and `bench restart`. Check **POS Device Register** and the **POS Register** field on Sales Invoice and POS Invoice. Reload web assets. Keep the existing POS Profile and one open ERPNext shift for that user.
 2. Install the new Windows build with the same Windows account. Sign in, check **Independent register** and select **Prepare this profile**. Enter the offline cashier PIN. A legacy exclusive assignment must first be upgraded on its original PC. Cancel an old Ready reservation via Safe Refresh. Older servers still use the exclusive workflow below.
@@ -41,7 +51,7 @@ bench restart
 bench --site SITE execute posawesome.posawesome.api.offline_sync.terminal_journal.installed
 ```
 
-Check that the last command returns true. Install Windows 0.17.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
+Check that the last command returns true. Install Windows 0.18.0 and run **Refresh now** twice while signed in with an empty cart and no pending work. Inspect the server requests. An idle second refresh should call checkpoint with no catalog page requests. Change one Bin quantity via a stock transaction, change a selling price and a rule target, then disable a customer. Verify the next refresh calls changes and compare the affected records with ERPNext. Test a rollback, a renamed item, a deleted price, concurrent writes, a group filter change and a disconnected refresh. Check actual query times and ERP write latency before rollout.
 
 The site-local `posa_terminal_changes` table holds keys and dependencies, including customer identifiers. Protect it like other site data. Triggers run in the source transaction, including direct Bin updates. An hourly scheduler job drains pending events when tills are idle. Monitor scheduler health and disk space. A missing journal table with triggers still active can block ERP writes. Always remove triggers before dropping the table. Truncation, backup restores and changes outside tracked tables can bypass tracking. After a restore or bulk table replacement, recreate the journal with uninstall then install and refresh each till.
 

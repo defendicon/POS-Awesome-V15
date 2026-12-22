@@ -64,6 +64,10 @@ def get_opening_dialog_data():
 
 @frappe.whitelist()
 def create_opening_voucher(pos_profile, company, balance_details):
+    return _create_opening(pos_profile, company, balance_details)
+
+
+def _create_opening(pos_profile, company, balance_details, register=None):
     profile = get_authorized_pos_profile(pos_profile, company=company)
     user = get_authenticated_pos_user()
     balance_details = json.loads(balance_details) if isinstance(balance_details, str) else balance_details
@@ -91,6 +95,7 @@ def create_opening_voucher(pos_profile, company, balance_details):
         {
             "user": user,
             "pos_profile": profile.get("name"),
+            "posa_register_session": register or ["is", "not set"],
             "pos_closing_shift": ["is", "not set"],
             "docstatus": 1,
             "status": "Open",
@@ -102,6 +107,7 @@ def create_opening_voucher(pos_profile, company, balance_details):
     new_pos_opening = frappe.get_doc(
         {
             "doctype": "POS Opening Shift",
+            "posa_register_session": register,
             "period_start_date": frappe.utils.get_datetime(),
             "posting_date": frappe.utils.getdate(),
             "user": user,
@@ -111,7 +117,12 @@ def create_opening_voucher(pos_profile, company, balance_details):
         }
     )
     new_pos_opening.set("balance_details", balance_details)
-    new_pos_opening.insert(ignore_permissions=True)
+    previous = getattr(frappe.flags, "opening_register", None)
+    try:
+        frappe.flags.opening_register = register
+        new_pos_opening.insert(ignore_permissions=True)
+    finally:
+        frappe.flags.opening_register = previous
 
     data = {}
     data["pos_opening_shift"] = new_pos_opening.as_dict()
@@ -120,11 +131,14 @@ def create_opening_voucher(pos_profile, company, balance_details):
 
 
 @frappe.whitelist()
-def check_opening_shift(user=None):
+def check_opening_shift(user=None, native=None, register=None):
     authenticated_user = get_authenticated_pos_user()
     if user and user != authenticated_user:
         frappe.throw(_("You can only access your own POS opening shift."), frappe.PermissionError)
 
+    if cint(native):
+        from posawesome.posawesome.api.device_shifts import native_context
+        return native_context(authenticated_user, register)
     open_vouchers = _open_vouchers(authenticated_user)
     data = ""
     if len(open_vouchers) > 0:
@@ -135,11 +149,12 @@ def check_opening_shift(user=None):
     return data
 
 
-def _open_vouchers(authenticated_user):
+def _open_vouchers(authenticated_user, opening=None):
     return frappe.db.get_all(
         "POS Opening Shift",
         filters={
             "user": authenticated_user,
+            **({"name": opening} if opening else {"posa_register_session": ["is", "not set"]}),
             "pos_closing_shift": ["is", "not set"],
             "docstatus": 1,
             "status": "Open",

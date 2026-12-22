@@ -99,6 +99,7 @@ export function openingContext(site, user, response) {
 		site,
 		user,
 		opening: shift.name,
+		...(response.register ? { register: response.register } : {}),
 		...(response.device_registers === true ? { independent: true } : {}),
 		profile: selected,
 		companyCurrency: response.company?.default_currency || profile.currency,
@@ -106,9 +107,15 @@ export function openingContext(site, user, response) {
 			Number(response.stock_settings?.allow_negative_stock) === 1,
 	};
 }
-export async function currentContext(site, call) {
+export async function currentContext(site, call, register) {
 	const user = await call("user");
-	return openingContext(site, user, await call("opening"));
+	const response = await call(
+		"opening",
+		register ? { native: 1, register } : {},
+	);
+	if (register && response?.register !== register)
+		throw Error("Profile, user or shift changed.");
+	return openingContext(site, user, response);
 }
 function verify(resource, change, p) {
 	const row = change?.data;
@@ -251,7 +258,10 @@ export async function prepare(
 		const version = result.bootstrap?.checkout?.terminal_version;
 		if (resource !== "bootstrap" && version >= 13) {
 			if (!csrf) {
-				const owner = await call("handover");
+				const owner = await call(
+					"handover",
+					context.register ? { register: context.register } : {},
+				);
 				requireData(
 					owner?.opening === context.opening &&
 						owner.user === context.user &&
@@ -478,7 +488,7 @@ export async function prepare(
 		)
 			? state.active_cashier
 			: null;
-	const current = await currentContext(context.site, call);
+	const current = await currentContext(context.site, call, context.register);
 	requireData(
 		JSON.stringify(current) === JSON.stringify(context),
 		"User, POS Profile or opening shift changed. Sign in again.",

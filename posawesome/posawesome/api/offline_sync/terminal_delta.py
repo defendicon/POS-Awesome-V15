@@ -28,7 +28,8 @@ def authorized(opening, params):
     from posawesome.posawesome.api.terminal_cutover import require
     from posawesome.posawesome.api.shifts import _open_vouchers
     from posawesome.posawesome.api.pos_access import get_authenticated_pos_user, get_authorized_pos_profile
-    shifts = _open_vouchers(get_authenticated_pos_user())
+    require(isinstance(opening, str) and opening)
+    shifts = _open_vouchers(get_authenticated_pos_user(), opening)
     require(shifts)
     shift = shifts[0]
     require(opening == shift.name and isinstance(params, dict))

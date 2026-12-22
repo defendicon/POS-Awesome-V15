@@ -80,14 +80,17 @@ def normalize_pos_payment_references(closing_shift_doc):
 
 @frappe.whitelist()
 def make_closing_shift_from_opening(opening_shift):
-    opening_shift = json.loads(opening_shift)
+    return build_closing_shift(json.loads(opening_shift))
+
+
+def build_closing_shift(opening_shift, *, submit_printed=True):
     use_pos_invoice = frappe.db.get_value(
         "POS Profile",
         opening_shift.get("pos_profile"),
         "create_pos_invoice_instead_of_sales_invoice",
     )
     doctype = "POS Invoice" if use_pos_invoice else "Sales Invoice"
-    skipped_printed_invoices = submit_printed_invoices(opening_shift.get("name"), doctype)
+    skipped_printed_invoices = submit_printed_invoices(opening_shift.get("name"), doctype) if submit_printed else []
     closing_shift = frappe.new_doc("POS Closing Shift")
     closing_shift.pos_opening_shift = opening_shift.get("name")
     closing_shift.period_start_date = opening_shift.get("period_start_date")

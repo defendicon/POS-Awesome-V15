@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RegisterClosing from "./RegisterClosing.vue";
+import type { RegisterProfile } from "./terminalHost";
 import PosCatalog from "./PosCatalog.vue";
 import CashSale from "./CashSale.vue";
 import { ref, onMounted, onUnmounted, computed } from "vue";
@@ -12,6 +14,14 @@ const site = ref(""),
 	cashier = ref("");
 const locked = ref<Locked>({ prepared: false, cashiers: [] });
 const profile = ref<TerminalSummary>();
+const choices = ref<RegisterProfile[]>([]);
+const selected = ref("");
+const opening = computed(() => choices.value.find((row) => row.name === selected.value));
+const balances = ref<Record<string, number>>({});
+const closing = ref(false);
+function resetBalances() {
+	balances.value = Object.fromEntries((opening.value?.modes || []).map((mode) => [mode, 0]));
+}
 const info = ref<Prepared>();
 const running = ref(""),
 	progress = ref(""),
@@ -23,6 +33,8 @@ let unsubscribe: () => void;
 let epoch = 0;
 function clearView() {
 	epoch++;
+	choices.value = [];
+	closing.value = false;
 	clearTimeout(timer);
 	profile.value = info.value = undefined;
 
@@ -58,9 +70,22 @@ async function run(action: TerminalAction) {
 			if (ticket !== epoch) return;
 			locked.value = result;
 			cashier.value = result.cashiers[0]?.user || "";
-		} else if (action === "login") {
+		} else if (action === "login" || action === "openRegister") {
 			activate.value = releaseConfirmed.value = false;
-			const result = await request<TerminalSummary>(action, site.value.trim());
+			const result = await request<TerminalSummary | { profiles: RegisterProfile[] }>(
+				action,
+				action === "login"
+					? site.value.trim()
+					: { profile: selected.value, balances: { ...balances.value } },
+			);
+			if (ticket !== epoch) return;
+			if ("profiles" in result) {
+				choices.value = result.profiles;
+				selected.value = result.profiles[0]?.name || "";
+				resetBalances();
+				return;
+			}
+			choices.value = [];
 			if (ticket === epoch) {
 				profile.value = result;
 				activate.value = !!result.independent && result.mode !== "releasing";
@@ -138,7 +163,42 @@ onUnmounted(() => {
 		<p>Cash sales are saved locally. Enable automatic sync to post them to ERPNext.</p>
 		<p v-if="error" role="alert">{{ error }}</p>
 		<p v-if="notice" role="status">{{ notice }}</p>
-		<template v-if="!summary">
+		<template v-if="choices.length">
+			<h2>Open device shift</h2>
+			<p>
+				This register has its own ERPNext opening. Enter the starting balances in
+				{{ opening?.currency }}.
+			</p>
+			<form @submit.prevent="run('openRegister')">
+				<label
+					>POS Profile<select
+						v-model="selected"
+						:disabled="!!running"
+						@change="resetBalances"
+					>
+						<option v-for="row in choices" :key="row.name" :value="row.name">
+							{{ row.name }} · {{ row.company }}
+						</option>
+					</select></label
+				>
+				<label v-for="mode in opening?.modes" :key="mode"
+					>{{ mode }}
+					<input
+						v-model.number="balances[mode]"
+						:disabled="!!running"
+						type="number"
+						min="0"
+						step="any"
+						required
+					/>
+				</label>
+				<button :disabled="!!running || !opening?.modes.length">Open device shift</button>
+				<button type="button" class="outline" :disabled="!!running" @click="run('lock')">
+					Cancel
+				</button>
+			</form>
+		</template>
+		<template v-else-if="!summary">
 			<form @submit.prevent="run('login')">
 				<label
 					>ERPNext site<input
@@ -152,7 +212,7 @@ onUnmounted(() => {
 					{{ running === "login" ? "Signing in…" : "Sign in to ERPNext" }}
 				</button>
 			</form>
-			<p>Use the account with an open POS shift. Your site handles login and verification.</p>
+			<p>Sign in with an authorized POS account. Choose a profile or resume your device shift.</p>
 			<form v-if="locked.cashiers.length" @submit.prevent="run('unlock')">
 				<label
 					>Offline cashier<select v-model="cashier" :disabled="!!running">
@@ -189,7 +249,10 @@ onUnmounted(() => {
 					Device-wide pending invoices {{ profile.pending }} · Saved carts
 					{{ profile.drafts }} · Mode {{ profile.mode }}
 				</p>
-				<p v-if="profile.independent">
+				<p v-if="profile.dedicated">
+					Independent device shift · {{ profile.opening }}. Other tills can close separately.
+				</p>
+				<p v-else-if="profile.independent">
 					Independent register
 					{{
 						profile.mode === "web"
@@ -210,7 +273,17 @@ onUnmounted(() => {
 					unsynced sales, carts or exchanges. If unsure, run Safe Refresh on the original till
 					first.
 				</label>
-				<template v-if="profile.mode !== 'web'">
+				<template v-if="profile.dedicated && profile.register">
+					<button :disabled="!!running" @click="closing = true">Close device shift</button>
+					<RegisterClosing
+						v-if="closing"
+						:host="host"
+						:register="profile.register"
+						@cancel="closing = false"
+						@closed="run('lock')"
+					/>
+				</template>
+				<template v-else-if="profile.mode !== 'web'">
 					<label
 						><input type="checkbox" v-model="releaseConfirmed" :disabled="!!running" />
 						{{
