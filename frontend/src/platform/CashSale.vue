@@ -129,10 +129,7 @@ const list = ref(props.info?.priceList ?? ""),
 	payment = ref(false),
 	showDrafts = ref(false),
 	clearRequested = ref(false);
-const columns = [
-	{ key: "item_name", title: "Name" },
-	{ key: "price_list_rate", title: "List rate" },
-];
+const columns = [{ key: "item_name", title: "Name" }];
 const format = (v: number) => String(v);
 const money = (v: number) =>
 	Number(v).toLocaleString("en-US", {
@@ -284,7 +281,8 @@ async function refreshCatalog(force = false) {
 		}
 	} catch (error) {
 		const text = String(error);
-		if (/ownership changed|Terminal locked|Authorization changed/.test(text)) emit("lock");
+		if (text.includes("ERPNext closed this shift")) showClosedShift();
+		else if (/ownership changed|Terminal locked|Authorization changed/.test(text)) emit("lock");
 		else if (
 			/Access denied|Invalid ERPNext session|Profile,|opening changed|Open a POS/.test(text)
 		) {
@@ -307,6 +305,16 @@ const connected = ref(!!props.info?.connected),
 let timer: ReturnType<typeof setInterval>;
 const restoring = ref(false);
 let retrySession = true;
+function showClosedShift() {
+	connected.value = false;
+	retrySession = false;
+	syncText.value = "ERPNext closed this shift.";
+	if (state.value) {
+		state.value.enabled = false;
+		state.value.serverClosed = true;
+	}
+	payment.value = false;
+}
 async function restoreSession() {
 	if (
 		!online.value ||
@@ -331,6 +339,7 @@ async function restoreSession() {
 			await sync(true);
 		}
 	} catch (error) {
+		if (String(error).includes("ERPNext closed this shift")) return showClosedShift();
 		if (/Terminal locked|retired/.test(String(error))) emit("lock");
 		retrySession = /unreachable|HTTP 5|connection|Another terminal/.test(String(error));
 		syncText.value = retrySession ? "Using SQLite · reconnecting" : "Sign in to resume sync.";
@@ -409,6 +418,7 @@ async function sync(resume = false, id?: string) {
 	)
 		return;
 	if (
+		!resume &&
 		!id &&
 		!state.value?.queuedShifts &&
 		!state.value?.shift?.pending &&
@@ -422,6 +432,7 @@ async function sync(resume = false, id?: string) {
 		const result = await props.host.request("sync", { resume, id });
 		if (result.error) throw Error(result.error);
 		const status = (result.value as any)?.state;
+		if (status === "shiftClosed") return showClosedShift();
 		reviewShift.value =
 			status === "review" ? (result.value as { request: string; opening: string }) : undefined;
 		if (status === "auth") connected.value = false;
@@ -624,13 +635,19 @@ async function send(action: any, printAfterSave = false) {
 			void sync();
 	}
 }
+const amountMode = ref(false);
 const editedIndex = computed(() => (state.value?.items ? state.value.lines.findIndex(changed) : -1));
 function editingOther(index: number) {
 	return editedIndex.value >= 0 && editedIndex.value !== index;
 }
 function changed(l: any, i: number) {
 	const item = state.value.items[i];
-	return l.qty !== item.qty || l.uom !== item.uom || l.discount !== item.manual;
+	return (
+		l.unitDiscount !== undefined ||
+		l.qty !== item.qty ||
+		l.uom !== item.uom ||
+		l.discount !== item.manual
+	);
 }
 function dirty() {
 	return editedIndex.value >= 0;
@@ -952,6 +969,10 @@ onUnmounted(() => {
 			<div v-if="state?.deviceIdle" class="notice">
 				Device shift closed. Open another shift to continue billing.
 			</div>
+			<div v-else-if="state?.serverClosed" role="alert" class="notice">
+				ERPNext closed this shift. Billing stopped. Back up this register and reconcile pending
+				invoices with a manager. Do not re-enter them on another shift.
+			</div>
 			<div v-else-if="info && state && !state.enabled" role="alert">
 				Billing is disabled · Lock terminal, sign in to ERPNext and prepare this register
 				online. You can still review saved invoices.
@@ -1170,6 +1191,20 @@ onUnmounted(() => {
 							<template v-if="state">
 								<header>
 									<h3>Invoice Items · {{ state.lines.length }}</h3>
+									<button
+										v-if="
+											state.items?.some((item: any) => item.editable) &&
+											!state.order
+										"
+										class="discount-switch"
+										type="button"
+										:disabled="dirty()"
+										:aria-pressed="amountMode"
+										title="Switch between discount percentage and amount per unit"
+										@click="amountMode = !amountMode"
+									>
+										{{ amountMode ? "Disc /u" : "Disc %" }}
+									</button>
 									<span>{{ state.doctype }}</span>
 								</header>
 								<form class="invoice-search" @submit.prevent>
@@ -1212,17 +1247,23 @@ onUnmounted(() => {
 											>Your cart is empty</strong
 										>Scan a barcode or select an item to begin.
 									</p>
-									<table v-else-if="state.items">
+									<table
+										v-else-if="state.items"
+										class="cart-table"
+										:class="{ 'unit-mode': amountMode }"
+										aria-label="Invoice items"
+									>
 										<thead>
 											<tr>
-												<th>Name</th>
-												<th>List rate</th>
-												<th>Qty</th>
-												<th>UOM</th>
-												<th>Discount %</th>
-												<th>Rate</th>
-												<th>Amount</th>
-												<th>Actions</th>
+												<th scope="col">Item</th>
+												<th scope="col">Qty</th>
+												<th scope="col">UOM</th>
+												<th scope="col">
+													{{ amountMode ? "Disc /u" : "Disc %" }}
+												</th>
+												<th scope="col">Rate</th>
+												<th scope="col">Amount</th>
+												<th scope="col">Actions</th>
 											</tr>
 										</thead>
 										<tbody>
@@ -1235,6 +1276,8 @@ onUnmounted(() => {
 														line.qty,
 														line.uom,
 														line.discount,
+														line.unitDiscount,
+														amountMode,
 														state.enabled,
 														state.order,
 														editingOther(Number(i)),
@@ -1292,7 +1335,28 @@ onUnmounted(() => {
 													</td>
 													<td>
 														<input
-															v-if="state.items[i].editable"
+															v-if="state.items[i].editable && amountMode"
+															:value="
+																line.unitDiscount ??
+																state.items[i].discount_amount
+															"
+															:disabled="
+																!state.enabled ||
+																!!state.order ||
+																editingOther(Number(i))
+															"
+															aria-label="Discount per unit"
+															type="number"
+															min="0"
+															step="any"
+															@input="
+																line.unitDiscount = (
+																	$event.target as HTMLInputElement
+																).valueAsNumber
+															"
+														/>
+														<input
+															v-else-if="state.items[i].editable"
 															v-model.number="line.discount"
 															:disabled="
 																!state.enabled ||
@@ -1310,13 +1374,25 @@ onUnmounted(() => {
 																state.items[i].discount_percentage
 															}}%</span
 														><small
-															>{{ state.items[i].discount_amount }} per
-															unit</small
+															v-if="
+																!amountMode &&
+																Number(state.items[i].discount_amount)
+															"
+															title="Discount per unit"
+															>{{
+																state.items[i].discount_amount
+															}}/unit</small
 														>
 													</td>
 													<td>
 														{{ state.items[i].rate
-														}}<small v-if="line.batch"
+														}}<small
+															v-if="
+																state.items[i].price_list_rate != null
+															"
+															>List
+															{{ state.items[i].price_list_rate }}</small
+														><small v-if="line.batch"
 															>Batch {{ line.batch }}</small
 														><small v-if="line.serials"
 															>Serial {{ line.serials }}</small
@@ -1324,21 +1400,33 @@ onUnmounted(() => {
 													</td>
 													<td>{{ state.items[i].amount }}</td>
 													<td>
-														<button
-															v-if="state.enabled && !state.order"
-															:disabled="!changed(line, Number(i))"
-															@click="send({ op: 'edit', ...line })"
-														>
-															Apply
-														</button>
-														<button
-															v-if="!state.order"
-															@click="
-																send({ op: 'remove', code: line.code })
-															"
-														>
-															Remove
-														</button>
+														<div class="line-actions">
+															<button
+																v-if="state.enabled && !state.order"
+																:disabled="!changed(line, Number(i))"
+																@click="send({ op: 'edit', ...line })"
+																aria-label="Apply"
+																title="Apply"
+															>
+																<v-icon size="17" icon="mdi-check" />
+															</button>
+															<button
+																v-if="!state.order"
+																@click="
+																	send({
+																		op: 'remove',
+																		code: line.code,
+																	})
+																"
+																aria-label="Remove"
+																title="Remove"
+															>
+																<v-icon
+																	size="17"
+																	icon="mdi-delete-outline"
+																/>
+															</button>
+														</div>
 													</td>
 												</template>
 											</CartItemRow>
@@ -2159,64 +2247,6 @@ footer {
 }
 .draft-list p {
 	padding: 6px;
-}
-@container (max-width:650px) {
-	thead {
-		display: none;
-	}
-	table,
-	tbody {
-		display: block;
-	}
-	:deep(.posa-cart-item-row) {
-		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		border-bottom: 1px solid #81929860;
-		gap: 5px;
-		padding: 7px 0;
-	}
-	:deep(.posa-cart-item-row td) {
-		display: block;
-		border: none;
-		padding: 3px;
-		overflow-wrap: anywhere;
-	}
-	:deep(.posa-cart-item-row td:first-child) {
-		grid-column: span 3;
-		font-size: 15px;
-		align-self: center;
-	}
-	:deep(.posa-cart-item-row td:nth-child(2))::before {
-		content: "List rate";
-	}
-	td:nth-child(3)::before {
-		content: "Qty";
-	}
-	td:nth-child(4)::before {
-		content: "UOM";
-	}
-	td:nth-child(5)::before {
-		content: "Discount %";
-	}
-	td:nth-child(6)::before {
-		content: "Rate";
-	}
-	td:nth-child(7)::before {
-		content: "Amount";
-	}
-	:deep(.posa-cart-item-row td)::before {
-		display: block;
-		font-size: 12px;
-		opacity: 0.75;
-		margin-bottom: 3px;
-	}
-	td:last-child {
-		grid-column: span 3;
-		display: flex;
-		gap: 6px;
-		align-items: center;
-		justify-content: flex-end;
-	}
 }
 @media (max-width: 800px) {
 	.register {

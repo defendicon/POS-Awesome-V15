@@ -873,3 +873,21 @@ describe("profile-aware register", () => {
 		expect(quote).toThrow(/free units/);
 	});
 });
+
+it("accepts per-unit discounts at the selected UOM without bypassing the profile cap", async () => {
+	const { run, disk } = terminal();
+	const edit = { op: "edit", code: "01", qty: 2, uom: "Box", discount: 10 };
+	await run({ ...edit, unitDiscount: 4 });
+	expect(disk.cart.lines[0].discount).toBe(5);
+	expect(disk.cart.lines[0].unitDiscount).toBeUndefined();
+	expect((await run({ op: "read" })).items[0]).toMatchObject({
+		rate: 76,
+		discount_amount: 4,
+		amount: 152,
+	});
+	await expect(run({ ...edit, unitDiscount: 16 })).rejects.toThrow(/limits/);
+	await expect(run({ ...edit, unitDiscount: -1 })).rejects.toThrow(
+		/discount/,
+	);
+	expect(disk.cart.lines[0].discount).toBe(5);
+});

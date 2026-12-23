@@ -1,5 +1,6 @@
 """Serialize device sessions and legacy exclusive transfers on the ERPNext opening."""
 from html import escape
+from decimal import Decimal
 import hashlib
 import json
 import secrets
@@ -56,6 +57,14 @@ def status(register=None):
     from frappe.sessions import get_csrf_token
 
     device = _register(register) if register else None
+    if device and device.terminal_user == frappe.session.user:
+        original = frappe.db.get_value("POS Opening Shift", device.opening,
+            ["user", "pos_profile", "status", "docstatus", "pos_closing_shift"], as_dict=True)
+        if (original and original.user == device.terminal_user and original.pos_profile == device.pos_profile
+                and (original.docstatus == 2 or original.status == "Closed" or original.pos_closing_shift)):
+            # Never resolve a closed device session against the user's other open till.
+            return {"state": "Closed", "opening": device.opening, "marker": register,
+                    "profile": original.pos_profile, "user": original.user}
     shift = _context(device.opening if device else None)
     row = _read(shift.name)
     if register:
@@ -96,9 +105,15 @@ def _active(opening, lock=False):
 
 
 def _writer(opening, user, profile, terminal, row):
+    # Recheck after acquiring the opening lock, even if a preflight saw an open shift.
+    shift = frappe.db.get_value("POS Opening Shift", opening,
+        ["status", "docstatus", "pos_closing_shift", "user", "pos_profile", "posa_register_session"],
+        as_dict=True, for_update=True)
+    require(shift and shift.status == "Open" and shift.docstatus == 1 and not shift.pos_closing_shift
+            and shift.user == user and shift.pos_profile == profile)
     digest = _device_id(terminal)
     if row and row.state == "Native":
-        require(row.terminal_user == user and row.pos_profile == profile
+        require(not shift.posa_register_session and row.terminal_user == user and row.pos_profile == profile
                 and secrets.compare_digest(row.terminal, digest))
         return None
     require(not row or row.state == "Web")
@@ -106,6 +121,7 @@ def _writer(opening, user, profile, terminal, row):
         "pos_profile", "state"], as_dict=True, for_update=True)
     require(device and device.state == "Active" and device.opening == opening
             and device.terminal_user == user and device.pos_profile == profile)
+    require(not shift.posa_register_session or shift.posa_register_session == device.name)
     return device.name
 
 
@@ -272,11 +288,29 @@ def require_web_opening(doc, method=None):
         # Never let a stale closing dialog attach another register's invoices.
         transactions = doc.get("pos_transactions") or []
         for kind, field in (("Sales Invoice", "sales_invoice"), ("POS Invoice", "pos_invoice")):
-            names = {r.get(field) for r in transactions if r.get(field)}
+            references = [r.get(field) for r in transactions if r.get(field)]
+            names = set(references)
+            require(len(references) == len(names))
             if names:
                 matched = frappe.get_all(kind, filters={"name": ["in", list(names)],
                     "posa_pos_opening_shift": opening, "docstatus": 1}, pluck="name", limit_page_length=0)
                 require(set(matched) == names)
+
+
+def _verify_tenders(grouped, balances):
+    """Compare captured amounts, including negative refunds, with submitted ERP payments."""
+    remaining = {r["mode"]: Decimal(str(r["expected"])) - Decimal(str(r["opening"])) for r in balances}
+    for kind, names in grouped.items():
+        child = frappe.get_meta(kind).get_field("payments").options
+        payments = frappe.get_all(child, filters={"parenttype": kind, "parentfield": "payments",
+            "parent": ["in", sorted(names)]}, fields=["mode_of_payment", "amount"], limit_page_length=0)
+        for payment in payments:
+            amount = Decimal(str(payment.amount or 0))
+            if amount:
+                require(payment.mode_of_payment in remaining)
+                remaining[payment.mode_of_payment] -= amount
+    if any(abs(value) >= Decimal("0.000001") for value in remaining.values()):
+        frappe.throw("Cashier totals differ from submitted payments. Review the original shift before closing.")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -297,7 +331,8 @@ def shift_report(opening, terminal, report):
     require(report["opened"] <= report["closed"])
     documents = report.get("documents")
     require(isinstance(documents, list) and len(documents) == report.get("count"))
-    modes = {r.mode_of_payment for r in frappe.get_cached_doc("POS Profile", shift.pos_profile).payments}
+    profile = frappe.get_cached_doc("POS Profile", shift.pos_profile)
+    modes = {r.mode_of_payment for r in profile.payments}
     balances = report.get("balances")
     require(isinstance(balances, list) and balances and len(balances) <= len(modes))
     for row in balances:
@@ -307,14 +342,25 @@ def shift_report(opening, terminal, report):
             require(type(row.get(field)) in (int, float) and math.isfinite(row[field]))
         require(min(row["opening"], row["counted"]) >= 0
                 and abs(row["counted"] - row["expected"] - row["difference"]) < 0.000001)
-    for doctype, name in documents:
+    grouped = {}
+    for document in documents:
+        require(isinstance(document, list) and len(document) == 2)
+        doctype, name = document
         require(doctype in ("Sales Invoice", "POS Invoice") and isinstance(name, str))
-        require(frappe.db.exists(doctype, {"name": name, "docstatus": 1, "posa_pos_opening_shift": opening,
-                                           "pos_profile": shift.pos_profile, "posa_cashier": cashier}))
+        names = grouped.setdefault(doctype, set())
+        require(name and name not in names)
+        names.add(name)
+    for kind, names in grouped.items():
+        # Scope the parent rows before reading their payments. Two bulk reads per
+        # invoice type avoid querying every receipt separately at shift end.
+        parents = frappe.get_all(kind, filters={"name": ["in", sorted(names)], "docstatus": 1,
+            "posa_pos_opening_shift": opening, "pos_profile": shift.pos_profile, "posa_cashier": cashier,
+            "company": shift.company, "currency": profile.currency},
+            fields=["name", "posa_device_register"], limit_page_length=0)
+        require({doc.name for doc in parents} == names)
         if marker:
-            # Historical exclusive invoices may predate register attribution.
-            label = frappe.db.get_value(doctype, name, "posa_device_register")
-            require(label in (None, "", "Windows (legacy)", marker))
+            allowed = (marker,) if shift.posa_register_session else (None, "", "Windows (legacy)", marker)
+            require(all(doc.posa_device_register in allowed for doc in parents))
     # The opening lock serializes retries. Only retain the declared counts, never PIN grants.
     summary = {k: report[k] for k in ("opened", "closed", "count", "balances")}
     summary["cashier"] = cashier
@@ -322,6 +368,9 @@ def shift_report(opening, terminal, report):
     old_digest = hashlib.sha256(json.dumps(summary, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     if marker:
         summary["register"] = marker
+    legacy = json.dumps(summary, sort_keys=True, ensure_ascii=False)
+    # Bind retries to the same invoices without writing their names to the comment.
+    summary["documents_sha256"] = hashlib.sha256(json.dumps(sorted(documents)).encode()).hexdigest()
     text = json.dumps(summary, sort_keys=True, ensure_ascii=False)
     digest = hashlib.sha256(text.encode()).hexdigest()
     prefix = f"Offline cashier count {key} "
@@ -329,8 +378,10 @@ def shift_report(opening, terminal, report):
         "reference_name": opening, "comment_type": "Info", "content": ["like", "%" + prefix + "%"]},
         "content", for_update=True)
     if existing:
-        require(prefix + digest in existing or (marker and prefix + old_digest in existing))
+        require(prefix + digest in existing or prefix + old_digest in existing
+                or prefix + hashlib.sha256(legacy.encode()).hexdigest() in existing)
     else:
+        _verify_tenders(grouped, balances)
         frappe.get_doc("POS Opening Shift", opening).add_comment("Info", prefix + digest + " " + escape(text))
     return {"id": key, "opening": opening}
 

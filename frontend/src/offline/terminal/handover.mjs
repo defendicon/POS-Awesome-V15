@@ -34,6 +34,27 @@ export function validatePreflight(report) {
 	)
 		fail("Resolve all carts, journals and unsynced work before transfer.");
 }
+// Persist only an explicit closure for this exact till. Network errors and
+// another user's opening must never disable offline billing.
+export async function checkClosure(store, meta, inventory, owner, check) {
+	const a = inventory.assignment;
+	if (!a?.independent || a.state !== "native" || a.scope !== scopeOf(meta))
+		return false;
+	if (a.serverClosed) return true;
+	if (
+		owner?.state !== "Closed" ||
+		!a.marker ||
+		owner.marker !== a.marker ||
+		owner.user !== meta.user ||
+		owner.profile !== meta.profile.name ||
+		owner.opening !== meta.opening
+	)
+		return false;
+	check();
+	await store.mark(inventory.revision, { ...a, serverClosed: true });
+	return true;
+}
+
 // Only the non-secret session marker may appear in a status URL.
 export function ownerStatus(call, assignment) {
 	return assignment?.independent

@@ -1,10 +1,25 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.27.0
+## Release decision for 0.29.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Register safety in 0.29.0
+
+Deploy the matching server code and restart Frappe workers before testing this installer. No new database fields in this change. Keep the previous encrypted backup on the original Windows account. See the [feature and accounting audit](WINDOWS_FEATURE_PARITY.md) for the supported workflows and release checks.
+
+- A separate web opening may close normally. An active device opening must finish on its own register. A PC without connectivity cannot see an administrator override until it reconnects.
+- If **ERPNext closed this shift** appears, stop taking payments on this register. Use **Verify and back up**, retain the original database, and compare each pending request with ERPNext, including cancelled documents and any return and replacement. Keep the pending list until a manager and accounts have reconciled the original opening. Never clear the database, rekey the receipts or reuse the opening on a replacement PC. This build has no automatic transfer for forced closures.
+- Use **Disc %** beside Invoice Items to enter an amount per selected unit. Apply the line edit before changing modes. A saved cart retains the equivalent percentage. Review the recalculated amounts after a price list or UOM change.
+- A rejected cashier declaration stays pending. Check submitted payment modes, returns, original register, currency and count. Correct the discrepancy under accounting supervision before retrying. The declaration is separate from the official closing.
+
+## Compact invoice table in 0.28.0
+
+Upgrade in place from 0.27.0 with the previous tray process stopped. No server or SQLite migration is required. The latest line stays at the top. List rate appears below the sale rate. The check mark applies row edits and the bin removes a line. A narrow cart uses two lines of controls. Long names, tracking details and large values may expand a row. All edits use the original invoice row index.
+
+Run the packaged scenario with `POS_CART_ORDER=1` and `node scripts/test-installed-pos.mjs reconnect`. Check eight lines at 1600 × 900 and the narrow view at 390 × 844. Verify quantities, UOM, discount permissions, stock, rounding, saved drafts, payment and receipt totals on staging with the intended POS Profile. The release gates below still apply.
 
 ## Startup and realtime updates in 0.27.0
 

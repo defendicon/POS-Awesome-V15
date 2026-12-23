@@ -374,7 +374,10 @@ export function quote(
 				ctx: context,
 				indexes: { general: matches },
 			});
-			const discount = Number(line.discount ?? 0);
+			const discount =
+				line.unitDiscount === undefined
+					? Number(line.discount ?? 0)
+					: (line.unitDiscount / base) * 100;
 			requireSale(
 				Number.isFinite(discount) && discount >= 0 && discount < 100,
 				"Invalid discount or promotional item.",
@@ -1149,6 +1152,14 @@ export async function checkout({
 			discount: Number(command.discount),
 			uom: command.uom,
 		});
+		if (command.unitDiscount !== undefined) {
+			requireSale(
+				Number.isFinite(command.unitDiscount) &&
+					command.unitDiscount >= 0,
+				"Enter a valid discount per unit.",
+			);
+			row.unitDiscount = command.unitDiscount;
+		}
 	} else
 		requireSale(
 			["read", "pay", "preview", "exchange", "offer"].includes(op),
@@ -1490,6 +1501,19 @@ export async function checkout({
 			"Exchange amount changed.",
 		);
 		return commit({ ...cart, exchange: { ...intent, local } });
+	}
+	// Resolve the amount against the newly priced UOM, then keep the existing
+	// percentage cart format for drafts, older hosts and re-pricing.
+	if (op === "edit" && command.unitDiscount !== undefined) {
+		const index = cart.lines.findIndex((r: Row) => r.code === code);
+		const row = cart.lines[index];
+		requireSale(
+			items[index].editable &&
+				items[index].discount_amount === row.unitDiscount,
+			"Discount per unit cannot be represented at this rate precision.",
+		);
+		row.discount = (row.unitDiscount / items[index].price_list_rate) * 100;
+		delete row.unitDiscount;
 	}
 	if (op !== "pay") return commit(cart);
 	requireSale(

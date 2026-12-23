@@ -283,6 +283,13 @@ class TestOfflineSyncInvoices(unittest.TestCase):
             with self.assertRaises(Exception):
                 lookup()
 
+    def test_native_recovery_cannot_reassign_or_omit_original_shift(self):
+        for original in (None, "POS-OPEN-CLOSED"):
+            with self.assertRaisesRegex(Exception, "original opening|another opening"):
+                self.module.submit_invoice_outbox_entry("request", {
+                    "company": "Test Company", "pos_profile": "Main POS", "posa_pos_opening_shift": original
+                }, terminal="device")
+
     def test_submit_invoice_outbox_entry_returns_acknowledgement(self):
         response = self.module.submit_invoice_outbox_entry(
             client_request_id="outbox-fixed-001",

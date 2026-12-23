@@ -33,6 +33,7 @@ export async function countSheet(current, inv, read, tenderSummary) {
 	const { meta } = current,
 		a = inv.assignment;
 	const status = shiftStatus(meta, a);
+	if (a?.serverClosed) fail("ERPNext closed this shift.");
 	if (!status.localShifts || !["idle", "web", "native"].includes(a.state))
 		fail("Prepare the device shift online.");
 	if (
@@ -117,6 +118,7 @@ export async function commitShift({
 		old = inv.assignment,
 		meta = current.meta;
 	if (
+		old?.serverClosed ||
 		!preview ||
 		preview.revision !== inv.revision ||
 		preview.marker !== old.marker ||

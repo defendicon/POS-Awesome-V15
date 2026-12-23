@@ -15,6 +15,8 @@ export function pendingRecords({ pending, reports = 0, assignment }) {
 
 function problem(state, error) {
 	const text = String(error?.message || "");
+	if (state === "shiftClosed" || text.includes("ERPNext closed this shift"))
+		return "ERPNext closed this shift. Keep the database and reconcile pending sales with a manager.";
 	if (
 		state === "auth" ||
 		/Access denied|Invalid ERPNext session|Sign in again/i.test(text)

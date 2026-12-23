@@ -160,3 +160,14 @@ it("matches POS Invoice probes and acknowledgements to the queued type", async (
 	await deliver(args);
 	expect(register.finish.mock.calls[1][2].state).toBe("submitted");
 });
+
+it("never probes or posts a mismatched original opening, including exchanges", async () => {
+	const { args, stored, register, call } = setup();
+	stored.invoice.posa_pos_opening_shift = "other";
+	expect(await createReplay(args)("timer")).toEqual({ state: "shiftReview" });
+	stored.invoice.posa_pos_opening_shift = "shift";
+	stored.exchangeRequest = { credit: { posa_pos_opening_shift: "other" } };
+	expect(await createReplay(args)("timer")).toEqual({ state: "shiftReview" });
+	expect(call).not.toHaveBeenCalled();
+	expect(register.claim).not.toHaveBeenCalled();
+});

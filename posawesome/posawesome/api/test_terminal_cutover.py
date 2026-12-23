@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 
 def deny(*args):
-    raise PermissionError()
+    raise PermissionError(*args)
 
 
 class TestCutover(unittest.TestCase):
@@ -22,21 +22,35 @@ class TestCutover(unittest.TestCase):
         self.api = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"frappe": self.frappe}):
             spec.loader.exec_module(self.api)
+        self.opening = types.SimpleNamespace(status="Open", docstatus=1, pos_closing_shift=None,
+                                             user="t", pos_profile="P", posa_register_session=None)
+        self.frappe.db.get_value = lambda table, key, fields, **kw: (
+            self.opening if table == "POS Opening Shift" and isinstance(fields, list) else None)
         self.key = "k" * 36
         self.report = dict.fromkeys(self.api.ZERO, 0)
         self.report["hasCart"] = False
 
     def test_cashier_count_checks_owner_and_deduplicates_after_lost_response(self):
         from unittest.mock import Mock
-        shift = types.SimpleNamespace(name="O", user="t", pos_profile="P")
+        shift = types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co", posa_register_session=None)
         self.api._context = lambda *_: shift
         self.api._read = lambda *_: types.SimpleNamespace(
             state="Native", terminal_user="t", pos_profile="P", terminal=self.api._device_id(self.key))
         self.frappe.get_cached_doc = lambda *_: types.SimpleNamespace(
-            payments=[types.SimpleNamespace(mode_of_payment="Till")])
+            currency="PKR", payments=[types.SimpleNamespace(mode_of_payment="Till")])
         add = Mock()
         self.frappe.get_doc = lambda *_: types.SimpleNamespace(add_comment=add)
-        self.frappe.db.get_value = lambda *_args, **_kw: add.call_args.args[1] if add.called else None
+        self.frappe.db.get_value = lambda table, *args, **kw: (
+            self.opening if table == "POS Opening Shift" else add.call_args.args[1] if add.called else None)
+        self.frappe.get_meta = lambda kind: types.SimpleNamespace(
+            get_field=lambda field: types.SimpleNamespace(options="Sales Invoice Payment"))
+        def rows(kind, filters, **kwargs):
+            if kind == "Sales Invoice Payment":
+                return [types.SimpleNamespace(mode_of_payment="Till", amount=n) for n in (12.125, -2.125)]
+            self.assertEqual(filters["currency"], "PKR")
+            self.assertEqual(filters["posa_pos_opening_shift"], "O")
+            return [types.SimpleNamespace(name=n, posa_device_register=None) for n in filters["name"][1]]
+        self.frappe.get_all = rows
         report = {"id": "shift-0123456789", "openToken": "private", "closeToken": "private",
                   "opened": "2026-01-02T12:00:00Z", "closed": "2026-01-02T13:00:00Z",
                   "count": 1, "documents": [["Sales Invoice", "S1"]],
@@ -45,8 +59,15 @@ class TestCutover(unittest.TestCase):
         with patch.dict(sys.modules, {"posawesome.posawesome.api.offline_cashier": grants}):
             with self.assertRaises(PermissionError):
                 self.api.shift_report("O", "x" * 36, report)
+            with self.assertRaisesRegex(Exception, "totals differ"):
+                self.api.shift_report("O", self.key, dict(report, balances=[
+                    dict(report["balances"][0], expected=14, difference=0)]))
+            with self.assertRaises(PermissionError):
+                self.api.shift_report("O", self.key, dict(report, count=2, documents=report["documents"] * 2))
             for _ in range(2):
                 self.assertEqual(self.api.shift_report("O", self.key, report)["id"], report["id"])
+            with self.assertRaises(PermissionError):
+                self.api.shift_report("O", self.key, dict(report, documents=[["Sales Invoice", "S2"]]))
             add.assert_called_once()
             self.assertNotIn("private", add.call_args.args[1])
             report["balances"][0]["difference"] = 0
@@ -97,6 +118,13 @@ class TestCutover(unittest.TestCase):
             delta.page("OPEN", "items", params, [])
             get.assert_called_once_with(pos_profile="Shop", schema_version=None, limit=200,
                                         price_list="Retail", customer="C", include_checkout=1)
+
+    def test_closed_device_status_never_falls_back_to_web_opening(self):
+        self.api._register = lambda marker: types.SimpleNamespace(opening="O", terminal_user="t", pos_profile="P")
+        with patch.dict(sys.modules, {"frappe.sessions": types.SimpleNamespace(get_csrf_token=lambda: "token")}):
+            self.opening.docstatus = 2
+            self.assertEqual(self.api.status(self.key), dict(opening="O", marker=self.key,
+                user="t", profile="P", state="Closed"))
 
     def test_live_lookup_checks_assignment_profile_and_public_fields(self):
         from unittest.mock import Mock
@@ -291,6 +319,14 @@ class TestCutover(unittest.TestCase):
                 self.api.change("register", "S", letter*36, key, {"device": letter*35 + "d"})
         self.api.require_web_opening(doc)
 
+    def test_duplicate_closing_rows_blocked(self):
+        self.api._read = lambda *_: None
+        self.api._active = lambda *_: None
+        self.frappe.get_all = lambda *a, **kw: ["INV"]
+        for field in ("sales_invoice", "pos_invoice"):
+            with self.assertRaises(PermissionError):
+                self.api.require_web_opening(dict(pos_opening_shift="S", pos_transactions=[{field: "INV"}] * 2))
+
     def test_submission_and_closing_obey_ownership(self):
         doc = dict(posa_pos_opening_shift="S", pos_opening_shift="S", pos_profile="P")
         row = types.SimpleNamespace(state="Native", terminal_user="t", pos_profile="P",
@@ -302,6 +338,10 @@ class TestCutover(unittest.TestCase):
             self.api.require_web_opening(doc)
         self.frappe.flags.pos_writer = self.key
         self.api.check_writer(doc)
+        self.opening.pos_closing_shift = "CLOSED"
+        with self.assertRaises(PermissionError):
+            self.api.check_writer(doc)
+        self.opening.pos_closing_shift = None
         self.frappe.session.user = "another"
         with self.assertRaises(PermissionError):
             self.api.check_writer(doc)

@@ -38,6 +38,16 @@ export async function deliver({
 		throw Error("Invalid invoice type.");
 	const client_request_id = id;
 	const pair = sale.exchangeRequest;
+	// Older snapshots may only carry the opening in their scoped metadata.
+	for (const row of [invoice, data, pair?.sale, pair?.credit]) {
+		if (
+			row?.posa_pos_opening_shift &&
+			row.posa_pos_opening_shift !== meta.opening
+		)
+			throw Object.assign(Error("Invoice opening changed."), {
+				review: true,
+			});
+	}
 	const status = pair
 		? await call("handover")
 		: await call("probe", {
@@ -168,11 +178,13 @@ export function createReplay({
 				await uploadShift({ read, meta, call, check });
 				problem = "";
 			} catch (error) {
-				problem = /Access denied|Invalid ERPNext session/.test(
-					String(error),
-				)
-					? "auth"
-					: "waiting";
+				problem = (error as Row)?.review
+					? "shiftReview"
+					: /Access denied|Invalid ERPNext session/.test(
+								String(error),
+						  )
+						? "auth"
+						: "waiting";
 				throw error;
 			}
 		},

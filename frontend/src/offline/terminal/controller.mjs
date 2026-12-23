@@ -17,6 +17,7 @@ import {
 	scopeOf,
 	transfer,
 	ownerStatus,
+	checkClosure,
 	recoveryCandidate,
 	needsRecovery,
 	recoverRegister,
@@ -145,6 +146,19 @@ export function terminal({
 		replay = async (trigger, id) => {
 			check();
 			const inv = await store.inventory();
+			const a = inv.assignment;
+			if (a?.serverClosed) return { state: "shiftClosed" };
+			if (
+				a?.independent &&
+				a.state === "native" &&
+				!a.start &&
+				(trigger === "online_resume" || inv.pending || inv.reports)
+			) {
+				const owner = await ownerStatus(source.call, a);
+				if (await checkClosure(store, current.meta, inv, owner, check))
+					return { state: "shiftClosed" };
+				check();
+			}
 			if (hasWork(inv.assignment)) {
 				try {
 					const status = await drain(current, source, check, id);
@@ -186,6 +200,13 @@ export function terminal({
 			bind(current, source, assignment, ticket);
 			return;
 		}
+		let owner;
+		if (assignment?.independent && assignment.state === "native") {
+			owner = await ownerStatus(source.call, assignment);
+			if (await checkClosure(store, meta, inventory, owner, check))
+				throw Error("ERPNext closed this shift.");
+			check();
+		}
 		const selected = await currentContext(
 			source.site,
 			source.call,
@@ -205,7 +226,7 @@ export function terminal({
 			(assignment?.state === "native" || assignment?.recovering) &&
 			meta.bootstrap?.checkout?.terminal_version >= 11
 		) {
-			const owner = await ownerStatus(source.call, assignment);
+			owner ??= await ownerStatus(source.call, assignment);
 			check();
 			if (
 				assignment.recovering ||
@@ -255,7 +276,8 @@ export function terminal({
 	async function remote(current, ticket, locked) {
 		const source = locked?.source ?? session;
 		const { meta } = current;
-		const { assignment } = await store.inventory();
+		const inventory = await store.inventory();
+		const { assignment } = inventory;
 		if (hasWork(assignment))
 			throw Error("Check pending device shifts before live lookup.");
 		if (
@@ -269,6 +291,12 @@ export function terminal({
 		const owner = await ownerStatus(source.call, assignment);
 		stillCurrent(ticket);
 		locked?.check();
+		if (
+			await checkClosure(store, meta, inventory, owner, () =>
+				stillCurrent(ticket),
+			)
+		)
+			throw Error("ERPNext closed this shift.");
 		if (
 			owner.user !== meta.user ||
 			owner.profile !== meta.profile.name ||
@@ -468,6 +496,7 @@ export function terminal({
 			const { meta, guard } = current;
 			const inv = await store.inventory();
 			const a = inv.assignment;
+			if (a?.serverClosed) return "shiftClosed";
 			const queued = hasWork(a) || inv.pending || inv.reports;
 			const catalog = !!store.publishLocked && a?.state === "native";
 			if (!queued && !catalog) return "idle";
@@ -483,6 +512,13 @@ export function terminal({
 			source = await restoreBackground(meta.site, meta.user, task.signal);
 			check();
 			if (!source || source.site !== meta.site) return "auth";
+			let owner;
+			if (a?.independent && a.state === "native" && !a.start && queued) {
+				owner = await ownerStatus(source.call, a);
+				if (await checkClosure(store, meta, inv, owner, check))
+					return "shiftClosed";
+				check();
+			}
 			if (hasWork(a)) {
 				const result = await drain(current, source, check);
 				if (result.state !== "ready") return result.state;
@@ -495,7 +531,7 @@ export function terminal({
 				return (await refresh({ source, check, id: current.id })).state;
 			};
 			if (!inv.pending && !inv.reports) return await updateCatalog();
-			const owner = await ownerStatus(source.call, a);
+			owner ??= await ownerStatus(source.call, a);
 			check();
 			if (
 				owner.user !== meta.user ||
@@ -534,6 +570,8 @@ export function terminal({
 			return review ? "review" : "waiting";
 		} catch (error) {
 			if (task.signal.aborted) return "busy";
+			if (error.message === "ERPNext closed this shift.")
+				return "shiftClosed";
 			if (/Access denied|Invalid ERPNext session/.test(error.message))
 				return "auth";
 			if (
@@ -1290,7 +1328,14 @@ export function terminal({
 				await store.guard(id, { ...guard, last: now() });
 				check();
 				const { assignment, pending, drafts } = await store.inventory();
+				const serverClosed = !!assignment?.serverClosed;
+				if (
+					serverClosed &&
+					!["read", "history", "receipt", "backup"].includes(data?.op)
+				)
+					throw Error("ERPNext closed this shift.");
 				const enabled =
+					!serverClosed &&
 					assignment?.state === "native" &&
 					assignment.scope === scopeOf(meta);
 				if (
@@ -1421,6 +1466,7 @@ export function terminal({
 					? {
 							...result,
 							enabled,
+							serverClosed,
 							...shiftStatus(meta, assignment),
 							register:
 								enabled && assignment.independent

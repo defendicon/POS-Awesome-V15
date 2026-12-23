@@ -246,6 +246,13 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							],
 						};
 						if (multiple) {
+							const names = ["Hand wash", "Glass cleaner", "Laundry liquid", "Citrus soap", "Surface cleaner", "Shampoo"];
+							for (const [i, item_name] of names.entries()) {
+								const item_code = "SKU-" + i;
+								rows.sync_items.push(["item::" + item_code, {...rows.sync_items[0][1],item_code,item_name,barcodes:[String(800+i)]}]);
+								rows.sync_item_prices.push(["item_price::PX"+i, {...rows.sync_item_prices[0][1],item_code,name:"PX"+i,price_list_rate:115+i}]);
+								rows.sync_stock.push(["stock::"+item_code,{...rows.sync_stock[0][1],item_code,actual_qty:30+i}]);
+							}
 							rows.sync_items.push(["item::XYZ", {...rows.sync_items[0][1],item_code:"XYZ", item_name:"Second soap", barcodes:["654"]}]);
 							rows.sync_item_prices.push(["item_price::P2", {...rows.sync_item_prices[0][1],item_code:"XYZ",name:"P2",price_list_rate:100}]);
 							rows.sync_stock.push(["stock::XYZ",{...rows.sync_stock[0][1],item_code:"XYZ",actual_qty:21}]);
@@ -371,7 +378,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										opening: data.check_opening_shift.pos_opening_shift.name,
 										profile: "Shop",
 										user,
-										state: globalThis.retiredMarker && url.searchParams.get("register") === globalThis.retiredMarker
+										state: globalThis.forcedClose ? "Closed" : globalThis.retiredMarker && url.searchParams.get("register") === globalThis.retiredMarker
 											? "Retired"
 											: globalThis.testMarker && url.searchParams.get("register") === globalThis.testMarker
 											? "Native"
@@ -775,6 +782,15 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByText("Total 123.45 PKR").waitFor();
 				await page.getByTestId("cart-row-ABC").waitFor();
 				if (process.env.POS_CART_ORDER) {
+					const discountSwitch = page.locator(".discount-switch");
+					await discountSwitch.click();
+					await page.getByLabel("Discount per unit", {exact:true}).fill("1");
+					await page.getByRole("button",{name:"Apply",exact:true}).click();
+					await page.getByText("Total 122.45 PKR").waitFor();
+					await discountSwitch.click();
+					await page.getByLabel("Discount %", {exact:true}).fill("0");
+					await page.getByRole("button",{name:"Apply",exact:true}).click();
+					await page.getByText("Total 123.45 PKR").waitFor();
 					await page.getByLabel("Search items").fill("654");
 					await page.getByLabel("Search items").press("Enter");
 					await page.getByText("Total 223.45 PKR").waitFor();
@@ -782,8 +798,35 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					assert.equal(await rows.first().getAttribute("data-testid"), "cart-row-XYZ");
 					assert.equal(await page.locator(".cart-scroll").evaluate(el => el.scrollTop),0);
 					await page.setViewportSize({width:1600,height:900});
+					for (let i = 0; i < 6; i++) {
+						await page.getByLabel("Search items").fill(String(800+i));
+						await page.getByLabel("Search items").press("Enter");
+						await page.getByTestId("cart-row-SKU-"+i).waitFor();
+					}
+					await page.getByLabel("Search items").press("Escape");
+					await page.locator(".catalog").getByText("Synthetic soap",{exact:true}).waitFor();
+					const metrics = await page.locator(".cart-scroll").evaluate(el => ({
+						height: el.clientHeight, width: el.clientWidth, scroll: el.scrollWidth,
+						rows: [...el.querySelectorAll("tbody tr")].map(row => row.offsetHeight),
+						visible: [...el.querySelectorAll("tbody tr")].filter(row => row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom).length,
+					}));
+					console.log("Cart layout", JSON.stringify(metrics));
 					if (process.env.POS_TEST_CAPTURE)
-						await page.screenshot({path:path.join(os.tmpdir(),"pos27-order.png")});
+						await page.screenshot({path:path.join(os.tmpdir(),"pos28-cart.png")});
+					assert.equal(metrics.rows.length,8);
+					assert.ok(metrics.visible >= 6);
+					assert.ok(metrics.scroll <= metrics.width + 1);
+					await page.setViewportSize({width:390,height:844});
+					await rows.first().scrollIntoViewIfNeeded();
+					if (process.env.POS_TEST_CAPTURE)
+						await page.screenshot({path:path.join(os.tmpdir(),"pos28-mobile.png")});
+					assert.ok(await page.locator(".cart-scroll").evaluate(el => el.scrollWidth <= el.clientWidth+1));
+					await page.setViewportSize({width:1600,height:900});
+					for(let i=5;i>=0;i--) {
+						const line=page.getByTestId("cart-row-SKU-"+i);
+						await line.getByRole("button",{name:"Remove"}).click();
+						await line.waitFor({state:"hidden"});
+					}
 					await rows.first().getByLabel("Qty").fill("2");
 					await rows.first().getByRole("button",{name:"Apply"}).click();
 					await page.getByText("Total 323.45 PKR").waitFor();
@@ -973,6 +1016,21 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await syncPanel.getByText("Offline", { exact: true }).waitFor();
 				assert.deepEqual((await syncPanel.locator("dd").allTextContents()).slice(-4), ["1","1","0","0"]);
 				await closeSync();
+				if (process.env.POS_FORCED_CLOSE) {
+					await app.evaluate(() => { globalThis.forcedClose = true; });
+					await page.context().setOffline(false);
+					await page.evaluate(() => window.dispatchEvent(new Event("online")));
+					await page.getByText(/Billing stopped/).waitFor();
+					await syncButton.filter({hasText:"2 pending"}).waitFor();
+					assert.equal(await app.evaluate(() => globalThis.testPosts), 0);
+					await page.context().setOffline(true);
+					await page.getByText("Lock terminal").click();
+					await page.getByLabel("Cashier PIN").fill("2468");
+					await page.getByText("Unlock offline").click();
+					await page.getByText(/Billing stopped/).waitFor();
+					assert.equal(await app.evaluate(() => globalThis.testPosts), 0);
+					return;
+				}
 				if (dedicated && process.env.POS_OFFLINE_SHIFTS) {
 					const close = page.getByRole("button",{name:"Close device shift"});
 					if (!(await close.isVisible())) await page.getByText("Menu",{exact:true}).click();

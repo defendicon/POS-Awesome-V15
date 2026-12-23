@@ -227,12 +227,17 @@ def submit_invoice_outbox_entry(client_request_id, invoice, data=None, terminal=
         client_request_id=client_request_id,
     )
 
+    original = invoice_payload.get("posa_pos_opening_shift")
+    if terminal and (not original or data_payload.get("posa_pos_opening_shift", original) != original):
+        frappe.throw("Terminal invoices require one original opening.")
     with trusted_invoice_shift_reassignment(
         invoice_payload,
         data_payload,
         "offline_sync",
     ):
         if terminal:
+            if invoice_payload.get("posa_pos_opening_shift") != original:
+                frappe.throw("Terminal invoices cannot move to another opening.")
             from posawesome.posawesome.api.terminal_cutover import check_writer
 
             frappe.flags.pos_writer = terminal

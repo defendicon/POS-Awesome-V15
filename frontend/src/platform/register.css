@@ -206,30 +206,180 @@
 .history details[open] {
 	width: 100%;
 }
-.cart-scroll :deep(.posa-cart-item-row) {
-	background: var(--wash);
-	border-radius: 10px;
-	padding: 7px 6px;
-	margin-bottom: 8px;
-	border: 1px solid var(--line);
-}
-.cart-scroll :deep(.posa-cart-item-row td) {
+/* Scope density to the native invoice. Reports and printed receipts keep their layout. */
+.cart-table {
+	table-layout: fixed;
+	border-collapse: separate;
+	border-spacing: 0;
 	font-size: 13px;
-	min-width: 0;
-	overflow-wrap: anywhere;
+	line-height: 1.25;
 }
-.cart-scroll :deep(.posa-cart-item-row td:first-child) {
+.cart-table th,
+.cart-table :deep(.posa-cart-item-row > td) {
+	height: auto;
+	padding: 2px 3px;
+	vertical-align: middle;
+	overflow-wrap: anywhere;
+	text-align: right;
+	border-bottom: 1px solid var(--line);
+}
+.cart-table th {
+	background: var(--wash);
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 650;
+	height: 30px;
+}
+.invoice .discount-switch {
+	padding: 2px 8px;
+	min-height: 30px;
+	white-space: nowrap;
+	font-size: 12px;
+}
+.cart-table th:first-child,
+.cart-table :deep(td:first-child) {
+	text-align: left;
+	padding-left: 6px;
+}
+.cart-table th:nth-child(2) {
+	width: 12%;
+}
+.cart-table th:nth-child(3) {
+	width: 14%;
+}
+.cart-table th:nth-child(4) {
+	width: 11%;
+}
+.cart-table th:nth-child(5) {
+	width: 14%;
+}
+.cart-table th:nth-child(6) {
+	width: 15%;
+}
+.cart-table th:last-child {
+	width: 66px;
+}
+.cart-table th:is(:nth-child(3), :last-child),
+.cart-table td:nth-child(3) {
+	text-align: center;
+}
+.cart-table td:nth-child(6) {
 	font-weight: 700;
 }
-.cart-scroll input,
-.cart-scroll select {
-	padding: 7px 5px;
-	background: rgb(var(--v-theme-surface));
-	max-width: 100%;
+.cart-table :deep(tbody tr:hover),
+.cart-table :deep(tbody tr:focus-within) {
+	background: var(--wash);
 }
-.cart-scroll button {
-	font-size: 12px;
-	padding: 6px;
+.cart-table :is(input, select) {
+	width: 100%;
+	min-width: 0;
+	padding: 3px;
+	height: 26px;
+	font: inherit;
+	border: 1px solid var(--line);
+	border-radius: 5px;
+}
+.cart-table input {
+	text-align: right;
+	appearance: textfield;
+}
+.cart-table input::-webkit-inner-spin-button,
+.cart-table input::-webkit-outer-spin-button {
+	appearance: none;
+	margin: 0;
+}
+.cart-table small {
+	line-height: 1.1;
+	margin: 1px 0 0;
+	font-size: 10px;
+	color: var(--muted);
+	opacity: 1;
+}
+.line-actions {
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	gap: 2px;
+}
+.line-actions button {
+	display: grid;
+	place-items: center;
+	padding: 0;
+	width: 29px;
+	height: 30px;
+	border: none;
+	color: var(--danger);
+}
+.line-actions button:first-child:not(:last-child) {
+	color: var(--brand);
+	background: #13b68c22;
+}
+.line-actions button:disabled {
+	opacity: 0.35;
+}
+.line-actions button:hover:enabled {
+	background: #81929830;
+}
+@container (max-width: 445px) {
+	.cart-table,
+	.cart-table tbody {
+		display: block;
+	}
+	.cart-table thead {
+		display: none;
+	}
+	.cart-table :deep(.posa-cart-item-row) {
+		display: grid;
+		grid-template-columns: 1fr 1.2fr 1fr 78px;
+		align-items: center;
+		border-bottom: 1px solid var(--line);
+		padding: 3px 0;
+	}
+	.cart-table :deep(.posa-cart-item-row > td) {
+		border: 0;
+		padding: 2px 3px;
+		min-width: 0;
+	}
+	.cart-table :deep(td:first-child) {
+		grid-column: 1/3;
+	}
+	.cart-table td:nth-child(5) {
+		grid-area: 1/3;
+	}
+	.cart-table td:nth-child(6) {
+		grid-area: 1/4;
+	}
+	.cart-table td:nth-child(5)::before {
+		content: "Rate ";
+	}
+	.cart-table td:nth-child(6)::before {
+		content: "Total ";
+	}
+	.cart-table td:nth-child(2)::before {
+		content: "Qty";
+	}
+	.cart-table td:nth-child(3)::before {
+		content: "UOM";
+	}
+	.cart-table td:nth-child(4)::before {
+		content: "Disc %";
+	}
+	.cart-table.unit-mode td:nth-child(4)::before {
+		content: "Disc /u";
+	}
+	.cart-table td::before {
+		display: block;
+		font-size: 10px;
+		color: var(--muted);
+		font-weight: 500;
+	}
+	.cart-table :is(input, select) {
+		height: 34px;
+	}
+	.line-actions button {
+		width: 35px;
+		height: 38px;
+	}
 }
 .payment {
 	display: flex;

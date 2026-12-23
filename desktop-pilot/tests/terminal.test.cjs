@@ -1110,3 +1110,18 @@ test("catalog drops in-flight reads on lock and retries failed pages", async () 
 	await assert.rejects(read(), /unavailable/);
 	assert.equal((await read())[0].customer_name, "Buyer 3");
 });
+
+test("only a confirmed matching ERP closure blocks the original register and preserves its queue", async () => {
+	const { scopeOf, checkClosure } = require("../../frontend/src/offline/terminal/handover.mjs");
+	const meta = context();
+	const assignment = {independent:true, state:"native", marker:"original", scope:scopeOf(meta), queue:[{opening:"prior"}]};
+	const inv = {assignment, revision:42};
+	const owner = {user:meta.user, profile:meta.profile.name, opening:meta.opening, marker:"original", state:"Closed"};
+	const marks = [];
+	const store = { mark: async (...args) => marks.push(args) };
+	for (const change of [{state:"Native"}, {opening:"other"}, {marker:"other"}, {profile:"other"}, {user:"other"}]) {
+		assert.equal(await checkClosure(store, meta, inv, {...owner, ...change}, () => {}), false);
+	}
+	assert.equal(await checkClosure(store, meta, inv, owner, () => {}), true);
+	assert.deepEqual(marks, [[42, {...assignment,serverClosed:true}]]);
+});
