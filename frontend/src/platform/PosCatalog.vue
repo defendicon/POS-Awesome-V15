@@ -5,6 +5,7 @@ import ItemsSelectorTable from "../posapp/components/pos/items/ItemsSelectorTabl
 import ItemCard from "../posapp/components/pos/items/ItemCard.vue";
 const props = defineProps<{
 	host: TerminalHost;
+	sidebar?: boolean;
 	info: Prepared;
 	enabled?: boolean;
 	priceList?: string;
@@ -120,7 +121,7 @@ function typeSearch() {
 	tracked.value = undefined;
 	records.value = [];
 	loading.value = true;
-	timer = setTimeout(() => void search(), 240);
+	timer = setTimeout(() => void search(), 100);
 }
 onUnmounted(() => {
 	clearLive();
@@ -231,7 +232,7 @@ defineExpose({ invoiceSearch, show, refresh: () => search(offset.value) });
 </script>
 <template>
 	<section class="catalog">
-		<nav>
+		<nav v-if="!sidebar">
 			<button
 				v-for="(title, id) in sections"
 				:key="id"

@@ -213,6 +213,11 @@ const state = ref<any>(),
 	tenders = ref<(Tender & { locked?: boolean })[]>([]),
 	credit = ref(false),
 	confirm = ref("");
+const cartScroll = ref<HTMLElement>();
+// Keep source indexes for edits, stock, totals and receipt order.
+const visibleLines = computed(() =>
+	(state.value?.lines || []).map((line: any, i: number) => ({ line, i })).reverse(),
+);
 const refreshed = ref<Prepared>();
 const info = computed(() => refreshed.value || props.info);
 const fetching = ref(false),
@@ -572,6 +577,10 @@ async function send(action: any, printAfterSave = false) {
 		coupon.value = "";
 		showDrafts.value = false;
 		state.value = await request({ op: "read" });
+		if (action.op === "add")
+			void nextTick(() => {
+				if (cartScroll.value) cartScroll.value.scrollTop = 0;
+			});
 		if (
 			previousOffer &&
 			!state.value.offer &&
@@ -1008,6 +1017,7 @@ onUnmounted(() => {
 			/>
 			<div class="workspace" v-show="!dashboard" :class="{ reviewing: payment }">
 				<PosCatalog
+					sidebar
 					@section="activePanel = $event"
 					v-if="info"
 					ref="catalog"
@@ -1196,7 +1206,7 @@ onUnmounted(() => {
 										</button>
 									</p>
 								</div>
-								<div class="cart-scroll">
+								<div ref="cartScroll" class="cart-scroll">
 									<p v-if="!state.lines.length" class="empty">
 										<v-icon size="42" icon="mdi-cart-outline" /><strong
 											>Your cart is empty</strong
@@ -1217,7 +1227,7 @@ onUnmounted(() => {
 										</thead>
 										<tbody>
 											<CartItemRow
-												v-for="(line, i) in state.lines"
+												v-for="{ line, i } in visibleLines"
 												:key="state.revision + '-' + line.code"
 												:item="state.items[i]"
 												:controls-key="
@@ -1334,7 +1344,7 @@ onUnmounted(() => {
 											</CartItemRow>
 										</tbody>
 									</table>
-									<div v-else v-for="line in state.lines" :key="line.code">
+									<div v-else v-for="{ line } in visibleLines" :key="line.code">
 										{{ line.code }} × {{ line.qty }}
 										<button
 											v-if="!state.order"
@@ -2567,11 +2577,6 @@ form button {
 .customer :deep(.dp__main) {
 	width: 145px;
 	max-width: 100%;
-}
-.customer :deep(.customer-search > button) {
-	font-size: 16px;
-	padding: 6px 0;
-	font-weight: 650;
 }
 .invoice-search {
 	background: var(--wash);

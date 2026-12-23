@@ -297,7 +297,12 @@ export async function prepare(
 		}
 		const local =
 			window?.patches && !window.reload.has(resource)
-				? await mergeRows(resource, saved, previous, window.patches)
+				? await mergeRows(
+						resource,
+						saved,
+						(name, n) => previous(name, n, true),
+						window.patches,
+					)
 				: null;
 		while (true) {
 			const params = { ...args };

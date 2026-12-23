@@ -1058,3 +1058,55 @@ test("history bounds, groups retries and protects unreadable storage", async () 
 	assert.equal(saves,0);
 	assert.doesNotMatch(JSON.stringify(state),/private/);
 });
+
+test("search and checkout share pages, preserve price order and isolate quote mutations", async () => {
+	const { catalogIndex } = require("../../frontend/src/offline/terminal/catalogIndex.mjs");
+	const reads = [];
+	const check = () => {};
+	const index = catalogIndex({
+		page: (id, resource, n) => {
+			reads.push([id, resource, n]);
+			return { rows: [
+				{ item_code: "B", price_list_rate: n, customer: { name: "C" } },
+				{ item_code: "A", price_list_rate: n + 10 },
+			] };
+		},
+	});
+	const current = { id: "a", meta: { pages: { prices: 2 } } };
+	const keys = new Set(["A", "B"]);
+	const first = await index.page("a", "prices", 0, check);
+	assert.equal(reads.length, 1);
+	assert.ok(index.matches(first[0], ["item_code", "customer"], ["b", "name"]));
+	const selection = await index.select(current, "prices", keys, check);
+	assert.deepEqual(selection.rows.map(r => r.price_list_rate), [0, 10, 1, 11]);
+	selection.rows[0].customer.name = "edited";
+	for (let i = 0; i < 20; i++) {
+		const quote = await index.select(current, "prices", ["B"], check);
+		assert.equal(quote.rows[0].customer.name, "C");
+	}
+	assert.equal(reads.length, 2);
+	await assert.rejects(index.page("a", "prices", 0, () => { throw Error("locked"); }), /locked/);
+	current.id = "b";
+	await index.select(current, "prices", keys, check);
+	assert.equal(reads.length, 4);
+	index.clear();
+	await index.page("b", "prices", 0, check);
+	assert.equal(reads.length, 5);
+});
+
+test("catalog drops in-flight reads on lock and retries failed pages", async () => {
+	const { catalogIndex } = require("../../frontend/src/offline/terminal/catalogIndex.mjs");
+	let attempts = 0;
+	const index = catalogIndex({
+		page: async () => {
+			attempts++;
+			if (attempts === 1) index.clear();
+			if (attempts === 2) throw Error("unavailable");
+			return { rows: [{ name: "C", customer_name: "Buyer " + attempts }] };
+		},
+	});
+	const read = () => index.page("g", "customers", 0, () => {});
+	await assert.rejects(read(), /Catalog changed/);
+	await assert.rejects(read(), /unavailable/);
+	assert.equal((await read())[0].customer_name, "Buyer 3");
+});

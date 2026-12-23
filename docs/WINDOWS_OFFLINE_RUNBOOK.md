@@ -1,10 +1,24 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.25.0
+## Release decision for 0.27.0
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
 The [original cash sale tests](evidence/offline-cash-sale.md) and [invoice recovery tests](evidence/reconnect-print.md) cover earlier versions. Repeat them with the new profile settings. Keep accounting reports, card processing, second-person approvals, complex taxes and unsupported promotions on web POS. Windows supports system printing and interactive QZ Tray receipt copies.
+
+## Startup and realtime updates in 0.27.0
+
+Exit the previous tray process and upgrade in place. Keep the Windows profile and SQLite files. No schema or ERPNext change is required from 0.26.0. The first successful catalog refresh writes encrypted page directories. Until then the app can still read older pages at the previous speed.
+
+The unlocked terminal uses compact records to find rows and loads the full details for quoting. Journal sync reuses existing encrypted rows and updates changed lookup entries after SQLite commits. Page directories are still checked and staged for the new snapshot. A baseline sync, incompatible journal or changed scope can require rebuilding the indexes. Locking drops the in-memory indexes. Reopening uses the saved directories.
+
+On a test site, compare cold billing preview after refresh with a subsequent offline restart. Update and remove records, then verify customer price lists, barcodes, available stock, group filters and multiple prices after refresh. Navigate between Billing, Customers, Stock and Prices using the sidebar. Search by customer code, phone and name, then add two products. The latest new line should be first. Edit and remove it and verify the other line, total and receipt order.
+
+## Catalog performance in 0.26.0
+
+No server or database upgrade is required from 0.25.0. The first billing preview reads the encrypted catalog and builds temporary indexes in the unlocked host. A large profile can take longer on this first read and use more memory. Subsequent searches and quotes reuse matching rows. Locking the terminal or publishing a new snapshot invalidates the indexes. The register still reads current carts, sales, payment state and reservations from SQLite.
+
+On staging, compare the initial preview with subsequent barcode searches, customer selection, quantity edits and payment. Check a customer-specific price, multiple matching prices, a discount and reserved stock. Change a price and stock on the server, allow the catalog to refresh, then verify the new quote. Lock and unlock offline and repeat. Preserve the existing data directory when updating.
 
 ## Automatic register recovery in 0.25.0
 

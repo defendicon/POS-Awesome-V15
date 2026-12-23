@@ -149,9 +149,15 @@ function snapshots(file, checkpoint = () => {}) {
 				hkdfSync("sha256", secret, "POS catalog v3", purpose, 32);
 			keys = { index: derive("reference"), data: derive("row") };
 		},
-		indexRows(id, resource, rows) {
+		indexRows(id, resource, rows, refs) {
 			assert(staging === id && keys);
-			return rows.map((row) => encode(resource, row));
+			return rows.map((row, i) => {
+				const ref = refs?.[i];
+				if (!ref) return encode(resource, row);
+				assert(existing.has(ref));
+				retained.delete(ref);
+				return ref;
+			});
 		},
 		readRows(id, refs) {
 			assert(active().generation === id && keys);

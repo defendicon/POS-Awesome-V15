@@ -62,7 +62,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 	const partition =
 		"persist:pos-erp-" + createHash("sha256").update(site).digest("hex");
 	let savedMarker = "";
-	for (const phase of (process.env.POS_REALTIME || process.env.POS_RECOVERY) ? [0] : process.env.POS_TRAY_START ? [0, 1] : [0, 1, 2, 3]) {
+	for (const phase of (process.env.POS_REALTIME || process.env.POS_RECOVERY) ? [0] : (process.env.POS_TRAY_START || process.env.POS_CART_ORDER) ? [0, 1] : [0, 1, 2, 3]) {
 		const startup = phase === 1 && !!process.env.POS_TRAY_START;
 		const first = phase === 0;
 		const dedicated = !process.env.POS_LEGACY_SHIFT;
@@ -85,7 +85,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			const closeSync = () => syncPanel.getByRole("button", { name: "Close sync details" }).click();
 			if (first || phase === 3 || startup) {
 				await app.evaluate(
-					({ session, app }, { partition, access, savedMarker, dedicated }) => {
+					({ session, app }, { partition, access, savedMarker, dedicated, multiple }) => {
 						globalThis.testMarker = savedMarker;
 						const ses = session.fromPartition(partition, {
 							cache: false,
@@ -245,6 +245,11 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								],
 							],
 						};
+						if (multiple) {
+							rows.sync_items.push(["item::XYZ", {...rows.sync_items[0][1],item_code:"XYZ", item_name:"Second soap", barcodes:["654"]}]);
+							rows.sync_item_prices.push(["item_price::P2", {...rows.sync_item_prices[0][1],item_code:"XYZ",name:"P2",price_list_rate:100}]);
+							rows.sync_stock.push(["stock::XYZ",{...rows.sync_stock[0][1],item_code:"XYZ",actual_qty:21}]);
+						}
 						let committed = null;
 						globalThis.testPosts = 0;
 						app.on("web-contents-created", (_event, contents) => {
@@ -533,7 +538,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							return handleFixture(request);
 						});
 					},
-					{ partition, access: await provision(), savedMarker, dedicated },
+					{ partition, access: await provision(), savedMarker, dedicated, multiple:!!process.env.POS_CART_ORDER },
 				);
 			}
 			if (startup) {
@@ -581,7 +586,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					["Prices", "131.25"],
 					["Stock", "27"],
 				]) {
-					await page.getByText(tab + " 1").click();
+					await page.getByRole("navigation",{name:"Register navigation"}).getByRole("button",{name:tab,exact:true}).click();
 					await page
 						.locator(".catalog")
 						.getByRole("cell", { name: value, exact: true })
@@ -701,10 +706,16 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			}
 			if (!first) {
 				await page.locator(".customer .dp__input").waitFor();
-				await page.locator(".customer-search > button").click();
+				assert.equal(await page.locator(".catalog > nav:first-child").count(),0);
 				await page.getByLabel("Find customer").fill("C1 sample");
 				await page.locator(".picker button[data-result]").waitFor();
 				await page.getByLabel("Find customer").press("Escape");
+				if (process.env.POS_CART_ORDER) {
+					await page.getByLabel("Find customer").fill("C1");
+					await page.getByLabel("Find customer").press("Enter");
+					await page.locator(".customer-search .picker").waitFor({state:"hidden"});
+					await page.getByLabel("Search items").waitFor();
+				}
 			}
 			await page.getByLabel("Search items").fill("no-such-code");
 			await page
@@ -716,22 +727,22 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				.locator(".catalog")
 				.getByText("Synthetic soap", { exact: true })
 				.waitFor();
-			await page
+			await page.locator(".catalog")
 				.getByRole("button", { name: "Search", exact: true })
 				.click();
 			await page
 				.locator(".catalog")
 				.getByText("Synthetic soap", { exact: true })
 				.waitFor();
-			await page.getByText("Customers 1").click();
+			await page.getByRole("navigation",{name:"Register navigation"}).getByRole("button",{name:"Customers",exact:true}).click();
 			await page.getByLabel("Search customers").fill("C1 sample");
 			await page.getByRole("cell", { name: "Sample customer" }).waitFor();
-			await page.getByText("Prices 1").click();
+			await page.getByRole("navigation",{name:"Register navigation"}).getByRole("button",{name:"Prices",exact:true}).click();
 			await page
 				.locator(".catalog")
 				.getByRole("cell", { name: "123.45", exact: true })
 				.waitFor();
-			await page.getByText("Stock 1").click();
+			await page.getByRole("navigation",{name:"Register navigation"}).getByRole("button",{name:"Stock",exact:true}).click();
 			await page.getByRole("cell", { name: "17", exact: true }).waitFor();
 			if (phase === 1) {
 				await page.getByText(dedicated ? "Open cashier shift" : "Open Shift", { exact: true }).click();
@@ -751,7 +762,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					await page.setViewportSize({ width: 1024, height: 720 });
 				}
 
-				await page.getByText("Items 1").click();
+				await page.getByRole("navigation",{name:"Register navigation"}).getByRole("button",{name:"Billing",exact:true}).click();
 				await page
 					.getByRole("button", { name: "Card", exact: true })
 					.click();
@@ -763,6 +774,23 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page.getByLabel("Search items").press("Enter");
 				await page.getByText("Total 123.45 PKR").waitFor();
 				await page.getByTestId("cart-row-ABC").waitFor();
+				if (process.env.POS_CART_ORDER) {
+					await page.getByLabel("Search items").fill("654");
+					await page.getByLabel("Search items").press("Enter");
+					await page.getByText("Total 223.45 PKR").waitFor();
+					const rows = page.locator(".cart-scroll [data-testid^=cart-row-]");
+					assert.equal(await rows.first().getAttribute("data-testid"), "cart-row-XYZ");
+					assert.equal(await page.locator(".cart-scroll").evaluate(el => el.scrollTop),0);
+					await page.setViewportSize({width:1600,height:900});
+					if (process.env.POS_TEST_CAPTURE)
+						await page.screenshot({path:path.join(os.tmpdir(),"pos27-order.png")});
+					await rows.first().getByLabel("Qty").fill("2");
+					await rows.first().getByRole("button",{name:"Apply"}).click();
+					await page.getByText("Total 323.45 PKR").waitFor();
+					await rows.first().getByRole("button",{name:"Remove"}).click();
+					await page.getByText("Total 123.45 PKR").waitFor();
+					await page.getByLabel("Search items").fill("321");
+				}
 				await page
 					.getByLabel("Items Group")
 					.selectOption({ label: "Soap" });
@@ -919,7 +947,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				await page
 					.getByText(/Pending on this device/)
 					.waitFor({ state: "hidden" });
-				await page.getByText("Items 1").click();
+				await page.getByRole("navigation",{name:"Register navigation"}).getByRole("button",{name:"Billing",exact:true}).click();
 				await page
 					.getByRole("button", { name: "Add", exact: true })
 					.click();

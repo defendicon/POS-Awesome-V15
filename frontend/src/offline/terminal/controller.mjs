@@ -6,6 +6,7 @@ import {
 	replayShifts,
 	hasWork,
 } from "./offlineShifts.mjs";
+import { catalogIndex, normalize } from "./catalogIndex.mjs";
 import { discoverShift, openDeviceShift } from "./deviceShifts.mjs";
 import { currentContext, prepare } from "./prepare.mjs";
 import { policy, nextAttempt } from "./access.mjs";
@@ -51,7 +52,7 @@ const labels = {
 	],
 	stock: ["item_code", "warehouse", "actual_qty"],
 };
-const normalize = (s) => String(s).normalize("NFKC").toLowerCase().trim();
+
 function summary(context) {
 	const { site, user, opening, profile: p } = context;
 	return {
@@ -88,6 +89,7 @@ export function terminal({
 		refreshing = false,
 		delivering = false,
 		preparedSession = null;
+	const index = catalogIndex(store);
 	let offlinePreview = null;
 	async function activeSnapshot() {
 		const current = await store.active();
@@ -337,6 +339,7 @@ export function terminal({
 				throw Error("Profile, user or shift changed. Prepare again.");
 			const id = generate();
 			await store.begin(id);
+			const staged = new Map();
 			const meta = await prepare(
 				expected,
 				async (...args) => {
@@ -346,12 +349,29 @@ export function terminal({
 				async (page) => {
 					check();
 					await store.stage(id, page);
+					if (!locked) {
+						if (!staged.has(page.resource))
+							staged.set(page.resource, []);
+						staged.get(page.resource).push(page);
+					}
 				},
-				async (resource, index) => {
+				async (resource, number, journal) => {
 					check();
-					return index < current.meta.pages[resource]
-						? store.page(current.id, resource, index)
-						: null;
+					if (number >= current.meta.pages[resource]) return null;
+					if (journal && !locked)
+						return index.previous(
+							current.id,
+							resource,
+							number,
+							check,
+						);
+					if (journal && store.projectedPage)
+						return store.projectedPage(
+							current.id,
+							resource,
+							number,
+						);
+					return store.page(current.id, resource, number);
 				},
 				current.meta,
 				{ preserveAccess: !!locked },
@@ -393,6 +413,8 @@ export function terminal({
 				policy(meta, {}, now(), access.expires);
 				await store.publish(id, meta);
 				stillCurrent(ticket);
+				if (meta.incremental) index.publish(current.id, id, staged);
+				else index.clear();
 				access.id = id;
 				const published = { id, meta, guard: {} };
 				bind(published, source, assignment, ticket);
@@ -531,6 +553,7 @@ export function terminal({
 		}
 	}
 	async function lock() {
+		index.clear();
 		interruptBackground();
 		revision++;
 		setup = closePreview = offlinePreview = null;
@@ -1320,6 +1343,7 @@ export function terminal({
 					return { currentSession, owner };
 				};
 				const result = await checkout({
+					index,
 					current,
 					access,
 					store,
@@ -1425,12 +1449,13 @@ export function terminal({
 					words = needle.split(/\s+/),
 					results = [];
 				for (
-					let index = 0;
-					index < meta.pages[resource] && results.length < 31;
-					index++
+					let page = 0;
+					page < meta.pages[resource] && results.length < 31;
+					page++
 				) {
-					stillCurrent(ticket);
-					const { rows } = await store.page(id, resource, index);
+					const rows = await index.page(id, resource, page, () =>
+						stillCurrent(ticket),
+					);
 					for (const row of rows) {
 						if (
 							resource === "items" &&
@@ -1440,19 +1465,7 @@ export function terminal({
 							continue;
 						if (
 							needle &&
-							!words.every((word) =>
-								labels[resource].some((key) => {
-									const value = row[key];
-									return (
-										value != null &&
-										normalize(
-											typeof value === "object"
-												? JSON.stringify(value)
-												: value,
-										).includes(word)
-									);
-								}),
-							)
+							!index.matches(row, labels[resource], words)
 						)
 							continue;
 						if (skipped++ < offset) continue;
@@ -1502,6 +1515,7 @@ export function terminal({
 						view(current);
 					};
 					const preview = await checkout({
+						index,
 						current,
 						access,
 						store,

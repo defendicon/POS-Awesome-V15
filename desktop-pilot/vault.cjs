@@ -44,6 +44,24 @@ function vault(file, safeStorage, delivery = () => {}) {
 			throw Error("Terminal data mismatch. Prepare again.");
 		return payload.data;
 	};
+	// Only objects read from authenticated page directories can reuse a
+	// ciphertext reference. Remote fields never provide storage references.
+	const references = new WeakMap();
+	async function readPage(id, resource, index, compact) {
+		const page = await open(
+			[id, resource, index].join("/"),
+			await run("page", id, resource, index),
+		);
+		if (!page.refs) return page;
+		await unlockCatalog();
+		const { refs, directory, ...metadata } = page;
+		if (compact && directory) {
+			if (directory.length !== refs.length) throw Error("Invalid catalog directory");
+			directory.forEach((row,i) => references.set(row, {resource,ref:refs[i]}));
+			return { ...metadata, rows: directory };
+		}
+		return { ...metadata, rows: await run("readRows", id, refs) };
+	}
 	let unlocking;
 	async function unlockCatalog() {
 		if (!unlocking)
@@ -130,7 +148,24 @@ function vault(file, safeStorage, delivery = () => {}) {
 		async stage(id, page) {
 			const { rows, ...indexData } = page;
 			const { resource, page: index } = indexData;
-			indexData.refs = await run("indexRows", id, resource, rows);
+			const refs = rows.map(row => {
+				const entry = references.get(row);
+				return entry?.resource === resource ? entry.ref : null;
+			});
+			indexData.refs = await run("indexRows", id, resource,
+				rows.map((row,i) => refs[i] ? null : row), refs);
+			const fields = {
+				items: ["item_code", "item_group"],
+				customers: ["name", "customer_name", "mobile_no", "default_price_list", "customer_group"],
+				prices: ["name", "item_code", "price_list", "price_list_rate", "supplier", "customer", "selling"],
+				stock: ["item_code", "warehouse", "actual_qty"],
+			}[resource];
+			if (fields) {
+				indexData.directory = rows.map(row => Object.fromEntries(
+					fields.filter(key => Object.hasOwn(row,key)).map(key => [key,row[key]]),
+				));
+				rows.forEach((row,i) => references.set(row,{resource,ref:indexData.refs[i]}));
+			}
 			await run(
 				"stage",
 				id,
@@ -160,15 +195,15 @@ function vault(file, safeStorage, delivery = () => {}) {
 		async guard(id, value) {
 			await run("guard", id, await seal(id + "/guard", value));
 		},
-		async page(id, resource, index) {
-			const page = await open(
-				[id, resource, index].join("/"),
-				await run("page", id, resource, index),
-			);
-			if (!page.refs) return page;
-			await unlockCatalog();
-			const { refs, ...metadata } = page;
-			return { ...metadata, rows: await run("readRows", id, refs) };
+		page: (id, resource, index) => readPage(id, resource, index, false),
+		projectedPage: (id, resource, index) => readPage(id, resource, index, true),
+		async hydrate(id, rows) {
+			const missing = rows.filter(row => references.has(row));
+			if (!missing.length) return rows;
+			const refs = missing.map(row => references.get(row).ref);
+			const full = await run("readRows", id, refs);
+			let i = 0;
+			return rows.map(row => references.has(row) ? full[i++] : row);
 		},
 		async register(id, scope, warehouse) {
 			const args = [id, digest(scope), digest(warehouse)];

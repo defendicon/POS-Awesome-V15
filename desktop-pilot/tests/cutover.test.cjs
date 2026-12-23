@@ -401,3 +401,60 @@ test("fresh register keeps device and retries lost confirmation without a second
 	assert.equal(inv.assignment.state, "native");
 	assert.equal(await recoverRegister(args, inv, server), false);
 });
+
+test("encrypted directories load selected rows and carry unchanged rows through a committed refresh", async t => {
+	const { vault } = require("../vault.cjs");
+	const { catalogIndex } = require("../../frontend/src/offline/terminal/catalogIndex.mjs");
+	const file = temporary(t);
+	const storage = {
+		isAsyncEncryptionAvailable: async () => true,
+		encryptStringAsync: async s => Buffer.from(s).reverse(),
+		decryptStringAsync: async buf => ({result:Buffer.from(buf).reverse().toString()}),
+	};
+	let store = vault(file, storage);
+	const meta = {pages:{items:1}};
+	const items = [
+		{item_code:"A",item_group:"Same",barcodes:["001"]},
+		{item_code:"B",item_group:"Old",barcodes:["002"]},
+		{item_code:"C",item_group:"Deleted",barcodes:["003"]},
+	];
+	const page = rows => ({resource:"items",page:0,rows});
+	try {
+		await store.begin("before");
+		await store.stage("before",page(items));
+		await store.publish("before",meta);
+		await store.close();
+		store = vault(file,storage);
+		let reads = 0;
+		const loaded = [];
+		const index = catalogIndex({
+			projectedPage: (...args) => { reads++; return store.projectedPage(...args); },
+			hydrate: (id,rows) => {
+				loaded.push(...rows.map(row=>row.item_code));
+				return store.hydrate(id,rows);
+			},
+		});
+		const check = () => {};
+		const select = (id,keys) => index.select({id,meta},"items",keys,check);
+		const original = await index.previous("before","items",0,check);
+		assert.equal(original.rows[0].barcodes,undefined);
+		assert.deepEqual((await select("before",["A"])).rows,[items[0]]);
+		assert.deepEqual(loaded,["A"]);
+		const edited = {...items[1],item_group:"New",barcodes:["004"]};
+		const inserted = {item_code:"D",item_group:"New",barcodes:["005"]};
+		const next = page([edited,original.rows[0],inserted]);
+		await store.begin("after");
+		await store.stage("after",next);
+		assert.deepEqual((await select("before",["B"])).rows,[items[1]]);
+		await store.publish("after",meta);
+		index.publish("before","after",new Map([["items",[next]]]));
+		const result = await select("after",["A","B","C","D"]);
+		assert.deepEqual(result.rows,[edited,items[0],inserted]);
+		assert.deepEqual([...result.groups].sort(),["New","Same"]);
+		assert.equal(reads,1);
+		assert.deepEqual(loaded,["A","B","B","D"]);
+		assert.deepEqual((await store.page("after","items",0)).rows,result.rows);
+	} finally {
+		await store.close();
+	}
+});

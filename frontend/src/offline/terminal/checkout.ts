@@ -1,3 +1,4 @@
+import { catalogIndex } from "./catalogIndex.mjs";
 import { resolveMixedQuantities } from "./promotions";
 import { recordShift, shiftView } from "./shifts";
 import { localOffer } from "./promotions";
@@ -686,6 +687,7 @@ export async function checkout({
 	current,
 	access,
 	store,
+	index = catalogIndex(store),
 	command,
 	source,
 	review,
@@ -1239,31 +1241,22 @@ export async function checkout({
 		"payments",
 		...(p.currency === meta.companyCurrency ? [] : ["currencies"]),
 	]) {
-		const rows: Row[] = [];
-		for (let i = 0; i < meta.pages[resource]; i++) {
-			check();
-			const page = await store.page(id, resource, i);
-			for (const row of page.rows) {
-				if (resource === "rules" && row.free_item)
-					codes.add(row.free_item);
-				if (
-					preview &&
-					resource === "items" &&
-					typeof row.item_group === "string" &&
-					row.item_group
-				)
-					groups.add(row.item_group);
-				if (
-					resource === "customers"
-						? row.name === cart.customer
-						: resource === "currencies" ||
-							resource === "payments" ||
-							resource === "rules" ||
-							codes.has(row.item_code)
-				)
-					rows.push(row);
-			}
-		}
+		const keys =
+			resource === "customers"
+				? [cart.customer]
+				: ["items", "prices", "stock"].includes(resource)
+					? codes
+					: null;
+		const { rows, groups: itemGroups } = await index.select(
+			current,
+			resource,
+			keys,
+			check,
+		);
+		if (resource === "rules")
+			for (const row of rows) if (row.free_item) codes.add(row.free_item);
+		if (preview && resource === "items")
+			for (const group of itemGroups) groups.add(group);
 		catalog[resource] = rows;
 	}
 	check();
@@ -1381,17 +1374,13 @@ export async function checkout({
 			);
 			if (response.offer.gift && !codes.has(response.offer.gift)) {
 				for (const key of ["items", "stock"]) {
-					for (let page = 0; page < meta.pages[key]; page++) {
-						const part = await store.page(id, key, page);
-						check();
-						const row = part.rows.find(
-							(r: Row) => r.item_code === response.offer.gift,
-						);
-						if (row) {
-							catalog[key].push(row);
-							break;
-						}
-					}
+					const { rows } = await index.select(
+						current,
+						key,
+						[response.offer.gift],
+						check,
+					);
+					if (rows.length) catalog[key].push(rows[0]);
 				}
 			}
 			cart.coupon = response.offer;

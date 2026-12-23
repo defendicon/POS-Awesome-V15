@@ -76,6 +76,7 @@ export async function verifyOffline(signed) {
 		"deviceShifts",
 		"offlineShifts",
 		"catalogEvents",
+		"catalogIndex",
 		"syncStatus",
 		"grant",
 		"handover",

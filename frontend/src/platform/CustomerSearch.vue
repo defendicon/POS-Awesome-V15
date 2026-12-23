@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, nextTick, onUnmounted } from "vue";
+import { ref, onUnmounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; label: string; disabled: boolean }>();
 const emit = defineEmits<{ choose: [id: string]; lock: []; browse: [] }>();
-type Customer = { name: string; customer_name?: string; mobile_no?: string };
+type Customer = { name: string; customer_name?: string; mobile_no?: string; exact?: boolean };
 const query = ref(""),
 	opened = ref(false),
 	field = ref<HTMLInputElement>(),
@@ -21,13 +21,14 @@ function close() {
 	cursor.value = -1;
 }
 onUnmounted(close);
-function refresh() {
+function refresh(submit = false) {
+	opened.value = true;
 	const id = ++version;
 	clearTimeout(timer);
 	results.value = [];
 	cursor.value = -1;
 	message.value = "Searching…";
-	timer = setTimeout(async () => {
+	const search = async () => {
 		try {
 			const r = await props.host.request("search", {
 				resource: "customers",
@@ -36,23 +37,31 @@ function refresh() {
 			});
 			if (id !== version) return;
 			if (r.error || !r.value) throw Error(r.error || "Customer search unavailable.");
-			results.value = (r.value as { results: Customer[] }).results;
+			const data = r.value as { results: Customer[]; more: boolean };
+			results.value = data.results;
+			if (submit && !data.more && query.value.trim()) {
+				const exact = data.results.filter((row) => row.exact);
+				const hit =
+					exact.length === 1
+						? exact[0]
+						: data.results.length === 1
+							? data.results[0]
+							: undefined;
+				if (hit) return choose(hit);
+			}
 			message.value = results.value.length ? "" : "No customers found";
 		} catch (e) {
 			if (id !== version) return;
 			message.value = String(e);
 			if (/expired|locked|access denied/i.test(message.value)) emit("lock");
 		}
-	}, 200);
-}
-function open() {
-	opened.value = true;
-	refresh();
-	void nextTick(() => field.value?.focus());
+	};
+	if (submit) void search();
+	else timer = setTimeout(search, 100);
 }
 function move(delta: number) {
 	cursor.value = Math.max(0, Math.min(results.value.length - 1, cursor.value + delta));
-	const buttons = field.value?.parentElement?.querySelectorAll("button[data-result]");
+	const buttons = field.value?.closest(".customer-search")?.querySelectorAll("button[data-result]");
 	buttons?.[cursor.value]?.scrollIntoView({ block: "nearest" });
 }
 function choose(row?: Customer) {
@@ -66,25 +75,29 @@ function blur(event: FocusEvent) {
 </script>
 <template>
 	<div class="customer-search" @focusout="blur" @keydown.esc.prevent="close">
-		<small>Customer Details</small>
-		<button type="button" :disabled="disabled" @click="open">
-			{{ label }} <v-icon icon="mdi-chevron-down" />
-		</button>
-		<div v-if="opened" class="picker">
+		<small>Customer · {{ label }}</small>
+		<div class="lookup">
+			<v-icon icon="mdi-magnify" />
 			<input
 				ref="field"
 				v-model="query"
 				aria-label="Find customer"
 				maxlength="140"
 				type="search"
-				placeholder="Name, phone or customer ID"
-				@input="refresh"
+				:disabled="disabled"
+				placeholder="Name, phone or ID"
+				@focus="refresh()"
+				@click="!opened && refresh()"
+				@input="refresh()"
 				@keydown.down.prevent="move(1)"
 				@keydown.up.prevent="move(-1)"
-				@keydown.enter.prevent="
-					choose(results[cursor] ?? (results.length === 1 ? results[0] : undefined))
-				"
+				@keydown.enter.stop.prevent="cursor >= 0 ? choose(results[cursor]) : refresh(true)"
 			/>
+			<button type="button" :disabled="disabled" @mousedown.prevent @click="refresh(true)">
+				Search
+			</button>
+		</div>
+		<div v-if="opened && !disabled" class="picker">
 			<small v-if="message" role="status">{{ message }}</small>
 			<button
 				v-for="(r, i) in results"
@@ -124,8 +137,9 @@ function blur(event: FocusEvent) {
 	overflow: auto;
 	padding: 8px;
 	border-radius: 8px;
-	background: #172724;
-	color: #f2f7f5;
+	background: rgb(var(--v-theme-surface));
+	color: inherit;
+	border: 1px solid var(--line);
 	box-shadow: 0 8px 24px #0005;
 }
 button,
@@ -145,10 +159,30 @@ small {
 	display: block;
 	opacity: 0.78;
 }
-input {
-	border: 1px solid #77a99d;
-	background: #192927;
-	position: sticky;
-	top: 0;
+.lookup {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	margin-top: 6px;
+	background: var(--wash, #192927);
+	border: 1px solid var(--line, #77a99d);
+	border-radius: 9px;
+	padding: 4px 4px 4px 8px;
+}
+.lookup:focus-within {
+	border-color: #36bba6;
+}
+.lookup input {
+	min-width: 0;
+	flex: 1;
+	padding: 6px 0;
+	outline: none;
+	background: transparent;
+}
+.lookup button {
+	width: auto;
+	background: #087761;
+	color: white;
+	font-weight: 600;
 }
 </style>
