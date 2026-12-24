@@ -164,6 +164,22 @@ class TestCutover(unittest.TestCase):
                     self.frappe.get_list.assert_not_called()
             self.assertEqual(self.frappe.get_list.call_args.kwargs["filters"]["company"], "Co")
 
+    def test_terminal_rewards_require_current_balance_currency_and_single_source(self):
+        self.api.reward_balance = lambda *a: dict(program="P", points=10, factor=2, currency="PKR")
+        self.api.card_balance = lambda *a, **kw: dict(balance=20, currency="PKR")
+        self.frappe.db.get_single_value = lambda *a: 2
+        sale = dict(doctype="Sales Invoice", pos_profile="Shop", customer="C", currency="PKR", grand_total=55)
+        loyalty = dict(sale, loyalty_program="P", redeem_loyalty_points=1, loyalty_points=10, loyalty_amount=20)
+        gift = {"gift_card_redemptions": [{"gift_card_code": "TEST", "amount": 20}]}
+        with patch.dict(sys.modules, {"frappe.utils": types.SimpleNamespace(flt=round)}):
+            self.api.validate_reward(loyalty, {})
+            self.api.validate_reward(sale, gift)
+            for invoice, data in [(dict(loyalty, loyalty_amount=21), {}), (loyalty, gift),
+                                  (dict(sale, currency="USD"), gift),
+                                  (sale, {"gift_card_redemptions": [{"amount": 21}]})]:
+                with self.assertRaises(PermissionError):
+                    self.api.validate_reward(invoice, data)
+
     def test_device_cash_uses_verified_shift_and_returns_cumulative_outflow(self):
         from unittest.mock import Mock
         shift = types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co", posa_register_session="R")

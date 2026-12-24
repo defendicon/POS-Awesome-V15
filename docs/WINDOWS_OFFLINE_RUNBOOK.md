@@ -1,6 +1,16 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.30.0
+## Release decision for 0.31.0
+
+**Test site only.** Deploy the matching Python code and restart workers before installing. Quit the previous tray process and verify a backup under the original Windows account first. SQLite upgrades to version 5 and retains a pre-upgrade checkpoint. Never downgrade over the current database or restore an old queue over newer transactions.
+
+- **Customers** — With an empty sale and no pending invoices, choose New customer. Offline, enter the exact permitted ERPNext group and territory. The request is encrypted locally and bound to the original site, profile, company, user and cashier. Reopen that billing screen online for retry or choose Customers pending. A successful server acknowledgement and catalog refresh are required before billing that customer. Customer requests have their own pending counter. A rejected request can delay following requests. Resolve duplicates and permissions in ERPNext before retrying.
+- **Promotions** — Check mixed item codes, exact brand and exact item group rules with stock UOM conversion. Test just below, exactly on and above each quantity threshold. The highest eligible supplied quantity slab applies. Confirm the resulting price against web POS. Cumulative, expression-based or cross-product rewards still need web review.
+- **Rewards** — In payment, open Loyalty points and gift cards. Check the balance online, then apply whole points or a partial gift card amount. Leave a positive remaining payment and check the recalculated split. Only regular company-currency Sales Invoices qualify. The original customer, program, card status and balance are checked again where applicable. Applying a redemption resets the split. An offline receipt remains provisional until ERPNext confirms the queued sale. Do not release goods against an unconfirmed redemption. A competing redemption can require review. Use web for reward returns, issuing cards and top-ups.
+- **Cash** — With no cart or pending invoice on a dedicated online shift, open Menu then Cash movements. Confirm the configured account, amount and reason. Expense and Deposit both remove cash from the till. After an uncertain response choose Check pending movement and reconcile in ERPNext before attempting any new request. ERPNext remains authoritative. Cashier declarations track sale tenders only. Device count previews use the last confirmed cash movement total and can differ after server edits. Confirm closing online after a cancellation.
+- **Verification** — On a disposable bench check submitted documents, gift liability, loyalty entries, GL, stock, cash counts, cancellation and both receipt paths. Include an expired card, stale points, rejected expense and interrupted submit. Run the packaged reconnect test with POS_CUSTOMER_QUEUE=1 for encrypted customer restart coverage.
+
+## Previous release 0.30.0
 
 Deploy the matching server app and restart workers. No schema additions in this release. Use a disposable profile and register. While online with an empty cart, no drafts and no pending invoices, choose **New customer**, enter a name and mobile, and select a permitted group and territory. Verify that the customer is searchable after sync. If confirmation is lost, search ERPNext before retrying. No customer write is queued offline.
 

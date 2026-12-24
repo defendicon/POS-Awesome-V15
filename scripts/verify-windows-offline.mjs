@@ -75,6 +75,8 @@ export async function verifyOffline(signed) {
 		"controller",
 		"deviceShifts",
 		"offlineShifts",
+		"cashMovement",
+		"customerQueue",
 		"catalogEvents",
 		"catalogIndex",
 		"syncStatus",

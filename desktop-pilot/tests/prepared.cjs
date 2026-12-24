@@ -713,6 +713,25 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 			}
 			if (!first) {
 				await page.locator(".customer .dp__input").waitFor();
+				if(process.env.POS_CUSTOMER_QUEUE && phase===1){
+					await page.getByRole("button",{name:"New customer"}).click();
+					await page.getByLabel("Customer name",{exact:true}).fill("Local Sample Customer");
+					await page.getByLabel("Mobile number").fill("03012345678");
+					await page.getByPlaceholder("ERPNext customer group").fill("Retail");
+					await page.getByPlaceholder("ERPNext territory").fill("Local");
+					await page.getByRole("button",{name:"Save offline"}).click();
+					await page.getByText(/Saved offline. Available/).waitFor();
+				}
+				if(process.env.POS_CUSTOMER_QUEUE && phase===2){
+					await page.getByText(/Customers pending.*1/).waitFor();
+					const db=new DatabaseSync(path.join(dir,"terminal.sqlite"),{readOnly:true});
+					try{
+						const records=db.prepare("SELECT cipher FROM customer_requests").all();
+						assert.equal(records.length,1);
+						assert.equal(Buffer.from(records[0].cipher).includes("Local Sample Customer"),false);
+					}finally{db.close();}
+					return;
+				}
 				assert.equal(await page.locator(".catalog > nav:first-child").count(),0);
 				await page.getByLabel("Find customer").fill("C1 sample");
 				await page.locator(".picker button[data-result]").waitFor();
