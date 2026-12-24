@@ -1538,36 +1538,48 @@ export async function checkout({
 		);
 		const { kind, amount } = redemption;
 		requireSale(
-			kind === "loyalty" &&
+			(kind === "loyalty" || kind === "gift") &&
 				Number.isFinite(amount) &&
 				round(amount, options.precision) === amount &&
 				amount > 0 &&
 				amount < display.total,
 			"Invalid redemption or missing remaining payment.",
 		);
-		const confirmed = await reward(kind, { customer: invoice.customer });
+		const confirmed = await reward(kind, {
+			customer: invoice.customer,
+			code: redemption.code,
+		});
 		check();
 		requireSale(
 			confirmed.currency === invoice.currency &&
 				confirmed.customer === invoice.customer,
 			"Redemption scope changed.",
 		);
-		const points = redemption.points;
-		requireSale(
-			Number.isSafeInteger(points) &&
-				points > 0 &&
-				points <= confirmed.points &&
-				round(points * confirmed.factor, options.precision) ===
-					amount &&
-				!!confirmed.program,
-			"Loyalty balance changed. Check points again.",
-		);
-		Object.assign(invoice, {
-			redeem_loyalty_points: 1,
-			loyalty_points: points,
-			loyalty_amount: amount,
-			loyalty_program: confirmed.program,
-		});
+		if (kind === "gift") {
+			requireSale(
+				typeof redemption.code === "string" &&
+					redemption.code.trim() &&
+					amount <= confirmed.balance,
+				"Check available gift card balance.",
+			);
+		} else {
+			const points = redemption.points;
+			requireSale(
+				Number.isSafeInteger(points) &&
+					points > 0 &&
+					points <= confirmed.points &&
+					round(points * confirmed.factor, options.precision) ===
+						amount &&
+					!!confirmed.program,
+				"Loyalty balance changed. Check points again.",
+			);
+			Object.assign(invoice, {
+				redeem_loyalty_points: 1,
+				loyalty_points: points,
+				loyalty_amount: amount,
+				loyalty_program: confirmed.program,
+			});
+		}
 		payable = round(display.total - amount, options.precision);
 	}
 	const entered = command.tenders ?? [
@@ -1597,6 +1609,10 @@ export async function checkout({
 			),
 		});
 	const data: Row = credit ? { is_credit_sale: 1 } : {};
+	if (redemption?.kind === "gift")
+		data.gift_card_redemptions = [
+			{ gift_card_code: redemption.code, amount: redemption.amount },
+		];
 	ensureInvoiceSubmissionIdentity(invoice, data);
 	Object.assign(invoice, settlement, { posa_cashier: access.user });
 	if (result.approvalItems.length || cart.coupon) {
@@ -1676,6 +1692,7 @@ export async function checkout({
 		}
 	}
 	const receipt = structuredClone(invoice);
+	if (redemption?.kind === "gift") receipt.giftCardAmount = redemption.amount;
 	delete receipt.posa_below_cost_override_reason;
 	invoice._posa_offline_cashier_token = access.token;
 	return commit(null, cart.id, {

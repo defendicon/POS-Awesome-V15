@@ -433,6 +433,9 @@ def customer_desk(opening, terminal, operation, fields=None):
 
     shift = _context(opening)
     _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
+    if operation == "gift":
+        require(isinstance(fields, dict))
+        return {"opening": opening, **card_balance(shift.pos_profile, fields)}
     if operation == "loyalty":
         require(isinstance(fields, dict))
         return {"opening": opening, **reward_balance(shift.pos_profile, fields)}
@@ -499,11 +502,36 @@ def reward_balance(profile_name, fields):
             "program": customer.loyalty_program, "customer": name, "currency": profile.currency}
 
 
+def card_balance(profile_name, fields, lock=False):
+    from frappe.utils import getdate
+    from posawesome.posawesome.api.gift_cards import check_gift_card_balance
+    profile = frappe.get_cached_doc("POS Profile", profile_name)
+    require(profile.get("posa_use_gift_cards") and profile.get("posa_gift_card_liability_account"))
+    code = fields.get("code")
+    require(isinstance(code, str) and 0 < len(code.strip()) <= 140)
+    code = code.strip().upper()
+    if lock:
+        require(frappe.db.get_value("POS Gift Card", code, "name", for_update=True))
+    card = check_gift_card_balance(code, company=profile.company)
+    require(card["status"] == "Active" and card["currency"] == profile.currency
+            and (not card["expiry_date"] or getdate(card["expiry_date"]) >= getdate()))
+    return {"customer": fields.get("customer"), "balance": card["current_balance"], "currency": card["currency"]}
+
+
 def validate_reward(invoice, data):
     from frappe.utils import flt
     require(invoice.get("doctype") == "Sales Invoice" and not invoice.get("is_return") and not data.get("is_credit_sale"))
     customer = invoice.get("customer")
     require(isinstance(customer, str) and customer)
+    cards = data.get("gift_card_redemptions")
+    if cards:
+        require(isinstance(cards, list) and len(cards) == 1 and isinstance(cards[0], dict)
+                and not invoice.get("loyalty_amount") and not invoice.get("redeem_loyalty_points"))
+        info = card_balance(invoice["pos_profile"], {"code": cards[0].get("gift_card_code")}, lock=True)
+        amount = cards[0].get("amount")
+        require(type(amount) in (float, int) and 0 < amount <= info["balance"]
+                and amount < invoice["grand_total"] and info["currency"] == invoice.get("currency"))
+        return
     frappe.db.get_value("Customer", customer, "name", for_update=True)
     info = reward_balance(invoice["pos_profile"], {"customer": customer})
     points = invoice.get("loyalty_points")

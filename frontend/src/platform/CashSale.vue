@@ -70,6 +70,7 @@ function suggestions(index: number) {
 	);
 }
 function paymentKey(event: KeyboardEvent) {
+	if ((event.target as HTMLElement)?.closest?.(".reward-fields")) return;
 	if (
 		closingDevice.value ||
 		dashboard.value ||
@@ -654,7 +655,9 @@ function changed(l: any, i: number) {
 function dirty() {
 	return editedIndex.value >= 0;
 }
-const redemption = ref<{ kind: string; points?: number; amount: number }>();
+const giftCode = ref(""),
+	giftAmount = ref(0);
+const redemption = ref<{ code?: string; kind: string; points?: number; amount: number }>();
 const pointsInput = ref(0),
 	rewardMessage = ref(""),
 	checkingReward = ref(false);
@@ -669,22 +672,39 @@ async function verifyReward(kind: string) {
 	try {
 		const { value, error } = await host.request("customerDesk", {
 			operation: kind,
-			fields: { customer: s.customer },
+			fields: { customer: s.customer, code: giftCode.value },
 		});
 		if (state.value !== s || !payment.value || credit.value || closed) return;
 		const result = value as any;
 		if (error || !result || result.customer !== s.customer) throw Error();
-		const points = pointsInput.value;
-		const amount = round(points * result.factor, s.precision);
-		rewardMessage.value = result.points + " points available";
-		if (
-			!Number.isSafeInteger(points) ||
-			points <= 0 ||
-			points > result.points ||
-			!(amount > 0 && amount < s.total)
-		)
-			return;
-		redemption.value = { kind, amount, points };
+		if (kind === "gift") {
+			const amount = giftAmount.value;
+			rewardMessage.value = "Gift card balance " + result.currency + " " + result.balance;
+			if (
+				!(
+					amount > 0 &&
+					amount < s.total &&
+					amount <= result.balance &&
+					amount === round(amount, s.precision)
+				)
+			)
+				return;
+			redemption.value = { kind, amount, code: giftCode.value.trim().toUpperCase() };
+			giftCode.value = "";
+		} else {
+			const points = pointsInput.value;
+			const amount = round(points * result.factor, s.precision);
+			rewardMessage.value = result.points + " points available";
+			if (
+				!Number.isSafeInteger(points) ||
+				points <= 0 ||
+				points > result.points ||
+				!(amount > 0 && amount < s.total)
+			)
+				return;
+			redemption.value = { kind, amount, points };
+			giftCode.value = "";
+		}
 		tenders.value = [{ mode: s.modes[0], amount: payable.value }];
 	} catch {
 		rewardMessage.value = "Could not verify balance. Check ERPNext and customer eligibility.";
@@ -722,6 +742,8 @@ const canPay = computed(() => {
 function resetPayments() {
 	redemption.value = undefined;
 	pointsInput.value = 0;
+	giftCode.value = "";
+	giftAmount.value = 0;
 	rewardMessage.value = "";
 	tenders.value =
 		credit.value || !state.value?.modes?.length
@@ -1866,10 +1888,38 @@ onUnmounted(() => {
 						<form @submit.prevent="pay()">
 							<details
 								v-if="state.doctype === 'Sales Invoice' && !credit && !state.order"
+								class="reward-fields"
+								@keydown.enter.prevent
 								:open="!!redemption"
 							>
-								<summary>Redeem loyalty points</summary>
+								<summary>Loyalty points and gift cards</summary>
 								<template v-if="!redemption">
+									<input
+										v-model="giftCode"
+										aria-label="Gift card code"
+										type="password"
+										autocomplete="off"
+										:disabled="checkingReward"
+										placeholder="Gift card code"
+										maxlength="140"
+									/>
+									<input
+										v-model.number="giftAmount"
+										aria-label="Gift card amount"
+										type="number"
+										min="0"
+										step="any"
+										:disabled="checkingReward"
+									/>
+									<button
+										type="button"
+										:disabled="
+											!online || !connected || checkingReward || !giftCode.trim()
+										"
+										@click="verifyReward('gift')"
+									>
+										Check / apply gift card
+									</button>
 									<input
 										type="number"
 										min="0"
@@ -2135,6 +2185,9 @@ onUnmounted(() => {
 							>Total {{ receipt.invoice.grand_total }}
 							{{ receipt.invoice.currency }}</strong
 						>
+						<p v-if="receipt.invoice.giftCardAmount">
+							Gift card · {{ receipt.invoice.giftCardAmount }}
+						</p>
 						<p v-if="receipt.invoice.loyalty_amount">
 							Loyalty · {{ receipt.invoice.loyalty_points }} points ·
 							{{ receipt.invoice.loyalty_amount }}

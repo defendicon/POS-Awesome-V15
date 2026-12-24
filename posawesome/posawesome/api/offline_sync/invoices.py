@@ -144,7 +144,7 @@ def terminal_review(invoice, code="", offer_name="", reason=""):
 
 
 def _recheck_terminal_sale(invoice, data):
-    reward = invoice.get("loyalty_amount") or invoice.get("redeem_loyalty_points")
+    reward = data.get("gift_card_redemptions") or invoice.get("loyalty_amount") or invoice.get("redeem_loyalty_points")
     if (reward or any(data.get(key) for key in ("terminal_return", "terminal_offer", "terminal_supervisor"))) and invoice.get("posa_client_request_id"):
         from posawesome.posawesome.api.idempotency import find_invoice_by_client_request_id
 

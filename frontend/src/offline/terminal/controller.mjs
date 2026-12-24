@@ -800,9 +800,13 @@ export function terminal({
 					});
 				}
 				if (
-					!["options", "create", "credit", "loyalty"].includes(
-						data?.operation,
-					)
+					![
+						"options",
+						"create",
+						"credit",
+						"loyalty",
+						"gift",
+					].includes(data?.operation)
 				)
 					throw Error("Invalid customer action.");
 				const { source, owner, assignment } = await remote(

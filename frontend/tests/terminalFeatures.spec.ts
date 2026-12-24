@@ -933,3 +933,22 @@ it("collects only the remainder after online loyalty verification and rejects a 
 		outstanding_amount: 0,
 	});
 });
+
+it("rechecks gift card balance and excludes the code from receipts", async () => {
+	const { pay, disk } = terminal();
+	const request = {
+		mode: "Till",
+		paid: 138.4,
+		redemption: { kind: "gift", amount: 20, code: "PRIVATE" },
+	};
+	disk.reward = { customer: "C", currency: "PKR", balance: 19 };
+	await expect(pay(request)).rejects.toThrow(/gift card balance/);
+	disk.reward.balance = 20;
+	await pay(request);
+	const sale = disk.sales[0];
+	expect(sale.data.gift_card_redemptions).toEqual([
+		{ amount: 20, gift_card_code: "PRIVATE" },
+	]);
+	expect(sale.receipt.giftCardAmount).toBe(20);
+	expect(JSON.stringify(sale.receipt)).not.toContain("PRIVATE");
+});

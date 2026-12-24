@@ -84,6 +84,7 @@ export function cashReturn(
 		original.doctype !== "Sales Invoice" ||
 		original.is_return ||
 		original.loyalty_amount ||
+		original.giftCardAmount ||
 		original.discount_amount ||
 		original.conversion_rate !== 1 ||
 		(!selection?.credit &&
