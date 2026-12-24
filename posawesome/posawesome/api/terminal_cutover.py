@@ -459,7 +459,21 @@ def customer_desk(opening, terminal, operation, fields=None):
         require(isinstance(fields.get(key), str) and 0 < len(fields[key].strip()) <= 140)
     require(fields["customer_group"] in groups and fields["territory"] in territories
             and fields["customer_type"] in ("Individual", "Company"))
+    request = fields.get("request_id")
+    if request:
+        require(isinstance(request, str) and re.fullmatch(r"[a-zA-Z0-9-]{32,80}", request))
+        receipt = "pos-customer-" + hashlib.sha256(json.dumps(
+            [shift.user, shift.pos_profile, request]).encode()).hexdigest()
+        previous = frappe.db.get_value("Comment", receipt, ["reference_doctype", "reference_name"], as_dict=True)
+        if previous:
+            require(previous.reference_doctype == "Customer")
+            return {"opening": opening, "name": previous.reference_name, "request_id": request}
     customer = customers.create_customer(customer_name=fields["customer_name"].strip(), company=shift.company,
         pos_profile_doc=shift.pos_profile, mobile_no=fields["mobile_no"].strip(), customer_type=fields["customer_type"],
         customer_group=fields["customer_group"], territory=fields["territory"])
-    return {"opening": opening, "name": customer.name}
+    if request:
+        # Same transaction as customer creation. A competing insert rolls back on the unique name.
+        frappe.get_doc({"doctype": "Comment", "comment_type": "Info", "reference_doctype": "Customer",
+            "reference_name": customer.name, "content": "Created from offline register"}).insert(
+                ignore_permissions=True, set_name=receipt)
+    return {"opening": opening, "name": customer.name, "request_id": request}

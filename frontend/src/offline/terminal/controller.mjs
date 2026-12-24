@@ -1,3 +1,4 @@
+import { customerRequest } from "./customerQueue.mjs";
 import {
 	localMeta,
 	shiftStatus,
@@ -752,6 +753,52 @@ export function terminal({
 				throw Error("Unlock this terminal first.");
 			view(current);
 			if (action === "customerDesk") {
+				if (["queue", "list", "flush"].includes(data?.operation)) {
+					const inv = await store.inventory();
+					const { meta } = current;
+					const check = () => {
+						stillCurrent(ticket);
+						view(current);
+					};
+					check();
+					if (
+						inv.assignment?.state !== "native" ||
+						inv.assignment.serverClosed ||
+						inv.assignment.scope !== scopeOf(meta)
+					)
+						throw Error("Invalid register.");
+					return customerRequest({
+						store: store.customers,
+						meta,
+						cashier: access.user,
+						operation: data.operation,
+						fields: data.fields,
+						generate,
+						check,
+						send: async (fields) => {
+							const { source, owner, assignment } = await remote(
+								current,
+								ticket,
+							);
+							const reply = await source.call(
+								"customerDesk",
+								{
+									opening: owner.opening,
+									terminal: assignment.terminal,
+									operation: "create",
+									fields,
+								},
+								owner.csrf_token,
+							);
+							if (
+								session !== source ||
+								reply?.opening !== owner.opening
+							)
+								throw Error("Invalid customer response.");
+							return reply;
+						},
+					});
+				}
 				if (!["options", "create", "credit"].includes(data?.operation))
 					throw Error("Invalid customer action.");
 				const { source, owner, assignment } = await remote(

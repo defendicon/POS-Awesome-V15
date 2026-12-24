@@ -40,7 +40,7 @@ test("migration preserves v1 and creates a verified snapshot including pending w
 	db.close();
 	for (const [suffix, v] of [
 		[".v1", 1],
-		[".backup", 4],
+		[".backup", 5],
 	]) {
 		const copy = new DatabaseSync(file + suffix, { readOnly: true });
 		assert.equal(copy.prepare("PRAGMA user_version").get().user_version, v);
@@ -457,4 +457,19 @@ test("encrypted directories load selected rows and carry unchanged rows through 
 	} finally {
 		await store.close();
 	}
+});
+
+test("customer request survives restart, foreign cashier and a lost reply",async t=>{
+ const {customerRequest}=require("../../frontend/src/offline/terminal/customerQueue.mjs");
+ const file=temporary(t);
+ let db=install(file,snapshots);
+ const store={save:(id,row)=>db.saveCustomer(id,Buffer.from(JSON.stringify(row))),list:()=>db.customerRequests().map(r=>({id:r.id,...JSON.parse(Buffer.from(r.cipher))})),finish:id=>db.finishCustomer(id)};
+ const req={store,meta:context,cashier:"C",generate:()=>"one",check:()=>{},fields:{customer_name:"C",customer_group:"G",territory:"T",mobile_no:"123",customer_type:"Company"}};
+ await customerRequest({...req,operation:"queue"});
+ db.close();db=install(file,snapshots);
+ assert.equal((await customerRequest({...req,operation:"list",cashier:"B"})).count,0);
+ await assert.rejects(customerRequest({...req,operation:"flush",send:async()=>{throw Error("lost")}}));
+ assert.equal(store.list().length,1);
+ await customerRequest({...req,operation:"flush",send:async fields=>({name:"C",request_id:fields.request_id})});
+ assert.equal(store.list().length,0);db.close();
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from "vue";
+import { reactive, ref, watch, onMounted, onUnmounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; online: boolean; customer?: string; empty: boolean }>();
 const emit = defineEmits<{ created: [] }>();
@@ -80,16 +80,69 @@ const blank = () => ({
 	customer_type: "Individual",
 });
 const fields = reactive(blank());
+const pending = ref(0);
+let interval: ReturnType<typeof setInterval>;
+let syncing = false;
+async function syncCustomers() {
+	if (syncing || busy.value) return;
+	syncing = true;
+	try {
+		const { value, error } = await props.host.request("customerDesk", {
+			operation: props.online && pending.value ? "flush" : "list",
+		});
+		if (error || !value) {
+			if (pending.value)
+				message.value =
+					"Customer pending. Check ERPNext permissions, group, territory and duplicates.";
+			return;
+		}
+		const result = value as { count: number; sent?: number };
+		pending.value = result.count;
+		if (result.sent) {
+			message.value = "Customer synced. Search after catalog refresh.";
+			emit("created");
+		}
+	} catch {
+		message.value = "Customer sync unavailable. Check connection.";
+	} finally {
+		syncing = false;
+	}
+}
+onMounted(() => {
+	void syncCustomers();
+	interval = setInterval(syncCustomers, 30000);
+});
+onUnmounted(() => clearInterval(interval));
+watch(
+	() => props.online,
+	(online) => {
+		if (online) {
+			if (editing.value && !groups.value.length) void run("options");
+			void syncCustomers();
+		}
+	},
+);
 async function run(operation: "options" | "create") {
-	if (busy.value || !props.online || !props.empty) return;
+	if (busy.value || !props.empty) return;
+	if (!props.online && operation === "options") {
+		editing.value = true;
+		return;
+	}
 	busy.value = true;
 	message.value = "";
 	try {
 		const { value, error } = await props.host.request("customerDesk", {
-			operation,
+			operation: props.online ? operation : "queue",
 			fields: { ...fields },
 		});
 		if (error || !value) throw Error();
+		if ("count" in (value as object)) {
+			pending.value = (value as { count: number }).count;
+			editing.value = false;
+			Object.assign(fields, blank());
+			message.value = "Saved offline. Available for billing after sync.";
+			return;
+		}
 		const result = value as { name?: string; groups?: string[]; territories?: string[] };
 		if (operation === "options") {
 			groups.value = result.groups ?? [];
@@ -115,10 +168,13 @@ async function run(operation: "options" | "create") {
 </script>
 <template>
 	<section class="customer-tools">
+		<button v-if="pending" type="button" :disabled="!online || busy" @click="syncCustomers">
+			Customers pending · {{ pending }} · Retry
+		</button>
 		<button
 			type="button"
-			:disabled="busy || !online || !empty"
-			title="Requires sync and an empty register cart"
+			:disabled="busy || !empty"
+			title="Requires an empty register cart"
 			@click="editing ? (editing = false) : run('options')"
 		>
 			{{ editing ? "Cancel" : "New customer" }}
@@ -143,15 +199,27 @@ async function run(operation: "options" | "create") {
 				<option>Individual</option>
 				<option>Company</option>
 			</select>
-			<select v-model="fields.customer_group" aria-label="Customer group" required>
+			<input
+				v-if="!online"
+				v-model.trim="fields.customer_group"
+				placeholder="ERPNext customer group"
+				required
+			/><select v-else v-model="fields.customer_group" aria-label="Customer group" required>
 				<option value="" disabled>Customer group</option>
 				<option v-for="g in groups" :key="g">{{ g }}</option>
 			</select>
-			<select v-model="fields.territory" aria-label="Territory" required>
+			<input
+				v-if="!online"
+				v-model.trim="fields.territory"
+				placeholder="ERPNext territory"
+				required
+			/><select v-else v-model="fields.territory" aria-label="Territory" required>
 				<option value="" disabled>Territory</option>
 				<option v-for="g in territories" :key="g">{{ g }}</option>
 			</select>
-			<button :disabled="busy || !online || !empty">Create in ERPNext</button>
+			<button :disabled="busy || !empty">
+				{{ online ? "Create in ERPNext" : "Save offline" }}
+			</button>
 		</form>
 		<button
 			type="button"

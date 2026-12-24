@@ -12,7 +12,7 @@ function snapshots(file, checkpoint = () => {}) {
 		"PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL",
 	);
 	const version = db.prepare("PRAGMA user_version").get().user_version;
-	if (version > 4) throw Error("Newer snapshot database");
+	if (version > 5) throw Error("Newer snapshot database");
 	if (!version)
 		db.exec(`BEGIN IMMEDIATE;
  CREATE TABLE pages(generation TEXT,resource TEXT,page INTEGER,cipher BLOB NOT NULL, PRIMARY KEY(generation,resource,page)) STRICT, WITHOUT ROWID;
@@ -38,6 +38,10 @@ function snapshots(file, checkpoint = () => {}) {
 		db.exec(`BEGIN IMMEDIATE;
  CREATE TABLE IF NOT EXISTS sync_history(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT;
  PRAGMA user_version=4; COMMIT;`);
+	if (version < 5)
+		db.exec(`BEGIN IMMEDIATE;
+ CREATE TABLE IF NOT EXISTS customer_requests(id TEXT PRIMARY KEY, cipher BLOB NOT NULL) STRICT;
+ PRAGMA user_version=5; COMMIT;`);
 	// Only encrypted page indexes are generation-specific. A row can cross page
 	// boundaries without changing its authenticated reference or ciphertext.
 	let keys, retained, additions, existing;
@@ -95,6 +99,15 @@ function snapshots(file, checkpoint = () => {}) {
 	}
 	return {
 		active,
+		customerRequests() {
+			return db.prepare("SELECT id,cipher FROM customer_requests ORDER BY rowid").all();
+		},
+		saveCustomer(id,cipher) {
+			db.prepare("INSERT INTO customer_requests VALUES(?,?)").run(id,cipher);
+		},
+		finishCustomer(id) {
+			db.prepare("DELETE FROM customer_requests WHERE id=?").run(id);
+		},
 		readHistory() {
 			return db.prepare("SELECT cipher FROM sync_history WHERE singleton=1").get()?.cipher;
 		},

@@ -90,6 +90,16 @@ function vault(file, safeStorage, delivery = () => {}) {
 		await unlocking;
 	}
 	return {
+		customers: {
+			async list() {
+				return Promise.all((await run("customerRequests")).map(async ({id,cipher}) =>
+					({id,...await open("customer/"+id,cipher)})));
+			},
+			async save(id,row) {
+				await run("saveCustomer",id,await seal("customer/"+id,row));
+			},
+			finish: id => run("finishCustomer",id),
+		},
 		history: {
 			async load() {
 				const cipher = await run("readHistory");

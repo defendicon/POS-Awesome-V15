@@ -137,6 +137,10 @@ class TestCutover(unittest.TestCase):
         with patch.object(api, "customers", customers, create=True):
             with self.assertRaises(PermissionError):
                 self.api.customer_desk("O", self.key, "create", dict(fields, customer_group="Other"))
+            self.frappe.db.get_value = lambda *args, **kw: types.SimpleNamespace(
+                reference_doctype="Customer", reference_name="C1")
+            replay = self.api.customer_desk("O", self.key, "create", dict(fields, request_id="a"*36))
+            self.assertEqual(replay["name"], "C1")
             customers.create_customer.assert_not_called()
             self.assertEqual(self.api.customer_desk("O", self.key, "create", fields)["name"], "C1")
             self.assertEqual(customers.create_customer.call_args.kwargs["company"], "Co")

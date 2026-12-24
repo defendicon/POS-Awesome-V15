@@ -41,6 +41,7 @@ it("drops late credit data after changing the sale customer", async () => {
 it("requests a catalog refresh only after ERPNext acknowledges creation", async () => {
 	const request = vi
 		.fn()
+		.mockResolvedValueOnce({value:{count:0}})
 		.mockResolvedValueOnce({
 			value: { groups: ["Retail"], territories: ["Local"] },
 		})
@@ -59,5 +60,5 @@ it("requests a catalog refresh only after ERPNext acknowledges creation", async 
 	expect(wrapper.text()).toContain("Created C-1");
 	expect(refresh).toHaveBeenCalledTimes(1);
 	await wrapper.setProps({ online: false });
-	expect(wrapper.get("button").attributes("disabled")).toBeDefined();
+	expect(wrapper.get("button").attributes("disabled")).toBeUndefined();
 });
