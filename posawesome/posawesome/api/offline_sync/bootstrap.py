@@ -152,6 +152,25 @@ def _terminal_promotions(profile, offers):
     return {"rules": list(rules.values()), "coupons": coupons, "salt": salt}
 
 
+def _offline_cash_policy(profile):
+    if not profile.get("posa_enable_cash_movement"):
+        return None
+    if not all(frappe.has_permission("POS Cash Movement", action) for action in ("read", "create", "submit")):
+        return None
+    from posawesome.posawesome.api.cash_movement.service import get_cash_movement_context
+    config = get_cash_movement_context(profile.get("name"))
+    if not config["default_source_account"] or config["currency"] != frappe.get_cached_value(
+            "Company", profile.get("company"), "default_currency"):
+        return None
+    accounts = config["allowed_expense_accounts"] or [config["default_expense_account"]]
+    return {"mode": config["cash_mode_of_payment"] or "Cash", "currency": config["currency"],
+            "expense": bool(config["allow_pos_expense"] and any(accounts)),
+            "deposit": bool(config["allow_cash_deposit"] and config["back_office_cash_account"]),
+            "accounts": [account for account in accounts if account],
+            "source": config["default_source_account"], "destination": config["back_office_cash_account"],
+            "limit": config["cash_movement_max_amount"] or 0}
+
+
 def _checkout_settings(profile):
     """Only include the authorized profile's template for native cash checkout."""
     from frappe.utils import get_system_timezone
@@ -173,6 +192,7 @@ def _checkout_settings(profile):
     promotions = _terminal_promotions(profile, get_offers(profile.get("name")))
     return {
         "terminal_version": 14,
+        "offline_cash": _offline_cash_policy(profile),
         "return_days": days if validity else None,
         "promotions": promotions,
         "offers": [{"name": o["name"], "title": o["title"] or o["name"]}

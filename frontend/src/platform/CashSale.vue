@@ -357,12 +357,16 @@ const cashConfig = ref<any>(),
 	cashAccount = ref(""),
 	cashRemarks = ref("");
 async function movement(operation: "options" | "post") {
-	if (busy.value || !online.value || !connected.value) return;
+	if (busy.value) return;
 	busy.value = true;
 	cashNotice.value = "";
 	try {
 		const response = await host.request("registerCash", {
 			operation,
+			offline:
+				!online.value ||
+				!connected.value ||
+				(operation === "post" && !!cashConfig.value?.offline),
 			fields: {
 				kind: cashKind.value,
 				amount: cashAmount.value,
@@ -370,13 +374,19 @@ async function movement(operation: "options" | "post") {
 				remarks: cashRemarks.value,
 			},
 		});
-		if (response.error || !response.value) throw Error();
+		if (response.error || !response.value) {
+			cashConfig.value = undefined;
+			cashNotice.value = response.error || "Check cash movement status.";
+			return;
+		}
 		const reply = response.value as any;
 		if (reply.resolved) {
 			cashConfig.value = undefined;
-			cashNotice.value = reply.name
-				? "Submitted " + reply.name + " · Shift cash out " + reply.total
-				: "No submitted movement found. Check ERPNext before entering again.";
+			cashNotice.value = reply.queued
+				? "Saved locally · Cash out " + reply.total + " · Pending ERPNext"
+				: reply.name
+					? "Submitted " + reply.name + " · Shift cash out " + reply.total
+					: "No submitted movement found. Check ERPNext before entering again.";
 			cashAmount.value = 0;
 			cashRemarks.value = "";
 		} else {
@@ -467,6 +477,7 @@ async function sync(resume = false, id?: string) {
 		!resume &&
 		!id &&
 		!state.value?.queuedShifts &&
+		!state.value?.queuedCash &&
 		!state.value?.shift?.pending &&
 		!state.value?.pending.some((row: any) => row.status !== "review")
 	) {
@@ -502,7 +513,12 @@ async function sync(resume = false, id?: string) {
 	} finally {
 		sending.value = false;
 	}
-	if (!state.value?.queuedShifts && !state.value?.pending.length && !state.value?.shift?.pending)
+	if (
+		!state.value?.queuedCash &&
+		!state.value?.queuedShifts &&
+		!state.value?.pending.length &&
+		!state.value?.shift?.pending
+	)
 		void refreshCatalog();
 }
 function resume() {
@@ -916,7 +932,9 @@ onUnmounted(() => {
 					:queue="state?.pending"
 					:connected="connected"
 					:blocked="busy || sending || fetching || restoring || payment || closingDevice"
-					:shift-pending="!!(state?.queuedShifts || state?.shift?.pending)"
+					:shift-pending="
+						!!(state?.queuedCash || state?.queuedShifts || state?.shift?.pending)
+					"
 					:can-refresh="
 						!!state?.enabled &&
 						!state.queuedShifts &&
@@ -990,11 +1008,9 @@ onUnmounted(() => {
 								:disabled="
 									busy ||
 									payment ||
-									!connected ||
-									!online ||
 									state.lines.length ||
-									state.pending.length ||
-									!!state.queuedShifts
+									(state.cashPending && (!online || !connected)) ||
+									(online && connected && state.pending.length && !state.queuedShifts)
 								"
 								@click="movement('options')"
 							>
@@ -1013,7 +1029,10 @@ onUnmounted(() => {
 								@click="
 									localShift =
 										!!state.localShifts &&
-										(!online || !connected || !!state.queuedShifts);
+										(!online ||
+											!connected ||
+											!!state.queuedShifts ||
+											!!state.queuedCash);
 									closingDevice = true;
 								"
 							>
@@ -1119,17 +1138,20 @@ onUnmounted(() => {
 							>Remarks<input v-model.trim="cashRemarks" required maxlength="200"
 						/></label>
 						<p>
-							This posts a cash withdrawal in ERPNext. Include it in the device cash
-							count.
+							{{
+								cashConfig.offline
+									? "This saves a withdrawal locally for sync."
+									: "This posts a withdrawal in ERPNext."
+							}}
+							Include it in the device cash count.
 						</p>
 						<button type="button" :disabled="busy" @click="cashConfig = undefined">
 							Cancel
 						</button>
 						<button
+							type="submit"
 							:disabled="
 								busy ||
-								!online ||
-								!connected ||
 								!(cashAmount > 0) ||
 								!cashRemarks ||
 								!(cashKind === 'Expense'
@@ -1141,6 +1163,9 @@ onUnmounted(() => {
 						</button>
 					</form>
 				</article>
+			</div>
+			<div v-if="state?.queuedCash" class="notice" role="status">
+				Cash movements pending · {{ state.queuedCash }}
 			</div>
 			<div v-if="state?.queuedShifts" class="notice" role="status">
 				Device shifts awaiting sync · {{ state.queuedShifts }}

@@ -105,6 +105,7 @@ export function needsRecovery(context, inventory, remote) {
 			(key) => inventory[key] !== 0,
 		) ||
 		old.start ||
+		old.cashQueue?.length ||
 		old.queue?.length
 	)
 		fail(

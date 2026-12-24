@@ -218,6 +218,16 @@ class TestCutover(unittest.TestCase):
             service.create_pos_expense.assert_called_once()
             self.assertEqual(result["total"], 25)
             self.assertEqual(service.create_pos_expense.call_args.args[0]["pos_opening_shift"], "O")
+            from datetime import datetime, timezone
+            shift.period_start_date = datetime(2026, 1, 1)
+            service.get_cash_movement_context.return_value["default_source_account"] = "Drawer"
+            saved = dict(fields, mode="Till", source="Drawer")
+            utils = types.SimpleNamespace(get_system_timezone=lambda: "UTC", get_datetime=lambda value: value)
+            with patch.dict(sys.modules, {"frappe.utils": utils}), patch("zoneinfo.ZoneInfo", return_value=timezone.utc):
+                with self.assertRaises(PermissionError):
+                    self.api.register_cash("O", self.key, "token", "post", request, saved, "2025-12-31T23:59:00Z")
+                self.api.register_cash("O", self.key, "token", "post", request, saved, "2026-01-02T01:00:00Z")
+                self.assertEqual(service.create_pos_expense.call_args.args[0]["posting_date"], "2026-01-02")
 
     def test_closed_device_status_never_falls_back_to_web_opening(self):
         self.api._register = lambda marker: types.SimpleNamespace(opening="O", terminal_user="t", pos_profile="P")

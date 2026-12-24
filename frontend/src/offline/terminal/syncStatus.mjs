@@ -4,12 +4,16 @@ export function pendingRecords({ pending, reports = 0, assignment }) {
 	const openings =
 		queue.filter((row) => row.start).length + Number(!!assignment?.start);
 	const closings = queue.length;
+	const movements =
+		(assignment?.cashQueue?.length || 0) +
+		queue.reduce((n, r) => n + (r.cashQueue?.length || 0), 0);
 	return {
 		invoices: pending,
 		reports,
 		openings,
 		closings,
-		total: pending + reports + openings + closings,
+		...(movements ? { movements } : {}),
+		total: pending + reports + openings + closings + movements,
 	};
 }
 

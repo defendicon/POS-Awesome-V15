@@ -544,7 +544,7 @@ def validate_reward(invoice, data):
 
 
 @frappe.whitelist(methods=["POST"])
-def register_cash(opening, terminal, token, operation, request_id=None, fields=None):
+def register_cash(opening, terminal, token, operation, request_id=None, fields=None, captured=None):
     from datetime import datetime, timezone
     from posawesome.posawesome.api.offline_cashier import validate_offline_cashier
     from posawesome.posawesome.api.cash_movement import service
@@ -552,7 +552,7 @@ def register_cash(opening, terminal, token, operation, request_id=None, fields=N
     shift = _context(opening)
     marker = _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
     require(marker and marker == shift.posa_register_session)
-    cashier = validate_offline_cashier(token, shift.pos_profile, datetime.now(timezone.utc).isoformat())
+    cashier = validate_offline_cashier(token, shift.pos_profile, captured or datetime.now(timezone.utc).isoformat())
     require(cashier and frappe.has_permission("POS Cash Movement", "read"))
     config = service.get_cash_movement_context(shift.pos_profile, opening)
     require(config["enable_cash_movement"] and config["currency"] == frappe.get_cached_value(
@@ -579,8 +579,18 @@ def register_cash(opening, terminal, token, operation, request_id=None, fields=N
         require(type(amount) in (int, float) and 0 < amount < float("inf"))
         remarks = fields.get("remarks")
         require(isinstance(remarks, str) and 0 < len(remarks.strip()) <= 200)
+        posting_date = None
+        if captured:
+            from zoneinfo import ZoneInfo
+            from frappe.utils import get_system_timezone, get_datetime
+            when = datetime.fromisoformat(captured.replace("Z", "+00:00")).astimezone(
+                ZoneInfo(get_system_timezone())).replace(tzinfo=None)
+            require(when >= get_datetime(shift.period_start_date) and fields.get("mode") == mode
+                    and fields.get("source") == config["default_source_account"]
+                    and (expense or fields.get("destination") == config["back_office_cash_account"]))
+            posting_date = when.date().isoformat()
         create = service.create_pos_expense if expense else service.create_cash_deposit
-        create({"pos_profile": shift.pos_profile, "pos_opening_shift": opening, "client_request_id": request_id,
+        create({"posting_date": posting_date, "pos_profile": shift.pos_profile, "pos_opening_shift": opening, "client_request_id": request_id,
                 "amount": amount, "expense_account": fields.get("account") if expense else None,
                 "remarks": remarks, "against_name": cashier})
     row = frappe.db.get_value("POS Cash Movement", {"client_request_id": request_id},

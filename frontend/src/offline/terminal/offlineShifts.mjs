@@ -1,3 +1,4 @@
+import { replayCash } from "./cashMovement.mjs";
 import { scopeOf } from "./handover.mjs";
 
 const fail = (message) => {
@@ -9,7 +10,8 @@ const scoped = (meta, entry) => ({
 	register: entry.marker,
 	openingBalances: entry.balances,
 });
-export const hasWork = (a) => !!(a?.queue?.length || a?.start);
+export const hasWork = (a) =>
+	!!(a?.queue?.length || a?.start || a?.cashQueue?.length);
 export function localMeta(meta, a) {
 	if (!a?.local) return meta;
 	if (a.site !== meta.site || a.user !== meta.user)
@@ -26,6 +28,9 @@ export function shiftStatus(meta, a) {
 		localShifts: true,
 		deviceIdle: ["idle", "web"].includes(a.state),
 		queuedShifts: (a.queue?.length || 0) + (a.start ? 1 : 0),
+		queuedCash:
+			(a.cashQueue?.length || 0) +
+			(a.queue || []).reduce((n, r) => n + (r.cashQueue?.length || 0), 0),
 	};
 }
 
@@ -179,6 +184,8 @@ export async function commitShift({
 			state: "native",
 			balances: meta.openingBalances,
 			start: old.start,
+			cashQueue: old.cashQueue,
+			cashMovement: old.cashMovement,
 			cashiers: preview.cashiers,
 			end: capture,
 			counted: preview.rows.map(({ mode, currency }, i) => ({
@@ -252,6 +259,20 @@ export async function replayShifts({
 			await update(store, item, closed, false, check);
 			continue;
 		}
+		if (item.cashQueue?.length) {
+			const cashMovement = await replayCash({
+				item,
+				meta,
+				call,
+				csrf,
+				check,
+			});
+			await update(store, item, closed, false, check, {
+				cashQueue: [],
+				cashMovement,
+			});
+			continue;
+		}
 		for (const user of item.cashiers) {
 			check();
 			const result = await runner(
@@ -301,13 +322,18 @@ export async function replayShifts({
 	};
 }
 
-async function update(store, item, closed, remove, check) {
+async function update(store, item, closed, remove, check, patch = {}) {
 	const { assignment: a, revision } = await store.inventory();
 	check();
 	const current = closed ? a.queue[0] : a;
 	if (current.marker !== item.marker || current.scope !== item.scope)
 		fail("Device shift changed.");
-	const advanced = { ...current, start: null };
+	if (
+		patch.cashQueue &&
+		JSON.stringify(current.cashQueue) !== JSON.stringify(item.cashQueue)
+	)
+		fail("Cash queue changed.");
+	const advanced = { ...current, start: null, ...patch };
 	const next = closed
 		? {
 				...a,

@@ -195,6 +195,7 @@ const records = [
 								Pending on this register <b>{{ pending?.total ?? "—" }}</b>
 							</h3>
 							<dl v-if="pending">
+								<div v-if="pending.movements"><dt>Cash movements</dt><dd>{{ pending.movements }}</dd></div>
 								<div v-for="[key, title] of records" :key="key">
 									<dt>{{ title }}</dt>
 									<dd>{{ pending[key] }}</dd>

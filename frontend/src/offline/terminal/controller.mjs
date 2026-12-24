@@ -1,5 +1,5 @@
 import { availableReward } from "./offlineBalances.mjs";
-import { registerCash } from "./cashMovement.mjs";
+import { registerCash, queueCash } from "./cashMovement.mjs";
 import { customerRequest } from "./customerQueue.mjs";
 import {
 	localMeta,
@@ -1373,6 +1373,21 @@ export function terminal({
 					view(current);
 				};
 				check();
+				const inv = await store.inventory();
+				check();
+				if (inv.assignment?.scope !== scopeOf(meta))
+					throw Error("Invalid cash movement scope.");
+				if (data?.offline || hasWork(inv.assignment)) {
+					return await queueCash({
+						store,
+						meta,
+						token: access.token,
+						now,
+						generate,
+						check,
+						data,
+					});
+				}
 				const { source, owner, assignment } = await remote(
 					current,
 					ticket,

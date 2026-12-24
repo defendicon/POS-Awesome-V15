@@ -35,6 +35,7 @@ export interface SyncSnapshot {
 		reports: number;
 		openings: number;
 		closings: number;
+		movements?: number;
 		total: number;
 	} | null;
 	deferred: boolean;

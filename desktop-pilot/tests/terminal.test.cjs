@@ -1141,3 +1141,48 @@ test("a lost cash movement acknowledgement checks the same identity before a sec
  assert.equal(inv.assignment.cashPending,undefined);
  assert.equal(inv.assignment.cashMovement.total,15);
 });
+
+test("offline cash survives shift close and lost reply before server close", async () => {
+	const {queueCash} = require("../../frontend/src/offline/terminal/cashMovement.mjs");
+	const {scopeOf} = require("../../frontend/src/offline/terminal/handover.mjs");
+	const {countSheet, commitShift, replayShifts} = require("../../frontend/src/offline/terminal/offlineShifts.mjs");
+	const {pendingRecords} = require("../../frontend/src/offline/terminal/syncStatus.mjs");
+	const policy = {expense:true, deposit:true, destination:"Office", accounts:["Fuel"], mode:"Cash", currency:"PKR", source:"Till", limit:5};
+	const meta = {site:"S", user:"user", companyCurrency:"PKR", opening:"O", profile:{name:"P",company:"C",warehouse:"W"},
+		cashiers:[],openingBalances:{Cash:10},bootstrap:{checkout:{precision:2,offline_cash:policy}}};
+	let assignment = {dedicated:true, state:"native", marker:"M", terminal:"T",scope:scopeOf(meta)};
+	let revision = 0;
+	const store = {
+		inventory:async () => ({revision,assignment,pending:0}),
+		mark:async (rev,a) => { assert.equal(rev,revision++); assignment=JSON.parse(JSON.stringify(a)); }
+	};
+	const options = {store,meta,token:"signed",now:Date.now,generate:()=>String(revision),check:()=>{},current:{meta}};
+	const post = (amount,kind="Expense") => queueCash({...options,data:{operation:"post", fields:{amount,kind,account:"Fuel",remarks:"Travel"}}});
+	await assert.rejects(post(6),/amount/);
+	await assert.rejects(post(0.001),/amount/);
+	await post(3);
+	await post(2,"Deposit");
+	const preview = await countSheet({meta},await store.inventory());
+	assert.equal(preview.rows[0].expected,5);
+	await commitShift({...options,preview,counts:[5],access:{token:"signed"}});
+	assert.equal(pendingRecords(await store.inventory()).total,3);
+	const ids=[];
+	const source = {site:"S",call:async (name,args) => {
+		if(name==="user") return "user";
+		if(name==="opening") return {csrf_token:"csrf"};
+		if(name==="syncClose") {
+			assert.equal(args.counted[0].amount,5);
+			assert.deepEqual(ids,["native-0","native-0","native-1"]);
+			return {finished:true,marker:"M",opening:"O"};
+		}
+		assert.equal(name,"registerCash");
+		assert.equal(args.opening,"O");
+		ids.push(args.request_id);
+		if(ids.length===1) throw Error("lost reply");
+		return {name:"M1",id:args.request_id,total:ids.length===2?3:5,currency:"PKR",mode:"Cash",opening:"O"};
+	}};
+	await assert.rejects(replayShifts({...options,source}),/lost reply/);
+	assert.equal(assignment.queue[0].cashQueue.length,2);
+	assert.equal((await replayShifts({...options,source})).state,"ready");
+	assert.equal(pendingRecords(await store.inventory()).total,0);
+});
