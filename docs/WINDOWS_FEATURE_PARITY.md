@@ -60,3 +60,13 @@ npm run test:sqlite-packaged
 | POS_CART_ORDER=1 | Change discount modes, apply amount and clear it, verify newest item, row density and narrow screen |
 | POS_BACKGROUND=tray and POS_OFFLINE_SHIFTS=1 | Background replay and ordered device shift lifecycle |
 | POS_LEGACY_SHIFT=1 | Legacy exclusive opening and release |
+
+## Posted Sales Invoice comparison
+
+On an isolated test site use two fresh, matched, submitted Sales Invoices with distinct openings. Use the web invoice first. Both should have the same posting date, customer, profile, currency, price list and stock settings. Run as a System Manager from the bench directory, replacing the example site and invoice names.
+
+```sh
+bench --site test.local execute posawesome.posawesome.api.register_parity.check --kwargs '{"web_invoice":"WEB-TEST-1","native_invoice":"NATIVE-TEST-1"}'
+```
+
+The check reads saved invoice children, active GL and stock ledger rows. It returns section names requiring review. Exact decimal differences, missing stock when update stock is enabled, missing GL or unbalanced postings require investigation. Verify service-only invoices and valuation changes manually. A match covers only the compared fields and pair. Check POS Invoice consolidation, payment ledger, receipts, exchange adjustments and closing separately. This command never creates or changes financial records.
