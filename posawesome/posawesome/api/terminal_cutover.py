@@ -433,6 +433,9 @@ def customer_desk(opening, terminal, operation, fields=None):
 
     shift = _context(opening)
     _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
+    if operation == "loyalty":
+        require(isinstance(fields, dict))
+        return {"opening": opening, **reward_balance(shift.pos_profile, fields)}
     if operation == "credit":
         require(isinstance(fields, dict) and isinstance(fields.get("customer"), str)
                 and 0 < len(fields["customer"]) <= 140)
@@ -477,3 +480,35 @@ def customer_desk(opening, terminal, operation, fields=None):
             "reference_name": customer.name, "content": "Created from offline register"}).insert(
                 ignore_permissions=True, set_name=receipt)
     return {"opening": opening, "name": customer.name, "request_id": request}
+
+
+def reward_balance(profile_name, fields):
+    from posawesome.posawesome.api import customers
+    from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_program_details_with_points
+    profile = frappe.get_cached_doc("POS Profile", profile_name)
+    require(profile.currency == frappe.get_cached_value("Company", profile.company, "default_currency"))
+    name = fields.get("customer")
+    require(isinstance(name, str) and name and name != profile.customer)
+    customer = frappe.get_doc("Customer", name)
+    customer.check_permission("read")
+    groups = customers.get_customer_groups(profile)
+    require(not customer.disabled and customer.loyalty_program and (not groups or customer.customer_group in groups))
+    info = get_loyalty_program_details_with_points(name, customer.loyalty_program,
+        silent=True, include_expired_entry=False)
+    return {"points": info.get("loyalty_points") or 0, "factor": info.get("conversion_factor") or 0,
+            "program": customer.loyalty_program, "customer": name, "currency": profile.currency}
+
+
+def validate_reward(invoice, data):
+    from frappe.utils import flt
+    require(invoice.get("doctype") == "Sales Invoice" and not invoice.get("is_return") and not data.get("is_credit_sale"))
+    customer = invoice.get("customer")
+    require(isinstance(customer, str) and customer)
+    frappe.db.get_value("Customer", customer, "name", for_update=True)
+    info = reward_balance(invoice["pos_profile"], {"customer": customer})
+    points = invoice.get("loyalty_points")
+    amount = invoice.get("loyalty_amount")
+    precision = int(frappe.db.get_single_value("System Settings", "currency_precision") or 2)
+    require(type(points) is int and 0 < points <= info["points"] and invoice.get("redeem_loyalty_points") == 1
+            and invoice.get("loyalty_program") == info["program"] and invoice.get("currency") == info["currency"]
+            and 0 < amount < invoice["grand_total"] and flt(points * info["factor"], precision) == amount)

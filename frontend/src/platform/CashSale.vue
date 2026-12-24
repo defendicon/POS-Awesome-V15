@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { round } from "../lib/pricingEngine";
 import SyncStatus from "./SyncStatus.vue";
 import VueDatePicker from "@vuepic/vue-datepicker";
 import "@vuepic/vue-datepicker/dist/main.css";
@@ -29,7 +30,7 @@ function changeDate(value: unknown) {
 }
 function fill(index: number) {
 	if (index < 0 || tenders.value[index]?.locked) return;
-	fillRemainder(state.value.total, tenders.value, index, state.value.precision);
+	fillRemainder(payable.value, tenders.value, index, state.value.precision);
 }
 function quickTender(mode: string) {
 	const index = tenders.value.findIndex((t) => t.mode === mode);
@@ -38,7 +39,7 @@ function quickTender(mode: string) {
 		const due = balance.value.due;
 		tenders.value = tenders.value.filter((t) => t.amount > 0);
 		tenders.value.push({ mode, amount: due });
-	} else if (tenders.value.length === 1) tenders.value = [{ mode, amount: state.value.total }];
+	} else if (tenders.value.length === 1) tenders.value = [{ mode, amount: payable.value }];
 }
 function editTender(index: number, value: string) {
 	const rows = tenders.value;
@@ -60,7 +61,7 @@ function suggestions(index: number) {
 		row = tenders.value[index];
 	if (!row || credit.value || !s.cashModes.includes(row.mode)) return [];
 	const remaining = paymentBalance(
-		s.total,
+		payable.value,
 		tenders.value.filter((_, i) => i !== index),
 		s.precision,
 	).due;
@@ -653,9 +654,47 @@ function changed(l: any, i: number) {
 function dirty() {
 	return editedIndex.value >= 0;
 }
+const redemption = ref<{ kind: string; points?: number; amount: number }>();
+const pointsInput = ref(0),
+	rewardMessage = ref(""),
+	checkingReward = ref(false);
+const payable = computed(() =>
+	round((state.value?.total || 0) - (redemption.value?.amount || 0), state.value?.precision ?? 2),
+);
+async function verifyReward(kind: string) {
+	const s = state.value;
+	if (!online.value || !connected.value || checkingReward.value || busy.value) return;
+	checkingReward.value = true;
+	rewardMessage.value = "";
+	try {
+		const { value, error } = await host.request("customerDesk", {
+			operation: kind,
+			fields: { customer: s.customer },
+		});
+		if (state.value !== s || !payment.value || credit.value || closed) return;
+		const result = value as any;
+		if (error || !result || result.customer !== s.customer) throw Error();
+		const points = pointsInput.value;
+		const amount = round(points * result.factor, s.precision);
+		rewardMessage.value = result.points + " points available";
+		if (
+			!Number.isSafeInteger(points) ||
+			points <= 0 ||
+			points > result.points ||
+			!(amount > 0 && amount < s.total)
+		)
+			return;
+		redemption.value = { kind, amount, points };
+		tenders.value = [{ mode: s.modes[0], amount: payable.value }];
+	} catch {
+		rewardMessage.value = "Could not verify balance. Check ERPNext and customer eligibility.";
+	} finally {
+		checkingReward.value = false;
+	}
+}
 const balance = computed(() =>
 	cashSettlement(
-		state.value?.total || 0,
+		payable.value,
 		tenders.value,
 		state.value?.cashModes ?? [],
 		state.value?.precision ?? 2,
@@ -665,6 +704,8 @@ const canPay = computed(() => {
 	const s = state.value;
 	if (
 		!s?.enabled ||
+		checkingReward.value ||
+		(redemption.value && (!online.value || !connected.value || credit.value)) ||
 		(s.approvalItems?.length &&
 			(!reason.value.trim() || (!s.offlineSupervisor && !connected.value))) ||
 		(s.offer && !s.offlineOffers && !connected.value) ||
@@ -679,6 +720,9 @@ const canPay = computed(() => {
 		: balance.value.due === 0 || balance.value.change > 0;
 });
 function resetPayments() {
+	redemption.value = undefined;
+	pointsInput.value = 0;
+	rewardMessage.value = "";
 	tenders.value =
 		credit.value || !state.value?.modes?.length
 			? []
@@ -711,6 +755,7 @@ function pay(print = false) {
 			date: s.date,
 			generation: s.generation,
 			total: s.total,
+			redemption: redemption.value ? { ...redemption.value } : undefined,
 			credit: credit.value,
 			cashReceived: true,
 			reason: reason.value,
@@ -1819,6 +1864,36 @@ onUnmounted(() => {
 							>
 						</div>
 						<form @submit.prevent="pay()">
+							<details
+								v-if="state.doctype === 'Sales Invoice' && !credit && !state.order"
+								:open="!!redemption"
+							>
+								<summary>Redeem loyalty points</summary>
+								<template v-if="!redemption">
+									<input
+										type="number"
+										min="0"
+										step="1"
+										aria-label="Points to redeem"
+										v-model.number="pointsInput"
+									/>
+									<button
+										type="button"
+										:disabled="!online || !connected || checkingReward"
+										@click="verifyReward('loyalty')"
+									>
+										Check / apply points
+									</button>
+									<small
+										>Online only · Leave a remaining payment. Applying resets
+										payment splits.</small
+									>
+								</template>
+								<button v-else type="button" @click="resetPayments">
+									Remove {{ redemption.kind }} −{{ redemption.amount }}
+								</button>
+								<p>{{ rewardMessage }}</p>
+							</details>
 							<div v-if="balance.due < 0" class="settle-banner" aria-live="polite">
 								<span>{{
 									balance.change ? "Return change" : "Check excess payment"
@@ -2060,6 +2135,10 @@ onUnmounted(() => {
 							>Total {{ receipt.invoice.grand_total }}
 							{{ receipt.invoice.currency }}</strong
 						>
+						<p v-if="receipt.invoice.loyalty_amount">
+							Loyalty · {{ receipt.invoice.loyalty_points }} points ·
+							{{ receipt.invoice.loyalty_amount }}
+						</p>
 						<p v-if="receipt.cashChange">
 							Cash received {{ receipt.cashChange.received }} · Change returned
 							{{ receipt.cashChange.returned }}

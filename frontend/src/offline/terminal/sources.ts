@@ -83,6 +83,7 @@ export function cashReturn(
 	if (
 		original.doctype !== "Sales Invoice" ||
 		original.is_return ||
+		original.loyalty_amount ||
 		original.discount_amount ||
 		original.conversion_rate !== 1 ||
 		(!selection?.credit &&

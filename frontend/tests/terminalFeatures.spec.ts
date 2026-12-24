@@ -66,6 +66,7 @@ function terminal() {
 			check: () => {},
 			now: () => date.getTime(),
 			exchange,
+			reward: async () => disk.reward,
 			review: async (request: any) => disk.review(request),
 			source: async () => structuredClone(source),
 		});
@@ -905,4 +906,30 @@ it("accepts per-unit discounts at the selected UOM without bypassing the profile
 		/discount/,
 	);
 	expect(disk.cart.lines[0].discount).toBe(5);
+});
+
+it("collects only the remainder after online loyalty verification and rejects a stale balance", async () => {
+	const { pay, disk } = terminal();
+	const request = {
+		mode: "Till",
+		paid: 148.4,
+		redemption: { kind: "loyalty", points: 5, amount: 10 },
+	};
+	disk.reward = {
+		program: "Rewards",
+		customer: "C",
+		currency: "PKR",
+		factor: 2,
+		points: 4,
+	};
+	await expect(pay(request)).rejects.toThrow(/balance changed/);
+	disk.reward.points = 5;
+	await pay(request);
+	expect(disk.sales[0].receipt).toMatchObject({
+		grand_total: 158.4,
+		paid_amount: 148.4,
+		loyalty_points: 5,
+		loyalty_amount: 10,
+		outstanding_amount: 0,
+	});
 });

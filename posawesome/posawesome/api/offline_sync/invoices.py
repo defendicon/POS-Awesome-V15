@@ -144,7 +144,8 @@ def terminal_review(invoice, code="", offer_name="", reason=""):
 
 
 def _recheck_terminal_sale(invoice, data):
-    if any(data.get(key) for key in ("terminal_return", "terminal_offer", "terminal_supervisor")) and invoice.get("posa_client_request_id"):
+    reward = invoice.get("loyalty_amount") or invoice.get("redeem_loyalty_points")
+    if (reward or any(data.get(key) for key in ("terminal_return", "terminal_offer", "terminal_supervisor"))) and invoice.get("posa_client_request_id"):
         from posawesome.posawesome.api.idempotency import find_invoice_by_client_request_id
 
         # A lost acknowledgement may already have consumed the coupon or return balance.
@@ -157,6 +158,9 @@ def _recheck_terminal_sale(invoice, data):
             for key in ("terminal_return", "terminal_offer", "terminal_supervisor"):
                 data.pop(key, None)
             return
+    if reward:
+        from posawesome.posawesome.api.terminal_cutover import validate_reward
+        validate_reward(invoice, data)
     if data.pop("terminal_return", False):
         from frappe.utils import flt
 

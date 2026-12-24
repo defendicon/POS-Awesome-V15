@@ -693,6 +693,7 @@ export async function checkout({
 	index = catalogIndex(store),
 	command,
 	source,
+	reward,
 	review,
 	exchange,
 	check,
@@ -1524,20 +1525,65 @@ export async function checkout({
 		"Quote changed. Review again.",
 	);
 	const credit = command.credit === true;
+	let payable = display.total;
+	const redemption = command.redemption;
+	if (redemption) {
+		requireSale(
+			!credit &&
+				!cart.order &&
+				invoice.doctype === "Sales Invoice" &&
+				invoice.currency === meta.companyCurrency &&
+				!sales.some((s: Row) => s.journal.state !== "submitted"),
+			"Sync pending invoices before redemption. Use company currency and a regular sale.",
+		);
+		const { kind, amount } = redemption;
+		requireSale(
+			kind === "loyalty" &&
+				Number.isFinite(amount) &&
+				round(amount, options.precision) === amount &&
+				amount > 0 &&
+				amount < display.total,
+			"Invalid redemption or missing remaining payment.",
+		);
+		const confirmed = await reward(kind, { customer: invoice.customer });
+		check();
+		requireSale(
+			confirmed.currency === invoice.currency &&
+				confirmed.customer === invoice.customer,
+			"Redemption scope changed.",
+		);
+		const points = redemption.points;
+		requireSale(
+			Number.isSafeInteger(points) &&
+				points > 0 &&
+				points <= confirmed.points &&
+				round(points * confirmed.factor, options.precision) ===
+					amount &&
+				!!confirmed.program,
+			"Loyalty balance changed. Check points again.",
+		);
+		Object.assign(invoice, {
+			redeem_loyalty_points: 1,
+			loyalty_points: points,
+			loyalty_amount: amount,
+			loyalty_program: confirmed.program,
+		});
+		payable = round(display.total - amount, options.precision);
+	}
 	const entered = command.tenders ?? [
 		{ mode: command.mode, amount: command.paid },
 	];
 	const cash =
 		command.cashReceived === true && !credit && Array.isArray(entered)
 			? cashSettlement(
-					display.total,
+					payable,
 					entered,
 					display.cashModes,
 					options.precision,
 				)
 			: null;
 	const settlement = settle(
-		display.total,
+		payable,
 		cash?.applied ?? entered,
 		credit,
 		options,

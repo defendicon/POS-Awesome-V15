@@ -799,7 +799,11 @@ export function terminal({
 						},
 					});
 				}
-				if (!["options", "create", "credit"].includes(data?.operation))
+				if (
+					!["options", "create", "credit", "loyalty"].includes(
+						data?.operation,
+					)
+				)
 					throw Error("Invalid customer action.");
 				const { source, owner, assignment } = await remote(
 					current,
@@ -1463,6 +1467,24 @@ export function terminal({
 					access,
 					store,
 					command: data,
+					reward: async (operation, fields) => {
+						const { currentSession, owner } =
+							await verifiedSession();
+						const result = await currentSession.call(
+							"customerDesk",
+							{
+								operation,
+								fields,
+								terminal: assignment.terminal,
+								opening: owner.opening,
+							},
+							owner.csrf_token,
+						);
+						check();
+						if (result?.opening !== meta.opening)
+							throw Error("Invalid balance response.");
+						return result;
+					},
 					review: async (request) => {
 						const { currentSession, owner } =
 							await verifiedSession();
