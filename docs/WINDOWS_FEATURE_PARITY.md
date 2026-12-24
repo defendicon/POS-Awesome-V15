@@ -1,4 +1,4 @@
-# Windows and web POS parity audit • 0.29.0
+# Windows and web POS parity audit • 0.30.0
 
 **Release decision — isolated test site only.** This is a source and fixture audit. Financial parity requires comparing posted documents and ledger entries on the target ERPNext release. A Windows screen or local preview alone cannot establish that.
 
@@ -21,7 +21,7 @@ Web reference components live in frontend/src/posapp/components/pos. Windows use
 |---|---|---|
 | OpeningDialog, ClosingDialog, EmployeeSwitchDialog | deviceShifts, offlineShifts, shifts, handover, RegisterClosing. Independent openings, PIN grants, counts and queued closes | Initial enrollment and grant renewal require ERPNext. No automatic reassignment of forced closures. |
 | ItemsSelector, ItemsTable, CameraScanner, Variants | PosCatalog, catalogIndex, changes. Item text, code, keyboard barcode, groups, stock and price previews | Partial. Camera, variant selection, pharmacy layouts, quick edits and new items need web verification or web entry. |
-| Customer, UpdateCustomer, NewAddress, PostingDateRow | CustomerSearch and checkout. Search prepared customers, choose date and resolve list in scope | Customer creation, address management, detailed credit and ledger inquiries remain web workflows. |
+| Customer, UpdateCustomer, NewAddress, PostingDateRow | CustomerSearch and checkout. Search prepared customers, choose date and resolve list in scope | CustomerDesk supports online creation, credit summary and up to ten open invoices. Editing, addresses and full ledger inquiry remain web workflows. |
 | CartItemRow, SavedCartRecovery, ParkedOrdersList | CashSale, checkout. Compact newest-first cart, quantity, UOM, percentage or per-unit discount, drafts and stock reservations | Discount limits, cost controls and non-discountable items still apply. No unrestricted price override. Review repricing after changing customer or UOM. |
 | BatchSerialSelectionDialog, PackedItemsDialog | tracking and checkout validate selected serials, batch and available stock | Batch-specific pricing and unsupported packs need web. Two disconnected tills can consume the same last unit. |
 | PosOffers, PosCoupons, BelowCostOverrideDialog | promotions, grant and checkout. Eligible rules, tiers, gifts, scoped offers, coupon checks, authorized supervisor reasons | One supported offer per sale. Cross-device usage races, unsupported combinations and second-person approvals need online review. |

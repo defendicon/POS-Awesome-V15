@@ -1,6 +1,10 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.29.0
+## Release decision for 0.30.0
+
+Deploy the matching server app and restart workers. No schema additions in this release. Use a disposable profile and register. While online with an empty cart, no drafts and no pending invoices, choose **New customer**, enter a name and mobile, and select a permitted group and territory. Verify that the customer is searchable after sync. If confirmation is lost, search ERPNext before retrying. No customer write is queued offline.
+
+Select a customer and choose **Credit summary**. Check company, currency, invoice permissions, outstanding, overdue and last payment against ERPNext. Unsynced sales are excluded. Switching customers or disconnecting must hide the previous result. Follow the [posted invoice comparison procedure](WINDOWS_FEATURE_PARITY.md#posted-sales-invoice-comparison) before rollout.
 
 **Test site only.** This unsigned build can post real Sales Invoices, POS Invoices, returns and exchanges. A passing test on a simulated site does not establish ledger parity, hardware readiness or a safe production upgrade. Use one disposable opening and one Windows account. Keep real sales on the established POS until the release checks below pass.
 
