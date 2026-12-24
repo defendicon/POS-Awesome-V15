@@ -142,6 +142,24 @@ class TestCutover(unittest.TestCase):
             self.assertEqual(customers.create_customer.call_args.kwargs["company"], "Co")
             self.assertEqual(customers.create_customer.call_args.kwargs["pos_profile_doc"], "P")
 
+    def test_credit_uses_register_scope_and_honors_restricted_summary(self):
+        from unittest.mock import Mock
+        from posawesome.posawesome import api
+        self.api._context = lambda *_: types.SimpleNamespace(user="t", pos_profile="P", company="Co")
+        self.api._read = lambda *_: None
+        self.api._writer = Mock()
+        self.frappe.get_list = Mock(return_value=[])
+        customers = Mock()
+        with patch.object(api, "customers", customers, create=True):
+            for amounts in (None, {"PKR": 100}):
+                customers.get_customer_credit_summary.return_value = {"outstanding": amounts, "as_of": "2026-01-01"}
+                result = self.api.customer_desk("O", self.key, "credit", {"customer": "C", "company": "Other"})
+                self.assertEqual(result["customer"], "C")
+                customers.get_customer_credit_summary.assert_called_with("C", "P", company="Co")
+                if amounts is None:
+                    self.frappe.get_list.assert_not_called()
+            self.assertEqual(self.frappe.get_list.call_args.kwargs["filters"]["company"], "Co")
+
     def test_closed_device_status_never_falls_back_to_web_opening(self):
         self.api._register = lambda marker: types.SimpleNamespace(opening="O", terminal_user="t", pos_profile="P")
         with patch.dict(sys.modules, {"frappe.sessions": types.SimpleNamespace(get_csrf_token=lambda: "token")}):

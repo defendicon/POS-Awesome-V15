@@ -752,7 +752,7 @@ export function terminal({
 				throw Error("Unlock this terminal first.");
 			view(current);
 			if (action === "customerDesk") {
-				if (!["options", "create"].includes(data?.operation))
+				if (!["options", "create", "credit"].includes(data?.operation))
 					throw Error("Invalid customer action.");
 				const { source, owner, assignment } = await remote(
 					current,

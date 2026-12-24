@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from "vue";
+import { reactive, ref, watch } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; online: boolean; customer?: string; empty: boolean }>();
 const emit = defineEmits<{ created: [] }>();
@@ -8,6 +8,70 @@ const groups = ref<string[]>([]),
 	busy = ref(false),
 	message = ref(""),
 	editing = ref(false);
+type Credit = {
+	customer: string;
+	summary: {
+		company: string;
+		as_of: string;
+		currency: string;
+		outstanding: Record<string, number> | null;
+		overdue: Record<string, number> | null;
+		available_credit: number | null;
+		last_payment: { date: string; amount: number; currency: string } | null;
+	};
+	invoices: {
+		name: string;
+		due_date: string;
+		party_account_currency: string;
+		outstanding_amount: number;
+	}[];
+};
+const credit = ref<Credit>();
+let generation = 0;
+watch(
+	() => [props.customer, props.online] as const,
+	() => {
+		generation++;
+		credit.value = undefined;
+		message.value = "";
+	},
+	{ flush: "sync" },
+);
+function balances(rows: Record<string, number> | null) {
+	return rows
+		? Object.entries(rows)
+				.map(([currency, amount]) => currency + " " + amount)
+				.join(" · ") || "0"
+		: "Unavailable";
+}
+async function checkCredit() {
+	const customer = props.customer;
+	if (!customer || !props.online || busy.value) return;
+	const ticket = ++generation;
+	busy.value = true;
+	message.value = "";
+	credit.value = undefined;
+	try {
+		const { value, error } = await props.host.request("customerDesk", {
+			operation: "credit",
+			fields: { customer },
+		});
+		const result = value as Credit;
+		if (
+			error ||
+			result?.customer !== customer ||
+			!result.summary ||
+			!Array.isArray(result.invoices)
+		)
+			throw Error();
+		if (ticket === generation) credit.value = result;
+	} catch {
+		if (ticket === generation)
+			message.value = "Credit unavailable. Check your connection and profile permissions.";
+	} finally {
+		busy.value = false;
+	}
+}
 const blank = () => ({
 	customer_name: "",
 	mobile_no: "",
@@ -89,6 +153,34 @@ async function run(operation: "options" | "create") {
 			</select>
 			<button :disabled="busy || !online || !empty">Create in ERPNext</button>
 		</form>
+		<button
+			type="button"
+			v-if="customer && !editing"
+			:disabled="busy || !online"
+			@click="credit ? (credit = undefined) : checkCredit()"
+		>
+			{{ credit ? "Hide credit" : "Credit summary" }}
+		</button>
+		<div class="credit" v-if="credit && online && credit.customer === customer && !editing">
+			<strong>{{ customer }} · {{ credit.summary.company }} · {{ credit.summary.as_of }}</strong>
+			<small>ERPNext only · excludes unsynced sales</small>
+			<div>Outstanding {{ balances(credit.summary.outstanding) }}</div>
+			<div>Overdue {{ balances(credit.summary.overdue) }}</div>
+			<div v-if="credit.summary.available_credit != null">
+				Available credit {{ credit.summary.currency }} {{ credit.summary.available_credit }}
+			</div>
+			<div v-if="credit.summary.last_payment">
+				Last payment {{ credit.summary.last_payment.date }} ·
+				{{ credit.summary.last_payment.currency }} {{ credit.summary.last_payment.amount }}
+			</div>
+			<details v-if="credit.invoices.length">
+				<summary>Open invoices (first 10 by due date)</summary>
+				<div v-for="row in credit.invoices" :key="row.name">
+					{{ row.name }} · {{ row.due_date }} · {{ row.party_account_currency }}
+					{{ row.outstanding_amount }}
+				</div>
+			</details>
+		</div>
 		<small role="status">{{ message }}</small>
 	</section>
 </template>
@@ -98,6 +190,14 @@ async function run(operation: "options" | "create") {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
+}
+.credit {
+	width: 100%;
+	overflow-wrap: anywhere;
+	display: grid;
+	gap: 4px;
+	max-height: 190px;
+	overflow: auto;
 }
 form {
 	width: 100%;

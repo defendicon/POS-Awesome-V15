@@ -433,6 +433,18 @@ def customer_desk(opening, terminal, operation, fields=None):
 
     shift = _context(opening)
     _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
+    if operation == "credit":
+        require(isinstance(fields, dict) and isinstance(fields.get("customer"), str)
+                and 0 < len(fields["customer"]) <= 140)
+        customer = fields["customer"]
+        summary = customers.get_customer_credit_summary(customer, shift.pos_profile, company=shift.company)
+        invoices = []
+        if summary["outstanding"] is not None:
+            invoices = frappe.get_list("Sales Invoice", filters={"customer": customer, "company": shift.company,
+                "docstatus": 1, "posting_date": ["<=", summary["as_of"]], "outstanding_amount": [">", 0]},
+                fields=["name", "due_date", "party_account_currency", "outstanding_amount"],
+                order_by="due_date asc, name asc", limit_page_length=10)
+        return {"opening": opening, "customer": customer, "summary": summary, "invoices": invoices}
     require(operation in ("options", "create") and frappe.has_permission("Customer", "create"))
     profile = frappe.get_cached_doc("POS Profile", shift.pos_profile)
     allowed = customers.get_customer_groups(profile)
