@@ -53,6 +53,7 @@ function terminal() {
 			command: { revision: disk.revision, ...command },
 			access: { user: "U", token: "signed", supervisor: disk.supervisor },
 			store: {
+				customers: { list: async () => disk.customers || [] },
 				register: () => ({
 					...structuredClone({ ...disk, review: undefined }),
 					change: (draft: any, _request: any, sale: any) => {
@@ -951,4 +952,28 @@ it("rechecks gift card balance and excludes the code from receipts", async () =>
 	]);
 	expect(sale.receipt.giftCardAmount).toBe(20);
 	expect(JSON.stringify(sale.receipt)).not.toContain("PRIVATE");
+});
+
+it("bills a pending customer using profile pricing after its queue row has synced", async () => {
+	const { run, meta, disk, pay } = terminal();
+	meta.profile.selling_price_list = "Retail";
+	disk.customers = [
+		{
+			id: "id1",
+			scope: JSON.stringify([meta.site, meta.user, "Co", "Shop", "U"]),
+			fields: {
+				customer_name: "Local",
+				customer_group: "G",
+				territory: "T",
+			},
+		},
+	];
+	await run({ op: "customer", customer: "local-id1" });
+	disk.customers = [];
+	const s = await run({ op: "read" });
+	expect(s.localName).toBe("Local");
+	expect(s.items[0].price_list_rate).toBe(200);
+	await pay({ mode: "Till", paid: s.total });
+	expect(disk.sales[0].data.terminal_customer.request_id).toBe("id1");
+	expect(disk.sales[0].receipt.customer_name).toBe("Local");
 });

@@ -249,6 +249,10 @@ def submit_invoice_outbox_entry(client_request_id, invoice, data=None, terminal=
         try:
             if terminal:
                 check_writer(invoice_payload)
+                local = data_payload.pop("terminal_customer", None)
+                if local:
+                    from posawesome.posawesome.api.terminal_cutover import resolve_local_customer
+                    resolve_local_customer(invoice_payload, terminal, local)
                 _recheck_terminal_sale(invoice_payload, data_payload)
             response = submit_invoice(
                 json.dumps(invoice_payload),

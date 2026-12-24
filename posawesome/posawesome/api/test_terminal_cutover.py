@@ -180,6 +180,18 @@ class TestCutover(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     self.api.validate_reward(invoice, data)
 
+    def test_resolve_pending_customer_before_submission(self):
+        self.api.customer_desk = lambda *args: {"name": "C1"}
+        self.frappe.get_doc = lambda *args: types.SimpleNamespace(check_permission=lambda *_: None,
+            name="C1", customer_name="Verified", customer_group="G", territory="T", disabled=0,
+            tax_category=None, default_price_list=None)
+        invoice = {"customer": "local-id", "posa_pos_opening_shift": "O"}
+        fields = {"request_id": "id", "customer_group": "G", "territory": "T"}
+        with self.assertRaises(PermissionError):
+            self.api.resolve_local_customer(invoice, self.key, dict(fields, request_id="other"))
+        self.api.resolve_local_customer(invoice, self.key, fields)
+        self.assertEqual(invoice["customer"], "C1")
+
     def test_device_cash_uses_verified_shift_and_returns_cumulative_outflow(self):
         from unittest.mock import Mock
         shift = types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co", posa_register_session="R")

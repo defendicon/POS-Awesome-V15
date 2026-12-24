@@ -589,3 +589,15 @@ def register_cash(opening, terminal, token, operation, request_id=None, fields=N
     amounts = frappe.get_all("POS Cash Movement", filters={"pos_opening_shift": opening, "docstatus": 1},
                              pluck="amount", limit_page_length=0)
     return {**reply, "id": request_id, "name": row.name if row else None, "total": sum(amounts)}
+
+
+def resolve_local_customer(invoice, terminal, fields):
+    require(isinstance(fields, dict) and isinstance(fields.get("request_id"), str)
+            and invoice.get("customer") == "local-" + fields["request_id"])
+    reply = customer_desk(invoice["posa_pos_opening_shift"], terminal, "create", fields)
+    doc = frappe.get_doc("Customer", reply["name"])
+    doc.check_permission("read")
+    require(not doc.disabled and not doc.tax_category and doc.customer_group == fields["customer_group"]
+            and doc.territory == fields["territory"] and (not doc.default_price_list
+            or doc.default_price_list == invoice.get("selling_price_list")))
+    invoice.update(customer=doc.name, customer_name=doc.customer_name)

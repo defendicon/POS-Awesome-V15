@@ -1,3 +1,4 @@
+import { pendingCustomers } from "./customerQueue.mjs";
 import { catalogIndex } from "./catalogIndex.mjs";
 import { resolveMixedQuantities } from "./promotions";
 import { recordShift, shiftView } from "./shifts";
@@ -1048,6 +1049,7 @@ export async function checkout({
 		const [draft] = parked.splice(index, 1);
 		return commit({
 			customer: draft.customer,
+			localCustomer: draft.localCustomer,
 			lines: draft.lines,
 			id: draft.id,
 			date: draft.date,
@@ -1098,6 +1100,7 @@ export async function checkout({
 			"Check order lines in web POS.",
 		);
 		cart.order = order;
+		delete cart.localCustomer;
 		cart.customer = order.customer;
 		cart.lines = order.items.map((row: Row) => ({
 			code: row.item_code,
@@ -1116,6 +1119,15 @@ export async function checkout({
 			typeof command.customer === "string" && command.customer.length > 0,
 			"Invalid customer.",
 		);
+		delete cart.localCustomer;
+		if (command.customer.startsWith("local-") && store.customers) {
+			const match = (
+				await pendingCustomers(store.customers, meta, access.user)
+			).find((r: Row) => "local-" + r.id === command.customer);
+			check();
+			if (match)
+				cart.localCustomer = { ...match.fields, request_id: match.id };
+		}
 		cart.customer = command.customer;
 	} else if (op === "add") {
 		const existing = cart.lines.find((r: Row) => r.code === code);
@@ -1216,6 +1228,7 @@ export async function checkout({
 		pending,
 		submitted,
 		customer: cart.customer,
+		localName: cart.localCustomer?.customer_name,
 		doctype: enabled(p.create_pos_invoice_instead_of_sales_invoice)
 			? "POS Invoice"
 			: "Sales Invoice",
@@ -1270,6 +1283,18 @@ export async function checkout({
 		if (preview && resource === "items")
 			for (const group of itemGroups) groups.add(group);
 		catalog[resource] = rows;
+		if (resource === "customers" && cart.localCustomer) {
+			const { customer_group, territory, customer_name } =
+				cart.localCustomer;
+			catalog.customers = [
+				{
+					name: cart.customer,
+					customer_group,
+					territory,
+					customer_name,
+				},
+			];
+		}
 	}
 	check();
 	if (preview) {
@@ -1424,7 +1449,7 @@ export async function checkout({
 		cashModes: modes.filter((m: string) => options.types.get(m) === "Cash"),
 		doctype: invoice.doctype,
 		warnings,
-		credit: options.credit,
+		credit: !cart.localCustomer && options.credit,
 		partial: options.partial,
 		precision: options.precision,
 		items,
@@ -1525,6 +1550,10 @@ export async function checkout({
 		"Quote changed. Review again.",
 	);
 	const credit = command.credit === true;
+	requireSale(
+		!cart.localCustomer || (!credit && !command.redemption),
+		"Sync this customer before using credit or rewards.",
+	);
 	let payable = display.total;
 	const redemption = command.redemption;
 	if (redemption) {
@@ -1609,6 +1638,7 @@ export async function checkout({
 			),
 		});
 	const data: Row = credit ? { is_credit_sale: 1 } : {};
+	if (cart.localCustomer) data.terminal_customer = cart.localCustomer;
 	if (redemption?.kind === "gift")
 		data.gift_card_redemptions = [
 			{ gift_card_code: redemption.code, amount: redemption.amount },

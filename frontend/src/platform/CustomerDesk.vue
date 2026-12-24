@@ -2,7 +2,7 @@
 import { reactive, ref, watch, onMounted, onUnmounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; online: boolean; customer?: string; empty: boolean }>();
-const emit = defineEmits<{ created: [] }>();
+const emit = defineEmits<{ created: []; choose: [id: string] }>();
 const groups = ref<string[]>([]),
 	territories = ref<string[]>([]),
 	busy = ref(false),
@@ -80,6 +80,7 @@ const blank = () => ({
 	customer_type: "Individual",
 });
 const fields = reactive(blank());
+const choices = ref<{ id: string; name: string }[]>([]);
 const pending = ref(0);
 let interval: ReturnType<typeof setInterval>;
 let syncing = false;
@@ -98,6 +99,7 @@ async function syncCustomers() {
 		}
 		const result = value as { count: number; sent?: number };
 		pending.value = result.count;
+		choices.value = (value as any).customers || [];
 		if (result.sent) {
 			message.value = "Customer synced. Search after catalog refresh.";
 			emit("created");
@@ -140,7 +142,9 @@ async function run(operation: "options" | "create") {
 			pending.value = (value as { count: number }).count;
 			editing.value = false;
 			Object.assign(fields, blank());
-			message.value = "Saved offline. Available for billing after sync.";
+			choices.value = (value as any).customers || [];
+			emit("choose", (value as any).selected);
+			message.value = "Saved offline. Select a pending customer to bill.";
 			return;
 		}
 		const result = value as { name?: string; groups?: string[]; territories?: string[] };
@@ -168,6 +172,17 @@ async function run(operation: "options" | "create") {
 </script>
 <template>
 	<section class="customer-tools">
+		<select
+			v-if="choices.length"
+			aria-label="Pending customers"
+			:value="customer || ''"
+			@change="emit('choose', ($event.target as HTMLSelectElement).value)"
+		>
+			<option value="" disabled>Pending customers</option>
+			<option v-for="r in choices" :key="r.id" :value="r.id">
+				{{ r.name }} · {{ r.id.slice(-6) }}
+			</option>
+		</select>
 		<button v-if="pending" type="button" :disabled="!online || busy" @click="syncCustomers">
 			Customers pending · {{ pending }} · Retry
 		</button>

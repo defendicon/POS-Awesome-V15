@@ -1299,7 +1299,12 @@ onUnmounted(() => {
 							><div class="customer">
 								<CustomerSearch
 									:host="host"
-									:label="customerName || state.customer || 'Select customer'"
+									:label="
+										state.localName ||
+										customerName ||
+										state.customer ||
+										'Select customer'
+									"
 									:disabled="busy || !state.enabled || payment || !!state.order"
 									@choose="(customer) => send({ op: 'customer', customer })"
 									@browse="catalog?.show('customers')"
@@ -1367,9 +1372,10 @@ onUnmounted(() => {
 								:online="connected && online && !busy && !payment"
 								:empty="
 									!state.lines.length &&
-									!state.pending.length &&
+									(!connected || !online || !state.pending.length) &&
 									!state.drafts?.length
 								"
+								@choose="(customer) => send({ op: 'customer', customer })"
 								@created="refreshCatalog(true)"
 							/>
 							<p v-for="warning in state.warnings" :key="warning" role="alert">
