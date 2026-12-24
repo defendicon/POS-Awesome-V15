@@ -34,8 +34,9 @@ def claim(owner, keys):
         WHERE name IN %(keys)s ORDER BY name"""
     params = {"keys": tuple(keys)}
     seen = dict(frappe.db.sql(query, params))
-    frappe.db.bulk_insert(TABLE, fields=["name", "holder"],
-                          values=[(k, owner) for k in keys], ignore_duplicates=True)
+    missing = [(k, owner) for k in keys if k not in seen]
+    if missing:
+        frappe.db.bulk_insert(TABLE, fields=["name", "holder"], values=missing, ignore_duplicates=True)
     rows = frappe.db.sql(query + " FOR UPDATE", params)
     if len(rows) != len(keys):
         frappe.throw("Reward reservation failed. Refresh the register.")
@@ -59,5 +60,35 @@ def authorize(marker, kind, code):
 def release(marker):
     # Only the online finish path has stopped the writer and drained its queue.
     # Offline close can already have a successor with unsent redemptions.
+    release_owner(holder(marker))
+
+
+def web_owner(profile, customer, request_id):
+    return "web-" + digest(frappe.session.user, profile, customer, request_id)
+
+
+def release_owner(owner):
+    # The update stays locked until invoice commit. A rollback restores the reservation.
     frappe.db.sql("""UPDATE `tabPOS Reward Reservation` SET holder=%(token)s
-        WHERE holder=%(owner)s""", {"token": "released-" + secrets.token_hex(16), "owner": holder(marker)})
+        WHERE holder=%(owner)s""", {"token": "released-" + secrets.token_hex(16), "owner": owner})
+
+
+def guard_web(doc, data=None):
+    """Serialize browser debits with native preparation, including queued and direct submits."""
+    if getattr(frappe.flags, "pos_writer", None):
+        return
+    data = data or {}
+    cards = data.get("gift_card_redemptions") or doc.get("gift_card_redemptions") or []
+    refs = {key("gift", row.get("gift_card_code")) for row in cards
+            if row.get("gift_card_code")}
+    # Gift-only checkout must never release an unused offline loyalty permit.
+    request_id = None
+    if doc.get("redeem_loyalty_points") or doc.get("loyalty_amount") or doc.get("loyalty_points"):
+        refs.add(key("loyalty", doc.get("customer")))
+        request_id = doc.get("posa_client_request_id")
+    if not refs:
+        return
+    owner = web_owner(doc.get("pos_profile"), doc.get("customer"), request_id or secrets.token_hex(16))
+    if claim(owner, refs) != refs:
+        frappe.throw("Rewards reserved on another register or invoice. Remove redemption or sync and release there first.")
+    release_owner(owner)

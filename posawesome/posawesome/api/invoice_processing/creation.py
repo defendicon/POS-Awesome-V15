@@ -585,6 +585,18 @@ def _has_post_submit_payment_work(data):
     )
 
 
+def _has_rewards(invoice, data):
+    return bool(data.get("gift_card_redemptions") or invoice.get("gift_card_redemptions")
+                or invoice.get("redeem_loyalty_points") or invoice.get("loyalty_amount")
+                or invoice.get("loyalty_points"))
+
+
+def _guard_rewards(invoice_doc, data):
+    if _has_rewards(invoice_doc, data):
+        from posawesome.posawesome.api.reward_reservations import guard_web
+        guard_web(invoice_doc, data)
+
+
 def _apply_invoice_gift_card_settlement(invoice_doc, data):
     from posawesome.posawesome.api.gift_cards import apply_invoice_gift_card_redemptions
 
@@ -1974,6 +1986,10 @@ def _submit_invoice_once(invoice, data, submit_in_background=False):
             return concurrent_response
         frappe.throw(_("This invoice request is already being processed. Please try again."))
 
+    if _has_rewards(invoice, data):
+        # Keep the debit and the reservation lock in one transaction.
+        submit_in_background = 0
+
     invoice_name = invoice.get("name")
     if (
         submit_in_background
@@ -2066,6 +2082,9 @@ def _submit_invoice_once(invoice, data, submit_in_background=False):
 
     _deduplicate_free_items(invoice_doc)
 
+    if _has_rewards(invoice_doc, data):
+        submit_in_background = 0
+        _guard_rewards(invoice_doc, data)
     _apply_loyalty_redemption_settings(invoice_doc, pos_profile)
 
     # Ensure item name overrides are respected on submit
@@ -2371,6 +2390,7 @@ def submit_in_background_job(kwargs):
 
         _apply_write_off_settings(invoice_doc, data)
 
+        _guard_rewards(invoice_doc, data)
         _apply_loyalty_redemption_settings(invoice_doc, invoice_doc.pos_profile)
 
         _apply_invoice_gift_card_settlement(invoice_doc, data)

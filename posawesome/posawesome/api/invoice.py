@@ -38,6 +38,12 @@ def before_submit(doc, method):
         from posawesome.posawesome.api.terminal_cutover import check_writer
         check_writer(doc)
 
+    if getattr(doc, "pos_profile", None) and (
+        doc.get("gift_card_redemptions") or doc.get("loyalty_amount")
+        or doc.get("redeem_loyalty_points") or doc.get("loyalty_points")
+    ):
+        from posawesome.posawesome.api.reward_reservations import guard_web
+        guard_web(doc)
     add_loyalty_point(doc)
     create_sales_order(doc)
     update_coupon(doc, "used")
