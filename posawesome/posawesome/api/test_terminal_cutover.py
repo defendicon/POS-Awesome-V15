@@ -224,6 +224,7 @@ class TestCutover(unittest.TestCase):
         with patch.dict(sys.modules, {"frappe":self.frappe,
                 "frappe.utils":Obj(get_system_timezone=lambda:"UTC",get_datetime=lambda v:v,getdate=lambda v:v),
                 "posawesome.posawesome.api.terminal_cutover":self.api,
+                "posawesome.posawesome.api.reward_reservations":Obj(authorize=Mock()),
                 "posawesome.posawesome.api.offline_cashier":Obj(validate_offline_cashier=validate),
                 "posawesome.posawesome.api.pos_access":Obj(user_can_manage_pos=lambda name:name=="Boss")}), \
                 patch.object(package,"gift_cards",cards,create=True), patch("zoneinfo.ZoneInfo",return_value=timezone.utc):
@@ -257,11 +258,15 @@ class TestCutover(unittest.TestCase):
         self.frappe.get_cached_value = lambda *args: "PKR"
         self.frappe.has_permission = lambda *args: True
         self.frappe.get_list = Mock(return_value=[Obj(gift_card_code="SECRET", expiry_date=None, current_balance=11)])
-        self.api._context = lambda *_: Obj(company="Co",pos_profile="Shop")
+        self.api._context = lambda *_: Obj(company="Co",pos_profile="Shop",user="U",posa_register_session="M")
+        self.api._writer = lambda *_: "M"
+        self.api._read = lambda *_: None
+        from posawesome.posawesome import api as package
+        reservations = Obj(holder=lambda m:m,key=lambda kind,c:c,claim=lambda owner,keys:keys)
         self.api.reward_balance = lambda *args: dict(points=10, factor=1, program="Club")
         with patch.dict(sys.modules, {"frappe":self.frappe,"frappe.utils":Obj(nowdate=lambda:"2026-01-01"),
                 "posawesome.posawesome.api.terminal_cutover":self.api,
-                "posawesome.posawesome.api.customers":Obj(get_customer_groups=lambda p:["Retail"])}):
+                "posawesome.posawesome.api.customers":Obj(get_customer_groups=lambda p:["Retail"])}), patch.object(package,"reward_reservations",reservations,create=True):
             spec.loader.exec_module(api)
             salt = "s"*32
             result = api.balances("O","gift",salt)

@@ -7,15 +7,20 @@ from posawesome.posawesome.api.terminal_cutover import _context, require, reward
 
 
 @frappe.whitelist(methods=["POST"])
-def balances(opening, kind, salt, offset=0):
+def balances(opening, kind, salt, offset=0, terminal=None):
+    from posawesome.posawesome.api import reward_reservations as reservations
+    from posawesome.posawesome.api.terminal_cutover import _writer, _read
     from frappe.utils import nowdate
     from posawesome.posawesome.api.customers import get_customer_groups
 
     shift = _context(opening)
+    marker = _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
+    require(marker and marker == shift.posa_register_session)
+    owner = reservations.holder(marker)
     profile = frappe.get_cached_doc("POS Profile", shift.pos_profile)
     require(kind in ("gift", "loyalty") and isinstance(salt, str) and 16 <= len(salt) <= 100)
     require(type(offset) is int and offset >= 0)
-    result = {"opening": opening, "currency": profile.currency, "rows": [], "next": None}
+    result = {"reservation": 1, "marker": marker, "opening": opening, "currency": profile.currency, "rows": [], "next": None}
     if profile.currency != frappe.get_cached_value("Company", shift.company, "default_currency"):
         return result
     limit = 100
@@ -26,7 +31,11 @@ def balances(opening, kind, salt, offset=0):
         rows = frappe.get_list("POS Gift Card", filters={"company": shift.company, "currency": profile.currency,
             "status": "Active"}, fields=["gift_card_code", "current_balance", "expiry_date"],
             order_by="name asc", limit_start=offset, limit_page_length=limit + 1)
+        owned = reservations.claim(owner, [reservations.key(kind, r.gift_card_code) for r in rows[:limit]
+                                           if not r.expiry_date or str(r.expiry_date) >= nowdate()])
         for row in rows[:limit]:
+            if reservations.key(kind, row.gift_card_code) not in owned:
+                continue
             expiry = str(row.expiry_date) if row.expiry_date else None
             if expiry and expiry < nowdate():
                 continue
@@ -49,6 +58,8 @@ def balances(opening, kind, salt, offset=0):
                 info = reward_balance(shift.pos_profile, {"customer": customer})
                 if info["points"] > 0 and info["factor"] > 0:
                     result["rows"].append({"key": customer, **info})
+        owned = reservations.claim(owner, [reservations.key(kind, row["key"]) for row in result["rows"]])
+        result["rows"] = [r for r in result["rows"] if reservations.key(kind, r["key"]) in owned]
     if len(rows) > limit:
         result["next"] = offset + limit
     return result
@@ -100,6 +111,8 @@ def fund(opening, terminal, token, captured, request_id, operation, code, amount
             and re.fullmatch(r"[a-zA-Z0-9-]{32,80}", request_id))
     require(type(amount) in (float, int) and 0 < amount < float("inf") and round(amount, 2) == amount)
     require(isinstance(code, str) and 0 < len(code) <= 140 and code == code.strip().upper())
+    from posawesome.posawesome.api.reward_reservations import authorize
+    authorize(marker, "gift", code)
     previous = frappe.db.get_value("POS Gift Card Transaction", {"offline_request": request_id},
         ["parent", "transaction_type", "amount", "reference_name", "cashier"], as_dict=True, for_update=True)
     if previous:

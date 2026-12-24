@@ -138,6 +138,8 @@ def _change_register(shift, row, action, terminal, marker, report):
             if getattr(shift, "posa_register_session", None):
                 from posawesome.posawesome.api.device_shifts import close_device_shift
                 close_device_shift(shift, marker, report)
+                from posawesome.posawesome.api.reward_reservations import release
+                release(marker)
             frappe.db.set_value(REGISTERS, marker, "state", "Finished")
         return {**_summary(shift, row), "state": "Web", "marker": marker}
     device_id = report.get("device") if isinstance(report, dict) else None
@@ -434,13 +436,13 @@ def customer_desk(opening, terminal, operation, fields=None):
     from posawesome.posawesome.api import customers
 
     shift = _context(opening)
-    _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
-    if operation == "gift":
+    marker = _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
+    if operation in ("gift", "loyalty"):
+        from posawesome.posawesome.api.reward_reservations import authorize
         require(isinstance(fields, dict))
-        return {"opening": opening, **card_balance(shift.pos_profile, fields)}
-    if operation == "loyalty":
-        require(isinstance(fields, dict))
-        return {"opening": opening, **reward_balance(shift.pos_profile, fields)}
+        result = card_balance(shift.pos_profile, fields) if operation == "gift" else reward_balance(shift.pos_profile, fields)
+        authorize(marker, operation, fields.get("code" if operation == "gift" else "customer"))
+        return {"opening": opening, "reservation": 1, "marker": marker, **result}
     if operation == "credit":
         require(isinstance(fields, dict) and isinstance(fields.get("customer"), str)
                 and 0 < len(fields["customer"]) <= 140)

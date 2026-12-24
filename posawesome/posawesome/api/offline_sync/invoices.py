@@ -160,6 +160,10 @@ def _recheck_terminal_sale(invoice, data):
             return
     if reward:
         from posawesome.posawesome.api.terminal_cutover import validate_reward
+        from posawesome.posawesome.api.reward_reservations import authorize
+        cards = data.get("gift_card_redemptions")
+        authorize(invoice.get("posa_device_register"), "gift" if cards else "loyalty",
+                  cards[0].get("gift_card_code") if cards else invoice.get("customer"))
         validate_reward(invoice, data)
     if data.pop("terminal_return", False):
         from frappe.utils import flt

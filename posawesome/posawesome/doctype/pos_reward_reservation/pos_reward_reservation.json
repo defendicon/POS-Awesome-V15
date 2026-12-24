@@ -1,0 +1,28 @@
+{
+ "doctype": "DocType",
+ "name": "POS Reward Reservation",
+ "module": "POSAwesome",
+ "engine": "InnoDB",
+ "creation": "2026-12-24 17:00:00",
+ "modified": "2026-12-24 17:00:00",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "field_order": [
+  "holder"
+ ],
+ "fields": [
+  {
+   "fieldname": "holder",
+   "fieldtype": "Data",
+   "label": "Register scope",
+   "read_only": 1,
+   "search_index": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}

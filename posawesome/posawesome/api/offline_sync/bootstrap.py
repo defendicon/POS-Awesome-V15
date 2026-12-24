@@ -196,7 +196,7 @@ def _checkout_settings(profile):
     promotions = _terminal_promotions(profile, get_offers(profile.get("name")))
     return {
         "terminal_version": 14,
-        "reward_snapshot": 1,
+        "reward_snapshot": 2,
         "gift_funding": funding,
         "offline_cash": _offline_cash_policy(profile),
         "return_days": days if validity else None,
