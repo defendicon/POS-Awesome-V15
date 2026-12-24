@@ -78,6 +78,7 @@ function attachTerminal(win) {
 					"refresh",
 					"lookup",
 					"customerDesk",
+					"registerCash",
 					"official",
 				].includes(action)
 			)

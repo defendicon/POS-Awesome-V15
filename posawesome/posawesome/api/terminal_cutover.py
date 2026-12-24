@@ -540,3 +540,52 @@ def validate_reward(invoice, data):
     require(type(points) is int and 0 < points <= info["points"] and invoice.get("redeem_loyalty_points") == 1
             and invoice.get("loyalty_program") == info["program"] and invoice.get("currency") == info["currency"]
             and 0 < amount < invoice["grand_total"] and flt(points * info["factor"], precision) == amount)
+
+
+@frappe.whitelist(methods=["POST"])
+def register_cash(opening, terminal, token, operation, request_id=None, fields=None):
+    from datetime import datetime, timezone
+    from posawesome.posawesome.api.offline_cashier import validate_offline_cashier
+    from posawesome.posawesome.api.cash_movement import service
+
+    shift = _context(opening)
+    marker = _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
+    require(marker and marker == shift.posa_register_session)
+    cashier = validate_offline_cashier(token, shift.pos_profile, datetime.now(timezone.utc).isoformat())
+    require(cashier and frappe.has_permission("POS Cash Movement", "read"))
+    config = service.get_cash_movement_context(shift.pos_profile, opening)
+    require(config["enable_cash_movement"] and config["currency"] == frappe.get_cached_value(
+        "Company", shift.company, "default_currency"))
+    mode = config["cash_mode_of_payment"] or "Cash"
+    reply = {"opening": opening, "mode": mode, "currency": config["currency"]}
+    if operation == "options":
+        return {**reply, "expense": config["allow_pos_expense"], "deposit": config["allow_cash_deposit"]
+                and bool(config["back_office_cash_account"]), "destination": config["back_office_cash_account"],
+                "accounts": config["allowed_expense_accounts"] or [config["default_expense_account"]]}
+    require(operation in ("post", "check") and isinstance(request_id, str)
+            and re.fullmatch(r"native-[a-zA-Z0-9-]{32,80}", request_id))
+    if operation == "post":
+        require(frappe.has_permission("POS Cash Movement", "create")
+                and frappe.has_permission("POS Cash Movement", "submit"))
+        require(isinstance(fields, dict) and fields.get("kind") in ("Expense", "Deposit"))
+        expense = fields["kind"] == "Expense"
+        if expense:
+            require(fields.get("account") and fields["account"] in (
+                config["allowed_expense_accounts"] or [config["default_expense_account"]]))
+        else:
+            require(config["back_office_cash_account"])
+        amount = fields.get("amount")
+        require(type(amount) in (int, float) and 0 < amount < float("inf"))
+        remarks = fields.get("remarks")
+        require(isinstance(remarks, str) and 0 < len(remarks.strip()) <= 200)
+        create = service.create_pos_expense if expense else service.create_cash_deposit
+        create({"pos_profile": shift.pos_profile, "pos_opening_shift": opening, "client_request_id": request_id,
+                "amount": amount, "expense_account": fields.get("account") if expense else None,
+                "remarks": remarks, "against_name": cashier})
+    row = frappe.db.get_value("POS Cash Movement", {"client_request_id": request_id},
+        ["name", "pos_opening_shift", "company", "docstatus", "amount", "movement_type"], as_dict=True, for_update=True)
+    require(not row or (row.pos_opening_shift == opening and row.company == shift.company and row.docstatus == 1))
+    require(row or operation == "check")
+    amounts = frappe.get_all("POS Cash Movement", filters={"pos_opening_shift": opening, "docstatus": 1},
+                             pluck="amount", limit_page_length=0)
+    return {**reply, "id": request_id, "name": row.name if row else None, "total": sum(amounts)}

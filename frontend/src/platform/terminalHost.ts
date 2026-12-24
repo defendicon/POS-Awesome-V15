@@ -6,6 +6,7 @@ export type TerminalAction =
 	| "refresh"
 	| "lookup"
 	| "customerDesk"
+	| "registerCash"
 	| "official"
 	| "checkout"
 	| "openRegister"

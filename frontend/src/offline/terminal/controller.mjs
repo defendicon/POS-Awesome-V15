@@ -1,3 +1,4 @@
+import { registerCash } from "./cashMovement.mjs";
 import { customerRequest } from "./customerQueue.mjs";
 import {
 	localMeta,
@@ -1031,6 +1032,10 @@ export function terminal({
 				};
 			}
 			if (action === "release" || action === "previewClose") {
+				if ((await store.inventory()).assignment?.cashPending)
+					throw Error(
+						"Checkout: Check the pending cash movement first.",
+					);
 				if (hasWork((await store.inventory()).assignment))
 					throw Error(
 						"Check pending device shifts before closing online.",
@@ -1318,6 +1323,39 @@ export function terminal({
 				}
 				return view(current);
 			}
+			if (action === "registerCash") {
+				if (delivering || refreshing || resuming || !access?.token)
+					throw Error(
+						"Check that the terminal is unlocked and idle.",
+					);
+				const check = () => {
+					stillCurrent(ticket);
+					view(current);
+				};
+				check();
+				const { source, owner, assignment } = await remote(
+					current,
+					ticket,
+				);
+				return await registerCash({
+					store,
+					meta,
+					check,
+					generate,
+					data,
+					call: (args) =>
+						source.call(
+							"registerCash",
+							{
+								...args,
+								opening: owner.opening,
+								terminal: assignment.terminal,
+								token: access.token,
+							},
+							owner.csrf_token,
+						),
+				});
+			}
 			if (action === "localShift") {
 				if (delivering || refreshing || resuming || !access?.token)
 					throw Error(
@@ -1563,6 +1601,7 @@ export function terminal({
 							...result,
 							enabled,
 							serverClosed,
+							cashPending: !!assignment?.cashPending,
 							...shiftStatus(meta, assignment),
 							register:
 								enabled && assignment.independent

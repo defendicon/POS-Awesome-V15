@@ -70,7 +70,7 @@ function suggestions(index: number) {
 	);
 }
 function paymentKey(event: KeyboardEvent) {
-	if ((event.target as HTMLElement)?.closest?.(".reward-fields")) return;
+	if (cashConfig.value || (event.target as HTMLElement)?.closest?.(".reward-fields")) return;
 	if (
 		closingDevice.value ||
 		dashboard.value ||
@@ -348,6 +348,49 @@ async function restoreSession() {
 		syncText.value = retrySession ? "Using SQLite · reconnecting" : "Sign in to resume sync.";
 	} finally {
 		restoring.value = false;
+	}
+}
+const cashConfig = ref<any>(),
+	cashNotice = ref(""),
+	cashKind = ref("Expense"),
+	cashAmount = ref(0),
+	cashAccount = ref(""),
+	cashRemarks = ref("");
+async function movement(operation: "options" | "post") {
+	if (busy.value || !online.value || !connected.value) return;
+	busy.value = true;
+	cashNotice.value = "";
+	try {
+		const response = await host.request("registerCash", {
+			operation,
+			fields: {
+				kind: cashKind.value,
+				amount: cashAmount.value,
+				account: cashAccount.value,
+				remarks: cashRemarks.value,
+			},
+		});
+		if (response.error || !response.value) throw Error();
+		const reply = response.value as any;
+		if (reply.resolved) {
+			cashConfig.value = undefined;
+			cashNotice.value = reply.name
+				? "Submitted " + reply.name + " · Shift cash out " + reply.total
+				: "No submitted movement found. Check ERPNext before entering again.";
+			cashAmount.value = 0;
+			cashRemarks.value = "";
+		} else {
+			cashConfig.value = reply;
+			cashAccount.value = reply.accounts?.[0] || "";
+			cashKind.value = reply.expense ? "Expense" : "Deposit";
+		}
+	} catch {
+		cashConfig.value = undefined;
+		cashNotice.value =
+			"Check ERPNext permission, connection and shift. Resolve any pending movement before retrying.";
+	} finally {
+		busy.value = false;
+		if (!closed && !state.value?.lines.length) await send({ op: "read" });
 	}
 }
 const finishing = ref(false);
@@ -941,6 +984,21 @@ onUnmounted(() => {
 							<button
 								v-if="info.dedicated"
 								:disabled="
+									busy ||
+									payment ||
+									!connected ||
+									!online ||
+									state.lines.length ||
+									state.pending.length ||
+									!!state.queuedShifts
+								"
+								@click="movement('options')"
+							>
+								{{ state.cashPending ? "Check pending movement" : "Cash movements" }}
+							</button>
+							<button
+								v-if="info.dedicated"
+								:disabled="
 									(!state.localShifts && (!online || !connected)) ||
 									payment ||
 									busy ||
@@ -1021,6 +1079,64 @@ onUnmounted(() => {
 			/>
 			<div v-if="info?.stale" role="alert">
 				Cached data is stale. Refresh online before relying on these values.
+			</div>
+			<div v-if="cashNotice || state?.cashPending" class="notice" role="status">
+				{{ cashNotice }}
+				<span v-if="state?.cashPending">Open Menu to check the pending movement.</span>
+				<button type="button" v-if="cashNotice" @click="cashNotice = ''">Dismiss</button>
+			</div>
+			<div v-if="cashConfig" class="sale-preview" role="dialog" aria-label="Cash movements">
+				<article>
+					<h3>Cash movements · {{ cashConfig.currency }}</h3>
+					<form @submit.prevent="movement('post')">
+						<label
+							>Type<select v-model="cashKind" required>
+								<option v-if="cashConfig.expense">Expense</option>
+								<option v-if="cashConfig.deposit">Deposit</option>
+							</select></label
+						>
+						<label v-if="cashKind === 'Expense'"
+							>Expense account<select v-model="cashAccount" required>
+								<option v-for="a in cashConfig.accounts.filter(Boolean)" :key="a">
+									{{ a }}
+								</option>
+							</select></label
+						>
+						<p v-else>Back office · {{ cashConfig.destination }}</p>
+						<label
+							>Amount<input
+								type="number"
+								min="0"
+								step="any"
+								required
+								v-model.number="cashAmount"
+						/></label>
+						<label
+							>Remarks<input v-model.trim="cashRemarks" required maxlength="200"
+						/></label>
+						<p>
+							This posts a cash withdrawal in ERPNext. Include it in the device cash
+							count.
+						</p>
+						<button type="button" :disabled="busy" @click="cashConfig = undefined">
+							Cancel
+						</button>
+						<button
+							:disabled="
+								busy ||
+								!online ||
+								!connected ||
+								!(cashAmount > 0) ||
+								!cashRemarks ||
+								!(cashKind === 'Expense'
+									? cashConfig.expense && cashAccount
+									: cashConfig.deposit)
+							"
+						>
+							Submit {{ cashKind }}
+						</button>
+					</form>
+				</article>
 			</div>
 			<div v-if="state?.queuedShifts" class="notice" role="status">
 				Device shifts awaiting sync · {{ state.queuedShifts }}

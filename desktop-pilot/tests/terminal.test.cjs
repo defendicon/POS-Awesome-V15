@@ -1125,3 +1125,19 @@ test("only a confirmed matching ERP closure blocks the original register and pre
 	assert.equal(await checkClosure(store, meta, inv, owner, () => {}), true);
 	assert.deepEqual(marks, [[42, {...assignment,serverClosed:true}]]);
 });
+
+test("a lost cash movement acknowledgement checks the same identity before a second posting",async()=>{
+ const {registerCash}=require("../../frontend/src/offline/terminal/cashMovement.mjs");
+ const inv={assignment:{dedicated:true,marker:"A",state:"native"},revision:1};
+ const store={inventory:async()=>inv,mark:async(revision,a)=>{assert.equal(revision,inv.revision++);inv.assignment=a;}};
+ const args={store,meta:{opening:"O",companyCurrency:"PKR"},generate:()=>"original",check:()=>{},data:{operation:"post"}};
+ await assert.rejects(registerCash({...args,call:async()=>{throw Error("timeout")}}));
+ assert.equal(inv.assignment.cashPending,"native-original");
+ const reply=await registerCash({...args,call:async req=>{
+ assert.equal(req.operation,"check");
+ return {id:req.request_id,opening:"O",mode:"Cash",currency:"PKR",name:"CM1",total:15};
+ }});
+ assert.equal(reply.name,"CM1");
+ assert.equal(inv.assignment.cashPending,undefined);
+ assert.equal(inv.assignment.cashMovement.total,15);
+});

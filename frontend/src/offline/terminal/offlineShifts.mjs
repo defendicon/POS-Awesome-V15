@@ -33,6 +33,7 @@ export async function countSheet(current, inv, read, tenderSummary) {
 	const { meta } = current,
 		a = inv.assignment;
 	const status = shiftStatus(meta, a);
+	if (a?.cashPending) fail("Check the pending cash movement first.");
 	if (a?.serverClosed) fail("ERPNext closed this shift.");
 	if (!status.localShifts || !["idle", "web", "native"].includes(a.state))
 		fail("Prepare the device shift online.");
@@ -90,6 +91,19 @@ export async function countSheet(current, inv, read, tenderSummary) {
 				);
 			}
 		}
+	}
+	if (!opening && a.cashMovement?.total) {
+		const row = rows.find(
+			(r) =>
+				r.mode === a.cashMovement.mode &&
+				r.currency === meta.companyCurrency,
+		);
+		if (!row) fail("Check cash movements online before closing.");
+		row.expected = Number(
+			(row.expected - a.cashMovement.total).toFixed(
+				meta.bootstrap.checkout.precision ?? 2,
+			),
+		);
 	}
 	if (!rows.length) fail("No payment methods prepared.");
 	return {

@@ -164,6 +164,33 @@ class TestCutover(unittest.TestCase):
                     self.frappe.get_list.assert_not_called()
             self.assertEqual(self.frappe.get_list.call_args.kwargs["filters"]["company"], "Co")
 
+    def test_device_cash_uses_verified_shift_and_returns_cumulative_outflow(self):
+        from unittest.mock import Mock
+        shift = types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co", posa_register_session="R")
+        self.api._context = lambda *_: shift
+        self.api._read = lambda *_: None
+        self.api._writer = lambda *_: "R"
+        self.frappe.has_permission = lambda *args: True
+        self.frappe.get_cached_value = lambda *args: "PKR"
+        self.frappe.get_all = lambda *args, **kw: [10, 15]
+        service = Mock()
+        service.get_cash_movement_context.return_value = dict(enable_cash_movement=True, currency="PKR",
+            cash_mode_of_payment="Till", allowed_expense_accounts=["Fuel"], back_office_cash_account="Office")
+        self.frappe.db.get_value = lambda *args, **kw: types.SimpleNamespace(
+            name="M", pos_opening_shift="O", company="Co", docstatus=1)
+        modules = {"posawesome.posawesome.api.cash_movement": types.SimpleNamespace(service=service),
+                   "posawesome.posawesome.api.offline_cashier": types.SimpleNamespace(validate_offline_cashier=lambda *_:"C")}
+        with patch.dict(sys.modules, modules):
+            request = "native-" + "a"*36
+            fields = dict(kind="Expense", account="Fuel", amount=15, remarks="Travel")
+            with self.assertRaises(PermissionError):
+                self.api.register_cash("O", self.key, "token", "post", request, dict(fields, account="Other"))
+            self.api.register_cash("O", self.key, "token", "post", request, fields)
+            result = self.api.register_cash("O", self.key, "token", "check", request)
+            service.create_pos_expense.assert_called_once()
+            self.assertEqual(result["total"], 25)
+            self.assertEqual(service.create_pos_expense.call_args.args[0]["pos_opening_shift"], "O")
+
     def test_closed_device_status_never_falls_back_to_web_opening(self):
         self.api._register = lambda marker: types.SimpleNamespace(opening="O", terminal_user="t", pos_profile="P")
         with patch.dict(sys.modules, {"frappe.sessions": types.SimpleNamespace(get_csrf_token=lambda: "token")}):
