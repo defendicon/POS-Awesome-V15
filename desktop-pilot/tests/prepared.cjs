@@ -26,6 +26,7 @@ async function provision() {
 	);
 	const now = Math.floor(Date.now() / 1000);
 	const claims = {
+		supervisor: !!process.env.POS_FUND,
 		session_user: "terminal@test.invalid",
 		cashier: "cashier",
 		pos_profile: "Shop",
@@ -148,6 +149,8 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										company: "Store",
 										checkout: {
 											terminal_version: 14,
+                                            reward_snapshot:1,
+                                            gift_funding:{source:"Till",liability:"Liability",mode:"Cash",currency:"PKR"},
 											offline_cash: { expense:true, accounts:["Fuel"], mode:"Cash", source:"Till", currency:"PKR", limit:10 },
 											change_date: true,
 											offers: [],
@@ -303,7 +306,17 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								globalThis.testMarker=args.marker;
 								return Response.json({message:{...data.check_opening_shift,register:args.marker}});
 							}
-							if (dedicated && method === "register_cash") {
+							if(method==="balances"){
+                                const params=await request.json();
+                                return Response.json({message:{opening:params.opening,rows:[],currency:"PKR",next:null}});
+                            }
+                            if(method==="fund"){
+                                const args=await request.json();
+                                if(!args.token || !args.terminal || !args.code.startsWith("GC-") || !args.captured) throw Error("Invalid gift funding");
+                                globalThis.funded=(globalThis.funded||0)+args.amount;
+                                return Response.json({message:{id:args.request_id,amount:args.amount,opening:args.opening,currency:"PKR"}});
+                            }
+                            if (dedicated && method === "register_cash") {
 								const args=await request.json();
 								if (!args.token || !args.captured || args.fields.account!=="Fuel" || args.fields.amount!==3 || args.opening!=="S1" || !args.terminal || !args.request_id)
 									throw Error("Invalid cash withdrawal");
@@ -314,7 +327,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								const args=await request.json();
 								if (!globalThis.reported || globalThis.testPosts !== 1 || !args.offline.token ||
 									args.opening !== "S1" || args.marker !== globalThis.testMarker ||
-									args.counted[0].amount !== (globalThis.movement ? 130 : 133) || !args.terminal) throw Error("Out-of-order close");
+									args.counted[0].amount !== (globalThis.movement ? 130 : 133)+(globalThis.funded||0) || !args.terminal) throw Error("Out-of-order close");
 								globalThis.closedMarker=args.marker;
 								return Response.json({message:{opening:"S1",marker:args.marker,finished:true}});
 							}
@@ -1061,7 +1074,23 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				if (dedicated && process.env.POS_OFFLINE_SHIFTS) {
 					const close = page.getByRole("button",{name:"Close device shift"});
 					if (!(await close.isVisible())) await page.getByText("Menu",{exact:true}).click();
-					if (process.env.POS_OFFLINE_CASH) {
+					if(process.env.POS_FUND){
+                        let code;
+                        for(const action of ["Issue","Top Up"]){
+                            await page.getByRole("button",{name:"Issue / top up gift card"}).click();
+                            const dialog=page.getByRole("dialog",{name:"Gift card funding"});
+                            await dialog.getByLabel("Action").selectOption(action);
+                            if(code)await dialog.getByLabel("Card code").fill(code);
+                            await dialog.getByLabel(/Cash received/).fill("5");
+                            await dialog.getByText("Confirm "+action).click();
+                            await dialog.getByText(/Saved on this device/).waitFor();
+                            code=await dialog.locator("strong").innerText();
+                            assert.match(code,/^GC-[A-F0-9]{32}$/);
+                            await dialog.getByText("Done").click();
+                            if(!(await close.isVisible()))await page.getByText("Menu",{exact:true}).click();
+                        }
+                    }
+                    if (process.env.POS_OFFLINE_CASH) {
 						await page.getByRole("button",{name:"Cash movements"}).click();
 						const dialog = page.getByRole("dialog",{name:"Cash movements"});
 						await dialog.getByLabel("Amount").fill("3");
@@ -1071,13 +1100,13 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 						if (!(await close.isVisible())) await page.getByText("Menu",{exact:true}).click();
 					}
 					await close.click();
-					await page.getByLabel("Counted Cash PKR").fill(process.env.POS_OFFLINE_CASH?"130":"133");
+					await page.getByLabel("Counted Cash PKR").fill(String(133+(process.env.POS_FUND?10:0)-(process.env.POS_OFFLINE_CASH?3:0)));
 					await page.getByText("Save closing on device").click();
 					await page.getByRole("button",{name:"Open device shift"}).click();
 					await page.getByLabel("Opening Cash PKR").fill("10");
 					await page.getByText("Start shift",{exact:true}).click();
 					await page.getByText(/Device shifts awaiting sync · 2/).waitFor();
-					await syncButton.filter({ hasText: process.env.POS_OFFLINE_CASH?"5 pending":"4 pending" }).waitFor();
+					await syncButton.filter({ hasText: (4+(process.env.POS_FUND?2:0)+(process.env.POS_OFFLINE_CASH?1:0))+" pending" }).waitFor();
 				}
 				if (process.env.POS_BACKGROUND) {
 					const hidden = process.env.POS_BACKGROUND === "tray";

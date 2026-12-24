@@ -189,10 +189,15 @@ def _checkout_settings(profile):
         taxes = [{key: row.get(key) for key in fields} for row in doc.taxes]
     from posawesome.posawesome.api.invoice_processing.utils import _get_return_validity_settings
     validity, days = _get_return_validity_settings(profile.get("name"))
+    funding = None
+    if profile.get("posa_use_gift_cards"):
+        from posawesome.posawesome.api.terminal_rewards import funding_policy
+        funding = funding_policy(profile)
     promotions = _terminal_promotions(profile, get_offers(profile.get("name")))
     return {
         "terminal_version": 14,
         "reward_snapshot": 1,
+        "gift_funding": funding,
         "offline_cash": _offline_cash_policy(profile),
         "return_days": days if validity else None,
         "promotions": promotions,

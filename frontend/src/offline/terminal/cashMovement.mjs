@@ -1,3 +1,4 @@
+import { availableReward } from "./offlineBalances.mjs";
 // Keep the request identity across a crash. Resolve an uncertain POST by
 // looking it up on the original opening before allowing another movement.
 export async function registerCash({
@@ -142,10 +143,115 @@ export async function queueCash({
 	return { resolved: true, queued: true, total };
 }
 
+export async function queueFunding({
+	store,
+	meta,
+	access,
+	now,
+	generate,
+	check,
+	data,
+	sales,
+	inv,
+}) {
+	const { assignment: a, revision } = inv;
+	const settings = meta.bootstrap.checkout,
+		policy = settings.gift_funding;
+	const { operation, amount } = data;
+	if (
+		!access?.supervisor ||
+		!access.token ||
+		!a?.dedicated ||
+		a.state !== "native" ||
+		a.cashPending ||
+		a.serverClosed ||
+		inv.openCarts ||
+		!policy ||
+		policy.currency !== meta.companyCurrency ||
+		!Object.hasOwn(meta.openingBalances || {}, policy.mode) ||
+		(a.giftTotal && a.giftMode !== policy.mode)
+	)
+		throw Error(
+			"Checkout: Supervisor PIN and prepared cash profile required.",
+		);
+	if (
+		!["Issue", "Top Up"].includes(operation) ||
+		!Number.isFinite(amount) ||
+		amount <= 0 ||
+		Number(amount.toFixed(Math.min(2, settings.precision ?? 2))) !== amount
+	)
+		throw Error("Checkout: Enter the exact cash received.");
+	const captured = new Date(now()).toISOString();
+	const code =
+		operation === "Issue"
+			? "GC-" + generate().replaceAll("-", "").toUpperCase()
+			: String(data.code || "")
+					.trim()
+					.toUpperCase();
+	const expiry = (operation === "Issue" && data.expiry) || null;
+	if (
+		expiry &&
+		(!/^\d{4}-\d{2}-\d{2}$/.test(expiry) ||
+			new Date(expiry).toISOString().slice(0, 10) !== expiry ||
+			expiry <=
+				new Intl.DateTimeFormat("sv-SE", {
+					timeZone: settings.timezone || "UTC",
+				}).format(new Date(captured)))
+	)
+		throw Error("Checkout: Select a future expiry date.");
+	if (operation === "Top Up")
+		await availableReward({
+			store,
+			meta,
+			sales,
+			kind: "gift",
+			fields: { code },
+			check,
+			now,
+		});
+	const entry = {
+		operation,
+		amount,
+		code,
+		expiry,
+		policy,
+		captured,
+		token: access.token,
+		request_id: generate(),
+	};
+	check();
+	await store.mark(revision, {
+		...a,
+		opening: meta.opening,
+		balances: meta.openingBalances,
+		cashQueue: [...(a.cashQueue || []), entry],
+		giftMode: policy.mode,
+		giftTotal: Number(((a.giftTotal || 0) + amount).toFixed(2)),
+		lastFunding: { operation, code, amount, expiry },
+	});
+	return { code, amount, operation };
+}
+
 export async function replayCash({ item, meta, call, csrf, check }) {
 	let total;
 	for (const entry of item.cashQueue) {
 		check();
+		if (entry.operation === "Issue" || entry.operation === "Top Up") {
+			const result = await call(
+				"fundGift",
+				{ ...entry, opening: item.opening, terminal: item.terminal },
+				csrf,
+			);
+			check();
+			if (
+				result?.id !== entry.request_id ||
+				result.opening !== item.opening ||
+				result.amount !== entry.amount ||
+				result.currency !== meta.companyCurrency
+			)
+				throw Error("Checkout: Funding acknowledgement mismatch.");
+			continue;
+		}
 		const reply = await call(
 			"registerCash",
 			{ ...entry, opening: item.opening, terminal: item.terminal },
@@ -164,5 +270,7 @@ export async function replayCash({ item, meta, call, csrf, check }) {
 			throw Error("Checkout: Cash movement acknowledgement mismatch.");
 		total = reply.total;
 	}
-	return { mode: item.cashMovement.mode, total };
+	return total === undefined
+		? item.cashMovement
+		: { mode: item.cashMovement.mode, total };
 }

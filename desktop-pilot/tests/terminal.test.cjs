@@ -1202,3 +1202,45 @@ test("prepared balances work on first offline use and a new book removes stale b
 	meta.rewardBook.gift={};
 	await assert.rejects(availableReward({...args,kind:"gift"}),/missing/);
 });
+
+test("funding needs a supervisor and is spendable offline once across a lost reply", async () => {
+    const {queueFunding}=require("../../frontend/src/offline/terminal/cashMovement.mjs");
+    const {availableReward}=require("../../frontend/src/offline/terminal/offlineBalances.mjs");
+    const {scopeOf}=require("../../frontend/src/offline/terminal/handover.mjs");
+    const {countSheet,replayShifts}=require("../../frontend/src/offline/terminal/offlineShifts.mjs");
+    const meta={site:"S",user:"U",opening:"O",companyCurrency:"PKR",openingBalances:{Cash:10},cashiers:[],
+        profile:{name:"P",company:"Co",currency:"PKR",warehouse:"W"},
+        bootstrap:{checkout:{precision:2,gift_funding:{mode:"Cash",currency:"PKR"}}}};
+    let assignment={state:"native",scope:scopeOf(meta),dedicated:true,marker:"M",terminal:"T"},revision=0;
+    const store={inventory:async()=>({assignment,revision}),mark:async(r,a)=>{
+        assert.equal(r,revision++);assignment=JSON.parse(JSON.stringify(a));
+    }};
+    const access={token:"grant",supervisor:false};
+    const args={store,meta,access,now:Date.now,generate:()=>crypto.randomUUID(),sales:[],check:()=>{}};
+    const post=async(operation,code)=>queueFunding({...args,inv:await store.inventory(),data:{operation,code,amount:15}});
+    await assert.rejects(post("Issue"),/Supervisor/);
+    access.supervisor=true;
+    const {code}=await post("Issue");
+    await post("Top Up",code);
+    const balance=async()=> (await availableReward({...args,kind:"gift",fields:{code,customer:"C"}})).balance;
+    assert.equal(await balance(),30);
+    assert.equal((await countSheet({meta},await store.inventory())).rows[0].expected,40);
+    const ids=new Set();
+    let fail=true;
+    const source={site:"S",call:async(name,req)=>{
+        if(name==="user")return "U";
+        if(name==="opening")return {csrf_token:"csrf"};
+        assert.equal(name,"fundGift");
+        ids.add(req.request_id);
+        if(fail){fail=false;throw Error("timeout");}
+        return {opening:"O",id:req.request_id,amount:15,currency:"PKR"};
+    }};
+    const replay=()=>replayShifts({...args,current:{meta},source});
+    await assert.rejects(replay(),/timeout/);
+    assert.equal(await balance(),30);
+    await replay();
+    assert.equal(ids.size,2);
+    assert.equal(await balance(),30);
+    args.sales.push({data:{gift_card_redemptions:[{gift_card_code:code,amount:30}]},invoice:{posa_client_request_id:"sale"},journal:{state:"pending"}});
+    assert.equal(await balance(),0);
+});

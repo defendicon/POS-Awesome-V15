@@ -1,5 +1,5 @@
 import { availableReward } from "./offlineBalances.mjs";
-import { registerCash, queueCash } from "./cashMovement.mjs";
+import { registerCash, queueCash, queueFunding } from "./cashMovement.mjs";
 import { customerRequest } from "./customerQueue.mjs";
 import {
 	localMeta,
@@ -1397,6 +1397,21 @@ export function terminal({
 				check();
 				if (inv.assignment?.scope !== scopeOf(meta))
 					throw Error("Invalid cash movement scope.");
+				if (["Issue", "Top Up"].includes(data?.operation)) {
+					const { sales } = await readShift(current, access.user);
+					check();
+					return await queueFunding({
+						store,
+						meta,
+						access,
+						now,
+						generate,
+						check,
+						data,
+						sales,
+						inv,
+					});
+				}
 				if (data?.offline || hasWork(inv.assignment)) {
 					return await queueCash({
 						store,
@@ -1676,6 +1691,15 @@ export function terminal({
 							...result,
 							enabled,
 							serverClosed,
+							canFund: !!(
+								enabled &&
+								access.supervisor &&
+								assignment?.dedicated &&
+								meta.bootstrap.checkout?.gift_funding
+							),
+							lastFunding: access.supervisor
+								? assignment?.lastFunding
+								: undefined,
 							cashPending: !!assignment?.cashPending,
 							...shiftStatus(meta, assignment),
 							register:

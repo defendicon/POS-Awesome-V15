@@ -70,7 +70,8 @@ function suggestions(index: number) {
 	);
 }
 function paymentKey(event: KeyboardEvent) {
-	if (cashConfig.value || (event.target as HTMLElement)?.closest?.(".reward-fields")) return;
+	if (funding.value || cashConfig.value || (event.target as HTMLElement)?.closest?.(".reward-fields"))
+		return;
 	if (
 		closingDevice.value ||
 		dashboard.value ||
@@ -348,6 +349,44 @@ async function restoreSession() {
 		syncText.value = retrySession ? "Using SQLite · reconnecting" : "Sign in to resume sync.";
 	} finally {
 		restoring.value = false;
+	}
+}
+const funding = ref(false),
+	fundOperation = ref("Issue"),
+	fundCode = ref(""),
+	fundExpiry = ref(""),
+	fundAmount = ref(0),
+	fundError = ref(""),
+	fundResult = ref<any>();
+function openFunding() {
+	fundOperation.value = "Issue";
+	fundCode.value = fundExpiry.value = fundError.value = "";
+	fundAmount.value = 0;
+	fundResult.value = undefined;
+	funding.value = true;
+}
+async function saveFunding() {
+	if (busy.value || fundResult.value) return;
+	busy.value = true;
+	fundError.value = "";
+	try {
+		const response = await host.request("registerCash", {
+			operation: fundOperation.value,
+			code: fundCode.value,
+			amount: fundAmount.value,
+			expiry: fundExpiry.value,
+		});
+		if (response.error || !response.value) {
+			fundError.value = response.error || "Check the funding request.";
+			return;
+		}
+		fundResult.value = response.value;
+	} catch {
+		fundError.value = "Check the last funding entry before retrying.";
+	} finally {
+		busy.value = false;
+		if (!closed) await send({ op: "read" });
+		if (fundResult.value) void sync();
 	}
 }
 const cashConfig = ref<any>(),
@@ -731,7 +770,7 @@ async function verifyReward(kind: string) {
 	try {
 		const { value, error } = await host.request("customerDesk", {
 			operation: kind,
-			offline: !online.value || !connected.value,
+			offline: !online.value || !connected.value || !!s.queuedCash || !!s.queuedShifts,
 			fields: { customer: s.customer, code: giftCode.value },
 		});
 		if (state.value !== s || !payment.value || credit.value || closed) return;
@@ -839,7 +878,14 @@ function pay(print = false) {
 			generation: s.generation,
 			total: s.total,
 			redemption: redemption.value
-				? { ...redemption.value, offline: !online.value || !connected.value }
+				? {
+						...redemption.value,
+						offline:
+							!online.value ||
+							!connected.value ||
+							!!state.value.queuedCash ||
+							!!state.value.queuedShifts,
+					}
 				: undefined,
 			credit: credit.value,
 			cashReceived: true,
@@ -1004,6 +1050,19 @@ onUnmounted(() => {
 						<template v-if="state?.register">
 							<span>Register {{ state.register.slice(0, 8) }}</span>
 							<button
+								v-if="state.canFund"
+								:disabled="
+									busy ||
+									payment ||
+									sending ||
+									state.lines.length ||
+									state.cashPending
+								"
+								@click="openFunding"
+							>
+								Issue / top up gift card
+							</button>
+							<button
 								v-if="info.dedicated"
 								:disabled="
 									busy ||
@@ -1107,6 +1166,67 @@ onUnmounted(() => {
 				{{ cashNotice }}
 				<span v-if="state?.cashPending">Open Menu to check the pending movement.</span>
 				<button type="button" v-if="cashNotice" @click="cashNotice = ''">Dismiss</button>
+			</div>
+			<div v-if="funding" class="sale-preview" role="dialog" aria-label="Gift card funding">
+				<article>
+					<h3>Gift card · Cash received</h3>
+					<template v-if="fundResult">
+						<p>
+							Saved on this device · {{ fundResult.operation }} ·
+							{{ money(fundResult.amount) }}
+						</p>
+						<strong style="overflow-wrap: anywhere; user-select: text">{{
+							fundResult.code
+						}}</strong>
+						<p>
+							Give the code to the customer. Other registers need ERPNext sync before use.
+						</p>
+						<button @click="funding = false">Done</button>
+					</template>
+					<form v-else @submit.prevent="saveFunding">
+						<label
+							>Action<select v-model="fundOperation">
+								<option>Issue</option>
+								<option>Top Up</option>
+							</select></label
+						>
+						<label v-if="fundOperation === 'Top Up'"
+							>Card code<input
+								v-model.trim="fundCode"
+								required
+								autocomplete="off"
+								maxlength="140"
+						/></label>
+						<label v-else
+							>Expiry (optional)<input type="date" v-model="fundExpiry"
+						/></label>
+						<label
+							>Cash received · {{ info?.currency
+							}}<input
+								type="number"
+								min="0.01"
+								step="0.01"
+								v-model.number="fundAmount"
+								required
+						/></label>
+						<p>
+							Confirm only after collecting cash. This increases the expected drawer
+							count.
+						</p>
+						<details v-if="state.lastFunding">
+							<summary>Last entry this shift</summary>
+							<p style="overflow-wrap: anywhere; user-select: text">
+								{{ state.lastFunding.operation }} ·
+								{{ money(state.lastFunding.amount) }} · {{ state.lastFunding.code }}
+							</p>
+						</details>
+						<p role="alert" v-if="fundError">{{ fundError }}</p>
+						<button type="button" :disabled="busy" @click="funding = false">Cancel</button>
+						<button type="submit" :disabled="busy || !(fundAmount > 0)">
+							Confirm {{ fundOperation }}
+						</button>
+					</form>
+				</article>
 			</div>
 			<div v-if="cashConfig" class="sale-preview" role="dialog" aria-label="Cash movements">
 				<article>
@@ -2084,8 +2204,7 @@ onUnmounted(() => {
 										Check / apply points
 									</button>
 									<small
-										>Cached redemptions are provisional until synced. Leave a
-										remaining payment. Applying resets payment splits.</small
+										>Cached redemptions are provisional until synced. Applying resets payment splits.</small
 									>
 								</template>
 								<button v-else type="button" @click="resetPayments">

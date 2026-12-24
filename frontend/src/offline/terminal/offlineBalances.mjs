@@ -101,6 +101,19 @@ export async function availableReward({
 			});
 	}
 	const stamp = now();
+	let credits = [];
+	if (gift && store.inventory) {
+		const { assignment: a } = await store.inventory();
+		check();
+		const pending = [...(a?.queue || []), a]
+			.flatMap((item) => item?.cashQueue || [])
+			.filter((r) => r.code === code);
+		if (pending.length) online = null;
+		credits = [
+			...(a?.giftHistory || []).filter((r) => r.code === code),
+			...pending,
+		];
+	}
 	let snapshot;
 	if (online) {
 		const data = await online();
@@ -126,6 +139,19 @@ export async function availableReward({
 				? { data, stamp: book.stamp, posted: book.posted }
 				: null;
 		}
+		const cutoff = snapshot?.stamp ?? book?.stamp ?? 0;
+		credits = credits.filter((r) => !r.confirmed || r.confirmed > cutoff);
+		const issue = credits.find((row) => row.operation === "Issue");
+		if (!snapshot && issue)
+			snapshot = {
+				data: {
+					currency: p.currency,
+					balance: 0,
+					expiry: issue.expiry,
+				},
+				stamp,
+				posted: [],
+			};
 		if (!snapshot || snapshot.stamp > stamp)
 			throw Error(
 				"Checkout: Balance missing. Refresh the prepared profile online.",
@@ -133,7 +159,9 @@ export async function availableReward({
 		if (
 			gift &&
 			snapshot.data.expiry &&
-			new Date(stamp).toISOString().slice(0, 10) >= snapshot.data.expiry
+			new Intl.DateTimeFormat("sv-SE", {
+				timeZone: meta.bootstrap.checkout.timezone || "UTC",
+			}).format(new Date(stamp)) >= snapshot.data.expiry
 		)
 			throw Error("Checkout: Verify card expiry online.");
 	}
@@ -144,7 +172,8 @@ export async function availableReward({
 		0,
 	);
 	const field = gift ? "balance" : "points";
-	const remaining = Number(data[field]) - used;
+	const funded = online ? 0 : credits.reduce((sum, r) => sum + r.amount, 0);
+	const remaining = Number(data[field]) + funded - used;
 	if (!Number.isFinite(remaining)) throw Error("Invalid balance.");
 	return {
 		...data,

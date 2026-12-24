@@ -326,6 +326,19 @@ class TestGiftCardApi(unittest.TestCase):
             invoice_doc.gift_card_redemptions = []
             invoice_doc.payments = []
 
+    def test_funding_links_cash_to_original_opening(self):
+        from datetime import datetime
+        profile = self.state["pos_profiles"]["Main POS"]
+        funding = dict(id="one", opening="SHIFT", when=datetime(2026, 4, 1))
+        self.module._issue(profile,"Test Company","supervisor@example.com",25,"GC-TEST",None,"PKR",funding)
+        card = self.state["new_docs"][-1]
+        self.state["cards"]["GC-TEST"] = card
+        self.module._top_up(profile,"Test Company","supervisor@example.com","GC-TEST",5,dict(funding,id="two"))
+        self.assertEqual(card.current_balance,30)
+        self.assertEqual([r["offline_request"] for r in card.transactions],["one","two"])
+        self.assertEqual(card.transactions[1]["reference_name"],"SHIFT")
+        self.assertEqual(len(self.state["journal_entries"]),2)
+
     def test_issue_gift_card_requires_supervisor(self):
         self.state["active_cashier"] = "cashier@example.com"
         with self.assertRaises(Exception) as ctx:
@@ -485,6 +498,16 @@ class TestGiftCardApi(unittest.TestCase):
             )
 
         self.assertIn("gift card liability account", str(ctx.exception))
+
+    def test_reversal_preserves_intervening_funding_and_is_not_repeated(self):
+        card = FakeGiftCard(code="GC-TEST", balance=550)
+        self.state["cards"][card.gift_card_code] = card
+        invoice = self.state["invoices"]["ACC-SINV-0001"]
+        invoice.gift_card_redemptions = [dict(gift_card_code="GC-TEST", redeemed_amount=300,
+                                             balance_before=800, balance_after=500, status="Applied")]
+        self.module.restore_invoice_gift_card_redemptions(invoice)
+        self.module.restore_invoice_gift_card_redemptions(invoice)
+        self.assertEqual(card.current_balance,850)
 
     def test_restore_invoice_gift_card_redemptions_restores_balance(self):
         existing = FakeGiftCard(code="GC-0002", balance=500, status="Active")

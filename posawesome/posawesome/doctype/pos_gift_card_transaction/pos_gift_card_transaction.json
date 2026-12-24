@@ -11,6 +11,7 @@
   "reference_doctype",
   "reference_name",
   "cashier",
+  "offline_request",
   "posting_datetime"
  ],
  "fields": [
@@ -57,6 +58,14 @@
    "read_only": 1
   },
   {
+   "fieldname": "offline_request",
+   "fieldtype": "Data",
+   "label": "Offline Funding Request",
+   "read_only": 1,
+   "no_copy": 1,
+   "unique": 1
+  },
+  {
    "fieldname": "posting_datetime",
    "fieldtype": "Datetime",
    "label": "Posting Datetime",
@@ -66,7 +75,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-04-05 00:00:00.000000",
+ "modified": "2026-12-24 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "POSAwesome",
  "name": "POS Gift Card Transaction",

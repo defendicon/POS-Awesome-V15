@@ -180,6 +180,7 @@ def _append_transaction(
     cashier=None,
     reference_doctype=None,
     reference_name=None,
+    funding=None,
 ):
     row = {
         "transaction_type": transaction_type,
@@ -192,6 +193,9 @@ def _append_transaction(
         row["reference_doctype"] = reference_doctype
     if reference_name:
         row["reference_name"] = reference_name
+    if funding:
+        row.update(reference_doctype="POS Opening Shift", reference_name=funding["opening"],
+                   posting_datetime=funding["when"], offline_request=funding["id"])
     gift_card_doc.append("transactions", row)
     return row
 
@@ -372,9 +376,8 @@ def restore_invoice_gift_card_redemptions(invoice_doc):
             continue
 
         gift_card_doc = _get_gift_card(_doc_value(row, "gift_card_code"))
-        restore_balance = _to_float(_doc_value(row, "balance_before"))
-        if restore_balance <= 0:
-            restore_balance = _to_float(_doc_value(gift_card_doc, "current_balance") + redeemed_amount)
+        # Reverse only this debit. Later top-ups and other purchases remain valid.
+        restore_balance = _to_float(_doc_value(gift_card_doc, "current_balance") + redeemed_amount)
 
         gift_card_doc.current_balance = restore_balance
         gift_card_doc.flags.ignore_permissions = True
@@ -402,7 +405,7 @@ def _serialize_gift_card(gift_card_doc):
     }
 
 
-def _create_issue_or_top_up_entry(profile_doc, company, amount, reference_doctype, reference_name, cashier):
+def _create_issue_or_top_up_entry(profile_doc, company, amount, reference_doctype, reference_name, cashier, posting_date=None):
     if _to_float(amount) <= 0:
         return None
 
@@ -416,7 +419,7 @@ def _create_issue_or_top_up_entry(profile_doc, company, amount, reference_doctyp
 
     return _create_gift_card_journal_entry(
         company,
-        nowdate(),
+        posting_date or nowdate(),
         remark,
         [
             {
@@ -489,6 +492,10 @@ def issue_gift_card(
     profile_doc = _get_profile_doc(profile_name)
     company = _canonical_profile_company(profile_doc, company)
 
+    return _issue(profile_doc, company, cashier, initial_amount, gift_card_code, expiry_date, currency)
+
+
+def _issue(profile_doc, company, cashier, initial_amount, gift_card_code, expiry_date, currency, funding=None):
     amount = _to_float(initial_amount)
     if amount < 0:
         frappe.throw(frappe._("Initial amount cannot be negative."))
@@ -519,13 +526,14 @@ def issue_gift_card(
             "POS Gift Card",
             code,
             cashier,
+            funding["when"].date() if funding else None,
         )
         _append_transaction(
             gift_card_doc,
             "Issue",
             amount,
             amount,
-            cashier=cashier,
+            cashier=cashier, funding=funding,
         )
 
     gift_card_doc.flags.ignore_permissions = True
@@ -539,6 +547,10 @@ def top_up_gift_card(pos_profile=None, cashier=None, gift_card_code=None, amount
     profile_doc = _get_profile_doc(profile_name)
     company = _canonical_profile_company(profile_doc)
 
+    return _top_up(profile_doc, company, cashier, gift_card_code, amount)
+
+
+def _top_up(profile_doc, company, cashier, gift_card_code, amount, funding=None):
     top_up_amount = _to_float(amount)
     if top_up_amount <= 0:
         frappe.throw(frappe._("Top up amount must be greater than zero."))
@@ -556,6 +568,7 @@ def top_up_gift_card(pos_profile=None, cashier=None, gift_card_code=None, amount
         "POS Gift Card",
         _doc_value(gift_card_doc, "name"),
         cashier,
+        funding["when"].date() if funding else None,
     )
     next_balance = _to_float(getattr(gift_card_doc, "current_balance", 0) + top_up_amount)
     gift_card_doc.current_balance = next_balance
@@ -564,7 +577,7 @@ def top_up_gift_card(pos_profile=None, cashier=None, gift_card_code=None, amount
         "Top Up",
         top_up_amount,
         next_balance,
-        cashier=cashier,
+        cashier=cashier, funding=funding,
     )
     gift_card_doc.flags.ignore_permissions = True
     gift_card_doc.save(ignore_permissions=True)

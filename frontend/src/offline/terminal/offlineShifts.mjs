@@ -97,6 +97,17 @@ export async function countSheet(current, inv, read, tenderSummary) {
 			}
 		}
 	}
+	if (!opening && a.giftTotal) {
+		const cash = rows.find(
+			(r) => r.mode === a.giftMode && r.currency === meta.companyCurrency,
+		);
+		if (!cash) fail("Check gift card cash account before closing.");
+		cash.expected = Number(
+			(cash.expected + a.giftTotal).toFixed(
+				meta.bootstrap.checkout.precision ?? 2,
+			),
+		);
+	}
 	if (!opening && a.cashMovement?.total) {
 		const row = rows.find(
 			(r) =>
@@ -153,6 +164,7 @@ export async function commitShift({
 		independent: true,
 		dedicated: true,
 		device: old.device,
+		giftHistory: old.giftHistory,
 		site: meta.site,
 		user: meta.user,
 	};
@@ -177,6 +189,7 @@ export async function commitShift({
 	} else {
 		const entry = {
 			...base,
+			giftHistory: undefined,
 			marker: old.marker,
 			terminal: old.terminal,
 			opening: meta.opening,
@@ -342,6 +355,19 @@ async function update(store, item, closed, remove, check, patch = {}) {
 					: [advanced, ...a.queue.slice(1)],
 			}
 		: advanced;
+	if (patch.cashQueue) {
+		const funded = item.cashQueue
+			.filter((row) => row.operation !== "post")
+			.map(({ operation, amount, code, expiry }) => ({
+				operation,
+				amount,
+				code,
+				expiry,
+				confirmed: Date.now(),
+			}));
+		if (funded.length)
+			next.giftHistory = [...(a.giftHistory || []), ...funded];
+	}
 	if (next.state === "idle" && !next.queue.length) next.state = "web";
 	await store.mark(revision, next);
 }

@@ -254,6 +254,11 @@ def build_closing_shift(opening_shift, *, submit_printed=True):
             signed_amount,
         )
 
+    from posawesome.posawesome.doctype.pos_closing_shift.closing_processing.funding import gift_cash
+    funding = gift_cash(frappe, opening_shift.get("name"))
+    if funding:
+        add_payment_amount(cash_mode_of_payment, company_currency, funding, funding)
+
     cash_movements = frappe.get_all(
         "POS Cash Movement",
         filters={"pos_opening_shift": opening_shift.get("name"), "docstatus": 1},

@@ -601,6 +601,11 @@ def get_closing_shift_overview(pos_opening_shift):
                 entry_rate,
             )
 
+    from posawesome.posawesome.doctype.pos_closing_shift.closing_processing.funding import gift_cash
+    funding = gift_cash(frappe, opening_shift_doc.name)
+    if funding:
+        accumulate_payment(payments_by_mode, cash_mode_of_payment, company_currency, funding, funding)
+
     cash_movements = frappe.get_all(
         "POS Cash Movement",
         filters={"pos_opening_shift": opening_shift_doc.name, "docstatus": 1},
@@ -805,6 +810,7 @@ def get_closing_shift_overview(pos_opening_shift):
                 key=lambda row: (row.get("currency") or ""),
             ),
         },
+        "gift_card_cash_received": funding,
         "cash_movements": {
             "count": cash_movement_count,
             "company_currency_total": flt(cash_movement_company_currency_total),
