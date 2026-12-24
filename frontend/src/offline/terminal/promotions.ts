@@ -1,4 +1,4 @@
-import { round, inDateRange } from "../../lib/pricingEngine";
+import { round, inDateRange, selectSlab } from "../../lib/pricingEngine";
 type Row = Record<string, any>;
 function ensure(
 	ok: unknown,
@@ -168,8 +168,15 @@ export function resolveMixedQuantities(
 		if (
 			!Number(rule.mixed_conditions) ||
 			!rule.rule_name ||
-			rule.apply_on !== "Item Code" ||
-			rule.target_type !== "item_code" ||
+			!["item_code", "brand", "item_group"].includes(rule.target_type) ||
+			(
+				{
+					item_code: "Item Code",
+					brand: "Brand",
+					item_group: "Item Group",
+				} as Record<string, string>
+			)[rule.target_type] !== rule.apply_on ||
+			!rule.target_value ||
 			rule.uom ||
 			rule.condition ||
 			rule.apply_rule_on_other ||
@@ -179,10 +186,16 @@ export function resolveMixedQuantities(
 			Number(rule.apply_per_threshold) ||
 			Number(rule.is_free_item_rule) ||
 			(rule.slabs?.length &&
-				(rule.slabs.length !== 1 ||
-					rule.slabs[0].min_qty !== rule.min_qty ||
-					rule.slabs[0].rate_or_discount !==
-						rule.rate_or_discount)) ||
+				rule.slabs.some(
+					(s: Row) =>
+						!Number.isFinite(s.min_qty) ||
+						s.min_qty < 0 ||
+						!Number.isFinite(s.rate_or_discount) ||
+						s.rate_or_discount < 0 ||
+						s.max_qty ||
+						s.min_amt ||
+						s.max_amt,
+				)) ||
 			Number(rule.min_amt || rule.min_amount) ||
 			Number(rule.max_amt || rule.max_amount) ||
 			!["Discount Percentage", "Discount Amount"].includes(
@@ -196,7 +209,7 @@ export function resolveMixedQuantities(
 					.filter(
 						(r) =>
 							r.rule_name === rule.rule_name &&
-							r.target_type === "item_code",
+							r.target_type === rule.target_type,
 					)
 					.map((r) => r.target_value),
 			);
@@ -204,7 +217,15 @@ export function resolveMixedQuantities(
 				rule.rule_name,
 				round(
 					lines.reduce(
-						(sum, l) => sum + (codes.has(l.code) ? l.stock_qty : 0),
+						(sum, l) =>
+							sum +
+							(codes.has(
+								rule.target_type === "item_code"
+									? l.code
+									: l.item?.[rule.target_type],
+							)
+								? l.stock_qty
+								: 0),
 						0,
 					),
 					6,
@@ -217,8 +238,18 @@ export function resolveMixedQuantities(
 			(Number(rule.max_qty) > 0 && qty > Number(rule.max_qty))
 		)
 			return [];
+		const slab = selectSlab(rule, qty);
+		if (rule.slabs?.length && !slab) return [];
 		return [
-			{ ...rule, slabs: [], mixed_conditions: 0, min_qty: 0, max_qty: 0 },
+			{
+				...rule,
+				rate_or_discount:
+					slab?.rate_or_discount ?? rule.rate_or_discount,
+				slabs: [],
+				mixed_conditions: 0,
+				min_qty: 0,
+				max_qty: 0,
+			},
 		];
 	});
 }

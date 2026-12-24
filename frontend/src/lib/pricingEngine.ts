@@ -229,7 +229,7 @@ export const ruleSort = (a: AnyRecord, b: AnyRecord): number => {
 	return String(a.name || "").localeCompare(String(b.name || ""));
 };
 
-const selectSlab = (rule: AnyRecord, qty: number): AnyRecord | null => {
+export const selectSlab = (rule: AnyRecord, qty: number): AnyRecord | null => {
 	if (!Array.isArray(rule.slabs) || !rule.slabs.length) {
 		return null;
 	}

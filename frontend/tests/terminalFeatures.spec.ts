@@ -805,10 +805,25 @@ describe("profile-aware register", () => {
 			});
 		}
 		expect(quote().items.map((r: any) => r.rate)).toEqual([72, 18]);
+		for (const rule of catalog.rules)
+			rule.slabs.push({ min_qty: 11, rate_or_discount: 12 });
+		cart.lines[1].qty = 3;
+		expect(quote().items.map((r: any) => r.rate)).toEqual([70.4, 17.6]);
 		cart.lines[1].qty = 1;
 		expect(quote().items.map((r: any) => r.rate)).toEqual([80, 20]);
 		cart.lines[1].qty = 4;
 		expect(quote().items.map((r: any) => r.rate)).toEqual([80, 20]);
+		catalog.items.forEach((item: any) => (item.brand = "Mix"));
+		catalog.rules.splice(1);
+		Object.assign(catalog.rules[0], {
+			target_type: "brand",
+			target_value: "Mix",
+			apply_on: "Brand",
+			item_code: undefined,
+			brand: "Mix",
+		});
+		cart.lines[1].qty = 2;
+		expect(quote().items.map((r: any) => r.rate)).toEqual([72, 18]);
 	});
 	it("pins the exchange request across a lost response and only collects the difference", async () => {
 		const { disk, source, run, pay, cfg, meta } = terminal();
