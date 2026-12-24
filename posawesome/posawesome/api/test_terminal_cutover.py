@@ -174,6 +174,10 @@ class TestCutover(unittest.TestCase):
         with patch.dict(sys.modules, {"frappe.utils": types.SimpleNamespace(flt=round)}):
             self.api.validate_reward(loyalty, {})
             self.api.validate_reward(sale, gift)
+            self.api.validate_reward(dict(sale, grand_total=20), gift)
+            self.api.validate_reward(dict(loyalty, grand_total=20), {})
+            with self.assertRaises(PermissionError):
+                self.api.validate_reward(dict(sale, grand_total=19), gift)
             for invoice, data in [(dict(loyalty, loyalty_amount=21), {}), (loyalty, gift),
                                   (dict(sale, currency="USD"), gift),
                                   (sale, {"gift_card_redemptions": [{"amount": 21}]})]:

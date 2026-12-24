@@ -1023,3 +1023,38 @@ it.each(["loyalty", "gift"])(
 		expect(disk.sales[1].receipt.pendingReward).toBe(true);
 	},
 );
+
+it.each(["gift", "loyalty"])(
+	"settles the full invoice with %s without synthetic cash",
+	async (kind) => {
+		const { disk, pay, run } = terminal();
+		disk.reward = {
+			customer: "C",
+			currency: "PKR",
+			points: 2000,
+			program: "Club",
+			factor: 0.1,
+			balance: 200,
+		};
+		const redemption = { kind, amount: 158.4, code: "CARD", points: 1584 };
+		await pay({ redemption, tenders: [] });
+		expect(disk.sales[0].invoice).toMatchObject({
+			payments: [],
+			outstanding_amount: 0,
+			paid_amount: 0,
+		});
+		const s = await run({ op: "read" });
+		expect(s.tenders).toEqual(
+			kind === "gift"
+				? [
+						{
+							mode: "Gift Card",
+							currency: "PKR",
+							pending: 158.4,
+							submitted: 0,
+						},
+					]
+				: [],
+		);
+	},
+);

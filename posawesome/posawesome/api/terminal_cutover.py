@@ -333,6 +333,8 @@ def shift_report(opening, terminal, report):
     require(isinstance(documents, list) and len(documents) == report.get("count"))
     profile = frappe.get_cached_doc("POS Profile", shift.pos_profile)
     modes = {r.mode_of_payment for r in profile.payments}
+    if getattr(profile, "posa_use_gift_cards", False):
+        modes.add("Gift Card")
     balances = report.get("balances")
     require(isinstance(balances, list) and balances and len(balances) <= len(modes))
     for row in balances:
@@ -531,7 +533,7 @@ def validate_reward(invoice, data):
         info = card_balance(invoice["pos_profile"], {"code": cards[0].get("gift_card_code")}, lock=True)
         amount = cards[0].get("amount")
         require(type(amount) in (float, int) and 0 < amount <= info["balance"]
-                and amount < invoice["grand_total"] and info["currency"] == invoice.get("currency"))
+                and amount <= invoice["grand_total"] and info["currency"] == invoice.get("currency"))
         return
     frappe.db.get_value("Customer", customer, "name", for_update=True)
     info = reward_balance(invoice["pos_profile"], {"customer": customer})
@@ -540,7 +542,7 @@ def validate_reward(invoice, data):
     precision = int(frappe.db.get_single_value("System Settings", "currency_precision") or 2)
     require(type(points) is int and 0 < points <= info["points"] and invoice.get("redeem_loyalty_points") == 1
             and invoice.get("loyalty_program") == info["program"] and invoice.get("currency") == info["currency"]
-            and 0 < amount < invoice["grand_total"] and flt(points * info["factor"], precision) == amount)
+            and 0 < amount <= invoice["grand_total"] and flt(points * info["factor"], precision) == amount)
 
 
 @frappe.whitelist(methods=["POST"])

@@ -1571,8 +1571,8 @@ export async function checkout({
 				Number.isFinite(amount) &&
 				round(amount, options.precision) === amount &&
 				amount > 0 &&
-				amount < display.total,
-			"Invalid redemption or missing remaining payment.",
+				amount <= display.total,
+			"Invalid redemption amount.",
 		);
 		const fields = { customer: invoice.customer, code: redemption.code };
 		const confirmed = await availableReward({

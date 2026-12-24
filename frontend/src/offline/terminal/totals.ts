@@ -35,7 +35,11 @@ export function tenderSummary(sales: Row[], precision = 2) {
 	for (const sale of sales) {
 		if (!sale.own) continue;
 		const currency = sale.invoice.currency;
-		for (const payment of sale.invoice.payments || []) {
+		// ERPNext adds the liability payment on submit. Keep it out of cash received.
+        const payments = [...(sale.invoice.payments || [])];
+        for (const row of sale.data?.gift_card_redemptions || [])
+            payments.push({mode_of_payment:"Gift Card", amount:row.amount});
+		for (const payment of payments) {
 			const mode = payment.mode_of_payment;
 			const key = JSON.stringify([currency, mode]);
 			const row = groups.get(key) ?? {

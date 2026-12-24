@@ -21,7 +21,8 @@ export function shiftView(
 					.filter((m: string) => settings.payment_types?.[m]),
 			),
 		);
-	const balances = modes.map((mode, i) => {
+	const reportModes = Array.from(new Set([...modes, ...totals.map(row=>row.mode)]));
+ const balances = reportModes.map((mode, i) => {
 		const total = totals.find((r) => r.mode === mode);
 		const opening = active?.counts[i] ?? 0;
 		return {

@@ -743,7 +743,7 @@ async function verifyReward(kind: string) {
 			if (
 				!(
 					amount > 0 &&
-					amount < s.total &&
+					amount <= s.total &&
 					amount <= result.balance &&
 					amount === round(amount, s.precision)
 				)
@@ -759,13 +759,13 @@ async function verifyReward(kind: string) {
 				!Number.isSafeInteger(points) ||
 				points <= 0 ||
 				points > result.points ||
-				!(amount > 0 && amount < s.total)
+				!(amount > 0 && amount <= s.total)
 			)
 				return;
 			redemption.value = { kind, amount, points };
 			giftCode.value = "";
 		}
-		tenders.value = [{ mode: s.modes[0], amount: payable.value }];
+		tenders.value = payable.value ? [{ mode: s.modes[0], amount: payable.value }] : [];
 	} catch {
 		rewardMessage.value =
 			"Balance unavailable. Check this customer or card online to prepare offline use.";
@@ -2120,7 +2120,7 @@ onUnmounted(() => {
 									ERPNext verifies approval at submission.</small
 								>
 							</div>
-							<div v-if="!credit" class="mode-buttons">
+							<div v-if="!credit && payable > 0" class="mode-buttons">
 								<button
 									v-for="(m, idx) in state.modes"
 									:title="Number(idx) < 9 ? 'Ctrl + ' + (Number(idx) + 1) : undefined"
@@ -2203,7 +2203,11 @@ onUnmounted(() => {
 							</div>
 							<button
 								type="button"
-								v-if="(!credit || state.partial) && tenders.length < state.modes.length"
+								v-if="
+									payable > 0 &&
+									(!credit || state.partial) &&
+									tenders.length < state.modes.length
+								"
 								@click="split"
 							>
 								{{ credit ? "Add partial payment" : "Split payment" }}
@@ -2211,7 +2215,7 @@ onUnmounted(() => {
 							<button
 								type="button"
 								v-if="!credit && tenders.length === 1"
-								@click="tenders[0]!.amount = state.total"
+								@click="tenders[0]!.amount = payable"
 							>
 								Exact amount
 							</button>
