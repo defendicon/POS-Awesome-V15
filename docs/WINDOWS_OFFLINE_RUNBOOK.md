@@ -1,6 +1,15 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.33.0
+## Release decision for 0.34.0
+
+**Test site only.** Before upgrading, bring every existing terminal online on the old version, reconcile its reward invoices, funding and reports, finish the device shift online and stop the tray process. Back up the bench and terminal data. Deploy the matching server revision, run site migration to create POS Reward Reservation, restart workers and upgrade every register. Do not run mixed versions. Open and prepare each dedicated register online. Old unreserved balance caches are ineligible.
+
+- **Ownership** — The first authenticated register to prepare a card or customer reserves its entire balance. Overlapping profiles may therefore leave the second register with no rewards. It can still take ordinary payments. A competing native register cannot bypass this with a live balance check or top-up. The reservation follows the device, ERPNext account, profile and warehouse. Offline successor shifts keep the assignment. A supervisor can issue a new card on the second register.
+- **Transfer** — Drain invoices, funding and cashier reports on the owner, then finish the device shift online. Prepare the receiving register again for immediate access. Background refresh can reuse data for ten minutes. Lock, app exit, offline close and elapsed time never release ownership. For a lost device, failed preparation, forced closure or changed profile, recover and reconcile the original device first. Do not manually delete reservations or clone a database onto another active register.
+- **Boundaries** — The exclusive reservation covers upgraded native devices using one authoritative ERPNext site with distinct device identities. Independent web posting, outside adjustments, copied credentials, old backups and legacy clients are outside this protocol. Server balance validation at sync remains necessary.
+- **Acceptance** — On a disposable migrated bench, prepare A and B concurrently using overlapping profiles. Confirm exactly one owner per card and loyalty account. Disconnect both, redeem a partial amount, restart and redeem the remainder on the owner only. Verify denial on the second device, including after a local close and reopen. Reconnect in reverse order, interrupt a reply, reconcile invoice, gift liability, loyalty points and closing once, finish online and reprepare B. B should receive only the confirmed remainder. Repeat after a lost closing response.
+
+## Previous release 0.33.0
 
 **Test site only.** Back up SQLite and the bench first. Deploy matching server code, run site migration for the unique offline request field on POS Gift Card Transaction, restart workers and quit the old tray process. Install 0.33.0 under the same Windows account and prepare the profile online. Do not downgrade a register with pending work.
 
