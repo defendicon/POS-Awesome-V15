@@ -473,3 +473,41 @@ test("customer request survives restart, foreign cashier and a lost reply",async
  await customerRequest({...req,operation:"flush",send:async fields=>({name:"C",request_id:fields.request_id})});
  assert.equal(store.list().length,0);db.close();
 });
+
+test("verified balances survive v5 upgrade, restart and backup and stay scoped to the terminal account", async t => {
+	const { vault } = require("../vault.cjs");
+	const { availableReward } = require("../../frontend/src/offline/terminal/offlineBalances.mjs");
+	const file = temporary(t);
+	snapshots(file).close();
+	const raw = new DatabaseSync(file);
+	raw.exec("DROP TABLE offline_balances; PRAGMA user_version=5");
+	raw.close();
+	const safe = {
+		encryptStringAsync: async s => Buffer.from(s).reverse(),
+		decryptStringAsync: async buf => ({result: Buffer.from(buf).reverse().toString()}),
+	};
+	const meta = {...context, profile:{...context.profile,currency:"PKR"},bootstrap:{checkout:{precision:2}}};
+	const args = {meta, fields:{customer:"Alice",code:"TESTCARD"},sales:[],check:()=>{},now:()=>Date.UTC(2026,1,1)};
+	let store = vault(file, safe);
+	try {
+		const online = async () => ({customer:"Alice",currency:"PKR",points:20,balance:30,expiry:"2026-02-02"});
+		for (const kind of ["gift","loyalty"]) await availableReward({...args,store,kind,online});
+		await store.close();
+		store = vault(file, safe);
+		assert.ok(fs.existsSync(file + ".v5"));
+		assert.equal((await availableReward({...args,store,kind:"gift"})).balance,30);
+		assert.equal((await availableReward({...args,store,kind:"loyalty"})).points,20);
+		await assert.rejects(availableReward({...args,store,kind:"loyalty",meta:{...meta,user:"other"}}),/online/);
+		await assert.rejects(availableReward({...args,store,kind:"gift",now:()=>Date.UTC(2026,1,2)}),/expiry/);
+	} finally {
+		await store.close();
+	}
+	const db = install(file, snapshots);
+	db.backup();
+	db.close();
+	const copy = new DatabaseSync(file + ".backup",{readOnly:true});
+	const rows = copy.prepare("SELECT ref,cipher FROM offline_balances").all();
+	copy.close();
+	assert.equal(rows.length,2);
+	for (const row of rows) assert.doesNotMatch(row.ref + Buffer.from(row.cipher).toString(),/Alice|TESTCARD/);
+});

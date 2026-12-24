@@ -148,6 +148,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										company: "Store",
 										checkout: {
 											terminal_version: 14,
+											offline_cash: { expense:true, accounts:["Fuel"], mode:"Cash", source:"Till", currency:"PKR", limit:10 },
 											change_date: true,
 											offers: [],
 											payment_types: {
@@ -302,11 +303,18 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								globalThis.testMarker=args.marker;
 								return Response.json({message:{...data.check_opening_shift,register:args.marker}});
 							}
+							if (dedicated && method === "register_cash") {
+								const args=await request.json();
+								if (!args.token || !args.captured || args.fields.account!=="Fuel" || args.fields.amount!==3 || args.opening!=="S1" || !args.terminal || !args.request_id)
+									throw Error("Invalid cash withdrawal");
+								globalThis.movement = args.request_id;
+								return Response.json({message:{id:args.request_id,name:"M1",mode:"Cash",currency:"PKR",opening:"S1",total:3}});
+							}
 							if (dedicated && method === "sync_close") {
 								const args=await request.json();
 								if (!globalThis.reported || globalThis.testPosts !== 1 || !args.offline.token ||
 									args.opening !== "S1" || args.marker !== globalThis.testMarker ||
-									args.counted[0].amount !== 133 || !args.terminal) throw Error("Out-of-order close");
+									args.counted[0].amount !== (globalThis.movement ? 130 : 133) || !args.terminal) throw Error("Out-of-order close");
 								globalThis.closedMarker=args.marker;
 								return Response.json({message:{opening:"S1",marker:args.marker,finished:true}});
 							}
@@ -720,7 +728,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					await page.getByPlaceholder("ERPNext customer group").fill("Retail");
 					await page.getByPlaceholder("ERPNext territory").fill("Local");
 					await page.getByRole("button",{name:"Save offline"}).click();
-					await page.getByText(/Saved offline. Available/).waitFor();
+					await page.getByText(/Customer .*Local Sample Customer/).waitFor();
 				}
 				if(process.env.POS_CUSTOMER_QUEUE && phase===2){
 					await page.getByText(/Customers pending.*1/).waitFor();
@@ -1053,14 +1061,23 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 				if (dedicated && process.env.POS_OFFLINE_SHIFTS) {
 					const close = page.getByRole("button",{name:"Close device shift"});
 					if (!(await close.isVisible())) await page.getByText("Menu",{exact:true}).click();
+					if (process.env.POS_OFFLINE_CASH) {
+						await page.getByRole("button",{name:"Cash movements"}).click();
+						const dialog = page.getByRole("dialog",{name:"Cash movements"});
+						await dialog.getByLabel("Amount").fill("3");
+						await dialog.getByLabel("Remarks").fill("Fuel");
+						await dialog.getByText("Submit Expense").click();
+						await page.getByText(/Cash movements pending .*1/).waitFor();
+						if (!(await close.isVisible())) await page.getByText("Menu",{exact:true}).click();
+					}
 					await close.click();
-					await page.getByLabel("Counted Cash PKR").fill("133");
+					await page.getByLabel("Counted Cash PKR").fill(process.env.POS_OFFLINE_CASH?"130":"133");
 					await page.getByText("Save closing on device").click();
 					await page.getByRole("button",{name:"Open device shift"}).click();
 					await page.getByLabel("Opening Cash PKR").fill("10");
 					await page.getByText("Start shift",{exact:true}).click();
 					await page.getByText(/Device shifts awaiting sync · 2/).waitFor();
-					await syncButton.filter({ hasText: "4 pending" }).waitFor();
+					await syncButton.filter({ hasText: process.env.POS_OFFLINE_CASH?"5 pending":"4 pending" }).waitFor();
 				}
 				if (process.env.POS_BACKGROUND) {
 					const hidden = process.env.POS_BACKGROUND === "tray";
