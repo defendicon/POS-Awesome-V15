@@ -5,6 +5,7 @@ export type TerminalAction =
 	| "sync"
 	| "refresh"
 	| "lookup"
+	| "customerDesk"
 	| "official"
 	| "checkout"
 	| "openRegister"

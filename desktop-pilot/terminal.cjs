@@ -77,6 +77,7 @@ function attachTerminal(win) {
 					"sync",
 					"refresh",
 					"lookup",
+					"customerDesk",
 					"official",
 				].includes(action)
 			)

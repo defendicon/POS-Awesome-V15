@@ -744,13 +744,36 @@ export function terminal({
 				throw error;
 			}
 		}
-		if (action === "lookup") {
+		if (action === "lookup" || action === "customerDesk") {
 			const ticket = revision;
 			const current = await activeSnapshot();
 			stillCurrent(ticket);
 			if (!current || !access?.token)
 				throw Error("Unlock this terminal first.");
 			view(current);
+			if (action === "customerDesk") {
+				if (!["options", "create"].includes(data?.operation))
+					throw Error("Invalid customer action.");
+				const { source, owner, assignment } = await remote(
+					current,
+					ticket,
+				);
+				const result = await source.call(
+					"customerDesk",
+					{
+						opening: owner.opening,
+						terminal: assignment.terminal,
+						operation: data.operation,
+						fields: data.fields,
+					},
+					owner.csrf_token,
+				);
+				stillCurrent(ticket);
+				view(current);
+				if (session !== source || result?.opening !== owner.opening)
+					throw Error("Invalid customer response.");
+				return result;
+			}
 			if (
 				!["items", "customers"].includes(data?.resource) ||
 				typeof data.query !== "string" ||

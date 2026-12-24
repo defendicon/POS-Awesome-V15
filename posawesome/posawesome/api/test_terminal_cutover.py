@@ -119,6 +119,29 @@ class TestCutover(unittest.TestCase):
             get.assert_called_once_with(pos_profile="Shop", schema_version=None, limit=200,
                                         price_list="Retail", customer="C", include_checkout=1)
 
+    def test_customer_desk_uses_original_profile_and_enforces_allowed_groups(self):
+        from unittest.mock import Mock
+        from posawesome.posawesome import api
+        shift = types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co")
+        self.api._context = lambda *_: shift
+        self.api._read = lambda *_: None
+        self.api._writer = Mock()
+        self.frappe.has_permission = lambda *args: True
+        self.frappe.get_cached_doc = lambda *_: {"customer_groups": ["G"]}
+        self.frappe.get_list = lambda kind, **kw: ["G"] if kind == "Customer Group" else ["T"]
+        customers = Mock()
+        customers.get_customer_groups.return_value = ["G"]
+        customers.create_customer.return_value = types.SimpleNamespace(name="C1")
+        fields = dict(customer_name="Test", customer_group="G", territory="T", customer_type="Company",
+                      mobile_no="123456", company="Other")
+        with patch.object(api, "customers", customers, create=True):
+            with self.assertRaises(PermissionError):
+                self.api.customer_desk("O", self.key, "create", dict(fields, customer_group="Other"))
+            customers.create_customer.assert_not_called()
+            self.assertEqual(self.api.customer_desk("O", self.key, "create", fields)["name"], "C1")
+            self.assertEqual(customers.create_customer.call_args.kwargs["company"], "Co")
+            self.assertEqual(customers.create_customer.call_args.kwargs["pos_profile_doc"], "P")
+
     def test_closed_device_status_never_falls_back_to_web_opening(self):
         self.api._register = lambda marker: types.SimpleNamespace(opening="O", terminal_user="t", pos_profile="P")
         with patch.dict(sys.modules, {"frappe.sessions": types.SimpleNamespace(get_csrf_token=lambda: "token")}):

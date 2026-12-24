@@ -11,6 +11,7 @@ import {
 } from "../offline/terminal/settlement";
 import { getSmartTenderSuggestions } from "../utils/smartTender";
 import { resolveCounterGridPaymentShortcut } from "../posapp/utils/counterGridPaymentShortcuts";
+import CustomerDesk from "./CustomerDesk.vue";
 import CustomerSearch from "./CustomerSearch.vue";
 import PosCatalog from "./PosCatalog.vue";
 import CartItemRow from "../posapp/components/pos/invoice/CartItemRow.vue";
@@ -1176,6 +1177,18 @@ onUnmounted(() => {
 									>
 								</details>
 							</div>
+							<CustomerDesk
+								v-if="state.enabled && !state.order"
+								:host="host"
+								:customer="state.customer"
+								:online="connected && online && !busy && !payment"
+								:empty="
+									!state.lines.length &&
+									!state.pending.length &&
+									!state.drafts?.length
+								"
+								@created="refreshCatalog(true)"
+							/>
 							<p v-for="warning in state.warnings" :key="warning" role="alert">
 								{{ warning }}
 							</p>

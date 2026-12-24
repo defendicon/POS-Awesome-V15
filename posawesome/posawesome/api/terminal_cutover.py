@@ -424,3 +424,30 @@ def lookup(opening, terminal, resource, query):
         for item in rows:
             item["actual_qty"] = stock.get((item["item_code"], warehouse, ""))
     return {"opening": opening, "resource": resource, "rows": rows}
+
+
+@frappe.whitelist(methods=["POST"])
+def customer_desk(opening, terminal, operation, fields=None):
+    """Server-authorized customer actions for the original register only."""
+    from posawesome.posawesome.api import customers
+
+    shift = _context(opening)
+    _writer(opening, shift.user, shift.pos_profile, terminal, _read(opening, True))
+    require(operation in ("options", "create") and frappe.has_permission("Customer", "create"))
+    profile = frappe.get_cached_doc("POS Profile", shift.pos_profile)
+    allowed = customers.get_customer_groups(profile)
+    require(not profile.get("customer_groups") or allowed)
+    groups = frappe.get_list("Customer Group", filters={"name": ["in", allowed]} if allowed else {},
+                             pluck="name", order_by="name", limit_page_length=0)
+    territories = frappe.get_list("Territory", pluck="name", order_by="name", limit_page_length=0)
+    if operation == "options":
+        return {"opening": opening, "groups": groups, "territories": territories}
+    require(isinstance(fields, dict))
+    for key in ("customer_name", "mobile_no", "customer_group", "territory", "customer_type"):
+        require(isinstance(fields.get(key), str) and 0 < len(fields[key].strip()) <= 140)
+    require(fields["customer_group"] in groups and fields["territory"] in territories
+            and fields["customer_type"] in ("Individual", "Company"))
+    customer = customers.create_customer(customer_name=fields["customer_name"].strip(), company=shift.company,
+        pos_profile_doc=shift.pos_profile, mobile_no=fields["mobile_no"].strip(), customer_type=fields["customer_type"],
+        customer_group=fields["customer_group"], territory=fields["territory"])
+    return {"opening": opening, "name": customer.name}

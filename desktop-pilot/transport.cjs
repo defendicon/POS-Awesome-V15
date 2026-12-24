@@ -7,6 +7,7 @@ const paths = new Map(
 		checkpoint: sync + "terminal_changes.checkpoint",
 		changes: sync + "terminal_changes.changes",
 		delta: sync + "terminal_delta.page",
+		customerDesk: api + "terminal_cutover.customer_desk",
 		lookup: api + "terminal_cutover.lookup",
 		syncClose: api + "device_shifts.sync_close",
 		openShift: api + "device_shifts.open_shift",
@@ -59,6 +60,7 @@ function transport(origin, fetch) {
 			operation === "checkpoint" ||
 			operation === "changes" ||
 			operation === "delta" ||
+			operation === "customerDesk" ||
 			operation === "lookup" ||
 			operation === "review" ||
 			operation === "exchange" ||
