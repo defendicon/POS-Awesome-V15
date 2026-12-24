@@ -1,3 +1,53 @@
+export async function prepareRewards(meta, call, csrf, saved, salt) {
+	const stamp = Date.now();
+	if (saved && stamp >= saved.stamp && stamp - saved.stamp < 600000)
+		return saved;
+	const book = {
+		stamp,
+		salt,
+		gift: Object.create(null),
+		loyalty: Object.create(null),
+		posted: [],
+	};
+	for (const kind of ["gift", "loyalty"]) {
+		let offset = 0;
+		do {
+			const page = await call(
+				"rewardSnapshot",
+				{ opening: meta.opening, kind, salt, offset },
+				csrf,
+			);
+			if (
+				page?.opening !== meta.opening ||
+				page.currency !== meta.profile.currency ||
+				!Array.isArray(page.rows) ||
+				!(
+					page.next === null ||
+					(Number.isSafeInteger(page.next) && page.next > offset)
+				)
+			)
+				throw Error("Invalid register rewards page.");
+			for (const { key, ...row } of page.rows) {
+				if (!key || Object.hasOwn(book[kind], key))
+					throw Error("Rewards changed. Retry preparation.");
+				book[kind][key] = { ...row, currency: page.currency };
+			}
+			offset = page.next;
+		} while (offset !== null);
+	}
+	return book;
+}
+
+export async function cardKey(salt, code) {
+	const hash = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(salt + code.trim().toUpperCase()),
+	);
+	return Array.from(new Uint8Array(hash), (b) =>
+		b.toString(16).padStart(2, "0"),
+	).join("");
+}
+
 // Use the same sealed invoice journal that commits the cart and payment.
 // Amounts already acknowledged before the snapshot are reflected in ERPNext.
 export async function availableReward({
@@ -66,9 +116,19 @@ export async function availableReward({
 	} else {
 		snapshot = await store.balances?.load(key);
 		check();
+		const book = meta.rewardBook;
+		if (book && (!snapshot || book.stamp >= snapshot.stamp)) {
+			const ref = gift ? await cardKey(book.salt, code) : code;
+			const data = Object.hasOwn(book[kind], ref)
+				? book[kind][ref]
+				: null;
+			snapshot = data
+				? { data, stamp: book.stamp, posted: book.posted }
+				: null;
+		}
 		if (!snapshot || snapshot.stamp > stamp)
 			throw Error(
-				"Checkout: Check this balance online before offline redemption.",
+				"Checkout: Balance missing. Refresh the prepared profile online.",
 			);
 		if (
 			gift &&

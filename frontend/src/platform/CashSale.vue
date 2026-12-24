@@ -768,7 +768,7 @@ async function verifyReward(kind: string) {
 		tenders.value = payable.value ? [{ mode: s.modes[0], amount: payable.value }] : [];
 	} catch {
 		rewardMessage.value =
-			"Balance unavailable. Check this customer or card online to prepare offline use.";
+			"Balance unavailable. Check the customer, card expiry and prepared profile.";
 	} finally {
 		checkingReward.value = false;
 	}

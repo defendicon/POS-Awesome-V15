@@ -1186,3 +1186,19 @@ test("offline cash survives shift close and lost reply before server close", asy
 	assert.equal((await replayShifts({...options,source})).state,"ready");
 	assert.equal(pendingRecords(await store.inventory()).total,0);
 });
+
+test("prepared balances work on first offline use and a new book removes stale balances", async () => {
+	const {prepareRewards,cardKey,availableReward}=require("../../frontend/src/offline/terminal/offlineBalances.mjs");
+	const meta={profile:{currency:"PKR"},opening:"O",bootstrap:{checkout:{precision:2}}};
+	const call=async (op,{kind,salt,offset})=>({
+		opening:"O", currency:"PKR", next:offset?null:100,
+		rows:offset?[]:kind==="gift"?[{key:await cardKey(salt,"SECRET"),balance:30}]:[{key:"C",points:40,program:"P",factor:2}]
+	});
+	meta.rewardBook=JSON.parse(JSON.stringify(await prepareRewards(meta,call,"csrf",null,"salt")));
+	assert.ok(!JSON.stringify(meta.rewardBook).includes("SECRET"));
+	const args={meta,store:{},check:()=>{},sales:[],fields:{customer:"C",code:"secret"},now:Date.now};
+	assert.equal((await availableReward({...args,kind:"gift"})).balance,30);
+	assert.equal((await availableReward({...args,kind:"loyalty"})).points,40);
+	meta.rewardBook.gift={};
+	await assert.rejects(availableReward({...args,kind:"gift"}),/missing/);
+});

@@ -102,6 +102,23 @@ export function terminal({
 		return { ...current, meta: localMeta(current.meta, inv.assignment) };
 	}
 	const readShift = (current, user) => registerFor(store, current, { user });
+	async function baseline(meta, current) {
+		if (
+			!meta.rewardBook ||
+			!current ||
+			current.meta.rewardBook === meta.rewardBook
+		)
+			return;
+		const { sales } = await readShift({ id: current.id, meta }, meta.user);
+		meta.rewardBook.posted = sales
+			.filter(
+				(s) =>
+					s.journal.state === "submitted" &&
+					(s.invoice.loyalty_points ||
+						s.data?.gift_card_redemptions?.length),
+			)
+			.map((s) => s.invoice.posa_client_request_id);
+	}
 	function runner(current, source, assignment, check, user) {
 		const { meta } = current;
 		return createReplay({
@@ -407,6 +424,7 @@ export function terminal({
 				current.meta,
 				{ preserveAccess: !!locked },
 			);
+			await baseline(meta, current);
 			check();
 			if (
 				(!locked &&
@@ -1204,7 +1222,9 @@ export function terminal({
 				policy(meta, {}, now());
 				const inv = await store.inventory?.();
 				if (inv) {
-					compatible(inv, (await activeSnapshot())?.meta, meta);
+					const previous = await activeSnapshot();
+					compatible(inv, previous?.meta, meta);
+					await baseline(meta, previous);
 					if (inv.pending || inv.drafts) {
 						const old = (await activeSnapshot()).meta;
 						if (

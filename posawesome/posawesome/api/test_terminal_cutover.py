@@ -196,6 +196,32 @@ class TestCutover(unittest.TestCase):
         self.api.resolve_local_customer(invoice, self.key, fields)
         self.assertEqual(invoice["customer"], "C1")
 
+    def test_reward_preparation_scopes_balances_and_hides_codes(self):
+        import hashlib
+        from unittest.mock import Mock
+        from types import SimpleNamespace as Obj
+        spec = importlib.util.spec_from_file_location("rewards", Path(__file__).with_name("terminal_rewards.py"))
+        api = importlib.util.module_from_spec(spec)
+        profile = Obj(currency="PKR", customer="Walk-in", get=lambda key: True)
+        self.frappe.get_cached_doc = lambda *args: profile
+        self.frappe.get_cached_value = lambda *args: "PKR"
+        self.frappe.has_permission = lambda *args: True
+        self.frappe.get_list = Mock(return_value=[Obj(gift_card_code="SECRET", expiry_date=None, current_balance=11)])
+        self.api._context = lambda *_: Obj(company="Co",pos_profile="Shop")
+        self.api.reward_balance = lambda *args: dict(points=10, factor=1, program="Club")
+        with patch.dict(sys.modules, {"frappe":self.frappe,"frappe.utils":Obj(nowdate=lambda:"2026-01-01"),
+                "posawesome.posawesome.api.terminal_cutover":self.api,
+                "posawesome.posawesome.api.customers":Obj(get_customer_groups=lambda p:["Retail"])}):
+            spec.loader.exec_module(api)
+            salt = "s"*32
+            result = api.balances("O","gift",salt)
+            self.assertNotIn("SECRET",str(result))
+            self.assertEqual(result["rows"][0]["key"],hashlib.sha256((salt+"SECRET").encode()).hexdigest())
+            self.assertEqual(self.frappe.get_list.call_args.kwargs["filters"]["company"],"Co")
+            self.frappe.get_list.return_value = ["Walk-in","C"]
+            self.assertEqual(api.balances("O","loyalty",salt)["rows"][0]["key"],"C")
+            self.assertEqual(self.frappe.get_list.call_args.kwargs["filters"]["customer_group"],["in",["Retail"]])
+
     def test_device_cash_uses_verified_shift_and_returns_cumulative_outflow(self):
         from unittest.mock import Mock
         shift = types.SimpleNamespace(name="O", user="t", pos_profile="P", company="Co", posa_register_session="R")

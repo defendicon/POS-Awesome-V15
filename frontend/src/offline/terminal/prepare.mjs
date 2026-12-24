@@ -1,3 +1,4 @@
+import { prepareRewards } from "./offlineBalances.mjs";
 import { changeWindow, mergeRows } from "./changes.mjs";
 
 // Host-neutral preparation. Remote pages remain invisible until the host
@@ -476,6 +477,14 @@ export async function prepare(
 		result.watermarks[resource] = watermark;
 		result.schemas[resource] = versions[resource];
 	}
+	if (result.bootstrap?.checkout?.reward_snapshot === 1 && csrf)
+		result.rewardBook = await prepareRewards(
+			result,
+			call,
+			csrf,
+			saved?.rewardBook,
+			crypto.randomUUID(),
+		);
 	const employees = await call("cashiers", {
 		pos_profile: p.name,
 		include_offline_access: preserveAccess ? 0 : 1,
