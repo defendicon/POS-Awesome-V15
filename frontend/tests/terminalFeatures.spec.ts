@@ -12,6 +12,17 @@ import { fixture } from "./fixtures/terminalSale";
 function terminal() {
 	const base = fixture(),
 		{ catalog, meta, date } = base;
+	Object.assign(meta, {
+		register: "M",
+		rewardBook: {
+			marker: "M",
+			reservation: 1,
+			stamp: 1,
+			salt: "salt",
+			gift: {},
+			loyalty: {},
+		},
+	});
 	const cfg = meta.bootstrap.checkout;
 	Object.assign(cfg, {
 		terminal_version: 8,
@@ -76,7 +87,11 @@ function terminal() {
 			check: () => {},
 			now: () => date.getTime(),
 			exchange,
-			reward: async () => disk.reward,
+			reward: async () => ({
+				...disk.reward,
+				marker: "M",
+				reservation: 1,
+			}),
 			review: async (request: any) => disk.review(request),
 			source: async () => structuredClone(source),
 		});

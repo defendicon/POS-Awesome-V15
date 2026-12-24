@@ -159,6 +159,7 @@ export async function queueFunding({
 		policy = settings.gift_funding;
 	const { operation, amount } = data;
 	if (
+		!meta.rewardBook?.reservation ||
 		!access?.supervisor ||
 		!access.token ||
 		!a?.dedicated ||

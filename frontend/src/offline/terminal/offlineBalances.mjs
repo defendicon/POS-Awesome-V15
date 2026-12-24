@@ -1,8 +1,15 @@
-export async function prepareRewards(meta, call, csrf, saved, salt) {
+export async function prepareRewards(meta, call, csrf, saved, salt, terminal) {
 	const stamp = Date.now();
-	if (saved && stamp >= saved.stamp && stamp - saved.stamp < 600000)
+	if (
+		saved?.reservation === 1 &&
+		saved.marker === meta.register &&
+		stamp >= saved.stamp &&
+		stamp - saved.stamp < 600000
+	)
 		return saved;
 	const book = {
+		reservation: 1,
+		marker: meta.register,
 		stamp,
 		salt,
 		gift: Object.create(null),
@@ -14,11 +21,13 @@ export async function prepareRewards(meta, call, csrf, saved, salt) {
 		do {
 			const page = await call(
 				"rewardSnapshot",
-				{ opening: meta.opening, kind, salt, offset },
+				{ opening: meta.opening, kind, salt, offset, terminal },
 				csrf,
 			);
 			if (
-				page?.opening !== meta.opening ||
+				page?.reservation !== 1 ||
+				page.marker !== meta.register ||
+				page.opening !== meta.opening ||
 				page.currency !== meta.profile.currency ||
 				!Array.isArray(page.rows) ||
 				!(
@@ -69,7 +78,25 @@ export async function availableReward({
 	if (!code || code.length > 140 || !["loyalty", "gift"].includes(kind))
 		throw Error("Invalid reward reference.");
 	const p = meta.profile;
+	const book = meta.rewardBook;
+	const inv = await store.inventory?.();
+	check();
+	const a = inv?.assignment;
+	if (
+		!online &&
+		(!book?.marker ||
+			book.reservation !== 1 ||
+			(a &&
+				(a.state !== "native" ||
+					a.serverClosed ||
+					(book.marker !== a.marker &&
+						book.marker !== a.rewardOrigin))))
+	)
+		throw Error(
+			"Checkout: Prepare offline reservations online on this register.",
+		);
 	const key = [
+		meta.register,
 		meta.site,
 		meta.user,
 		p.company,
@@ -103,12 +130,20 @@ export async function availableReward({
 	const stamp = now();
 	let credits = [];
 	if (gift && store.inventory) {
-		const { assignment: a } = await store.inventory();
 		check();
 		const pending = [...(a?.queue || []), a]
 			.flatMap((item) => item?.cashQueue || [])
 			.filter((r) => r.code === code);
-		if (pending.length) online = null;
+		if (pending.length) {
+			if (
+				book?.reservation !== 1 ||
+				(book.marker !== a?.marker && book.marker !== a?.rewardOrigin)
+			)
+				throw Error(
+					"Checkout: Refresh reward reservations on this register.",
+				);
+			online = null;
+		}
 		credits = [
 			...(a?.giftHistory || []).filter((r) => r.code === code),
 			...pending,
@@ -118,7 +153,13 @@ export async function availableReward({
 	if (online) {
 		const data = await online();
 		check();
-		if (data.customer !== fields.customer || data.currency !== p.currency)
+		if (
+			data.reservation !== 1 ||
+			!meta.register ||
+			data.marker !== meta.register ||
+			data.customer !== fields.customer ||
+			data.currency !== p.currency
+		)
 			throw Error("Invalid reward scope.");
 		snapshot = {
 			data,
@@ -129,10 +170,14 @@ export async function availableReward({
 	} else {
 		snapshot = await store.balances?.load(key);
 		check();
-		const book = meta.rewardBook;
+		if (
+			snapshot?.data?.reservation !== 1 ||
+			snapshot?.data?.marker !== meta.register
+		)
+			snapshot = null;
 		if (book && (!snapshot || book.stamp >= snapshot.stamp)) {
 			const ref = gift ? await cardKey(book.salt, code) : code;
-			const data = Object.hasOwn(book[kind], ref)
+			const data = Object.hasOwn(book[kind] || {}, ref)
 				? book[kind][ref]
 				: null;
 			snapshot = data
@@ -154,7 +199,7 @@ export async function availableReward({
 			};
 		if (!snapshot || snapshot.stamp > stamp)
 			throw Error(
-				"Checkout: Balance missing. Refresh the prepared profile online.",
+				"Checkout: Balance missing or reserved elsewhere. Finish the owning register online and refresh.",
 			);
 		if (
 			gift &&

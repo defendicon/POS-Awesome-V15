@@ -486,11 +486,11 @@ test("verified balances survive v5 upgrade, restart and backup and stay scoped t
 		encryptStringAsync: async s => Buffer.from(s).reverse(),
 		decryptStringAsync: async buf => ({result: Buffer.from(buf).reverse().toString()}),
 	};
-	const meta = {...context, profile:{...context.profile,currency:"PKR"},bootstrap:{checkout:{precision:2}}};
+	const meta = {...context, register:"M",rewardBook:{marker:"M",reservation:1,stamp:1},profile:{...context.profile,currency:"PKR"},bootstrap:{checkout:{precision:2}}};
 	const args = {meta, fields:{customer:"Alice",code:"TESTCARD"},sales:[],check:()=>{},now:()=>Date.UTC(2026,1,1)};
 	let store = vault(file, safe);
 	try {
-		const online = async () => ({customer:"Alice",currency:"PKR",points:20,balance:30,expiry:"2026-02-02"});
+		const online = async () => ({reservation:1,marker:"M",customer:"Alice",currency:"PKR",points:20,balance:30,expiry:"2026-02-02"});
 		for (const kind of ["gift","loyalty"]) await availableReward({...args,store,kind,online});
 		await store.close();
 		store = vault(file, safe);

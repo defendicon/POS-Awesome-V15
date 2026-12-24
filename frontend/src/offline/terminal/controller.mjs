@@ -422,7 +422,7 @@ export function terminal({
 					return store.page(current.id, resource, number);
 				},
 				current.meta,
-				{ preserveAccess: !!locked },
+				{ preserveAccess: !!locked, terminal: assignment.terminal },
 			);
 			await baseline(meta, current);
 			check();
@@ -1217,6 +1217,12 @@ export function terminal({
 							count: page.count,
 						});
 					},
+					undefined,
+					undefined,
+					{
+						terminal: (await store.inventory?.())?.assignment
+							?.terminal,
+					},
 				);
 				stillCurrent(ticket);
 				policy(meta, {}, now());
@@ -1694,6 +1700,7 @@ export function terminal({
 							canFund: !!(
 								enabled &&
 								access.supervisor &&
+								meta.rewardBook?.reservation === 1 &&
 								assignment?.dedicated &&
 								meta.bootstrap.checkout?.gift_funding
 							),

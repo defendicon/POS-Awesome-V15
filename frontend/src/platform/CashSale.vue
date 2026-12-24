@@ -807,7 +807,7 @@ async function verifyReward(kind: string) {
 		tenders.value = payable.value ? [{ mode: s.modes[0], amount: payable.value }] : [];
 	} catch {
 		rewardMessage.value =
-			"Balance unavailable. Check the customer, card expiry and prepared profile.";
+			"Balance unavailable or reserved on another register. Finish that register online, then refresh.";
 	} finally {
 		checkingReward.value = false;
 	}

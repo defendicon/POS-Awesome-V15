@@ -149,7 +149,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										company: "Store",
 										checkout: {
 											terminal_version: 14,
-                                            reward_snapshot:1,
+                                            reward_snapshot:2,
                                             gift_funding:{source:"Till",liability:"Liability",mode:"Cash",currency:"PKR"},
 											offline_cash: { expense:true, accounts:["Fuel"], mode:"Cash", source:"Till", currency:"PKR", limit:10 },
 											change_date: true,
@@ -308,7 +308,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 							}
 							if(method==="balances"){
                                 const params=await request.json();
-                                return Response.json({message:{opening:params.opening,rows:[],currency:"PKR",next:null}});
+                                return Response.json({message:{reservation:1,marker:globalThis.testMarker,opening:params.opening,rows:[],currency:"PKR",next:null}});
                             }
                             if(method==="fund"){
                                 const args=await request.json();

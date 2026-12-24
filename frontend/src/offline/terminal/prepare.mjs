@@ -224,7 +224,7 @@ export async function prepare(
 	stage,
 	previous = async () => null,
 	saved,
-	{ preserveAccess = false } = {},
+	{ preserveAccess = false, terminal } = {},
 ) {
 	const p = context.profile;
 	const result = {
@@ -477,13 +477,19 @@ export async function prepare(
 		result.watermarks[resource] = watermark;
 		result.schemas[resource] = versions[resource];
 	}
-	if (result.bootstrap?.checkout?.reward_snapshot === 1 && csrf)
+	if (
+		result.bootstrap?.checkout?.reward_snapshot === 2 &&
+		csrf &&
+		context.register &&
+		terminal
+	)
 		result.rewardBook = await prepareRewards(
 			result,
 			call,
 			csrf,
 			saved?.rewardBook,
 			crypto.randomUUID(),
+			terminal,
 		);
 	const employees = await call("cashiers", {
 		pos_profile: p.name,

@@ -1189,9 +1189,9 @@ test("offline cash survives shift close and lost reply before server close", asy
 
 test("prepared balances work on first offline use and a new book removes stale balances", async () => {
 	const {prepareRewards,cardKey,availableReward}=require("../../frontend/src/offline/terminal/offlineBalances.mjs");
-	const meta={profile:{currency:"PKR"},opening:"O",bootstrap:{checkout:{precision:2}}};
+	const meta={register:"M",profile:{currency:"PKR"},opening:"O",bootstrap:{checkout:{precision:2}}};
 	const call=async (op,{kind,salt,offset})=>({
-		opening:"O", currency:"PKR", next:offset?null:100,
+		reservation:1,marker:"M",opening:"O", currency:"PKR", next:offset?null:100,
 		rows:offset?[]:kind==="gift"?[{key:await cardKey(salt,"SECRET"),balance:30}]:[{key:"C",points:40,program:"P",factor:2}]
 	});
 	meta.rewardBook=JSON.parse(JSON.stringify(await prepareRewards(meta,call,"csrf",null,"salt")));
@@ -1210,7 +1210,7 @@ test("funding needs a supervisor and is spendable offline once across a lost rep
     const {countSheet,replayShifts}=require("../../frontend/src/offline/terminal/offlineShifts.mjs");
     const meta={site:"S",user:"U",opening:"O",companyCurrency:"PKR",openingBalances:{Cash:10},cashiers:[],
         profile:{name:"P",company:"Co",currency:"PKR",warehouse:"W"},
-        bootstrap:{checkout:{precision:2,gift_funding:{mode:"Cash",currency:"PKR"}}}};
+        register:"M",rewardBook:{marker:"M",stamp:1,reservation:1,gift:{},salt:"s",posted:[]},bootstrap:{checkout:{precision:2,gift_funding:{mode:"Cash",currency:"PKR"}}}};
     let assignment={state:"native",scope:scopeOf(meta),dedicated:true,marker:"M",terminal:"T"},revision=0;
     const store={inventory:async()=>({assignment,revision}),mark:async(r,a)=>{
         assert.equal(r,revision++);assignment=JSON.parse(JSON.stringify(a));
@@ -1243,4 +1243,39 @@ test("funding needs a supervisor and is spendable offline once across a lost rep
     assert.equal(await balance(),30);
     args.sales.push({data:{gift_card_redemptions:[{gift_card_code:code,amount:30}]},invoice:{posa_client_request_id:"sale"},journal:{state:"pending"}});
     assert.equal(await balance(),0);
+});
+
+test("unreserved and foreign balance caches cannot authorize offline spending",async()=>{
+    const {availableReward,prepareRewards}=require("../../frontend/src/offline/terminal/offlineBalances.mjs");
+    const meta={register:"A",opening:"O",profile:{currency:"PKR"},bootstrap:{checkout:{precision:2}}};
+    const old={stamp:1,posted:[],data:{balance:80,points:20}};
+    const store={inventory:async()=>({assignment:{state:"native",marker:"A"}}),balances:{load:async()=>old}};
+    const args={meta,store,now:Date.now,check:()=>{},sales:[],fields:{customer:"C",code:"GC"}};
+    for(const kind of ["gift","loyalty"]){
+        delete meta.rewardBook;
+        await assert.rejects(availableReward({...args,kind}),/reservations/);
+        meta.rewardBook={reservation:1,marker:"B",gift:{},loyalty:{C:{points:20}}};
+        await assert.rejects(availableReward({...args,kind}),/reservations/);
+        meta.rewardBook={reservation:1,marker:"A",gift:{},loyalty:{},stamp:1,salt:"x"};
+        await assert.rejects(availableReward({...args,kind}),/reserved elsewhere/);
+        await assert.rejects(availableReward({...args,kind,online:async()=>({customer:"C",currency:"PKR",balance:10,points:20})}),/scope/);
+    }
+    await assert.rejects(prepareRewards(meta,async()=>({opening:"O",reservation:1,marker:"B",currency:"PKR",rows:[],next:null}),"csrf",null,"salt","token"),/Invalid/);
+});
+
+test("only an offline successor inherits the balance reservation after a device close",async()=>{
+    const {commitShift}=require("../../frontend/src/offline/terminal/offlineShifts.mjs");
+    const {availableReward}=require("../../frontend/src/offline/terminal/offlineBalances.mjs");
+    const meta={site:"S",register:"A",user:"U",opening:"O",profile:{name:"P",currency:"PKR"},
+        bootstrap:{checkout:{precision:2}},rewardBook:{reservation:1,marker:"A",stamp:1,posted:[],loyalty:{C:{currency:"PKR",points:10}}}};
+    for(const rewardsReleased of [false,true]){
+        let a={marker:"A",local:true,state:"web",rewardsReleased};
+        const store={inventory:async()=>({assignment:a,revision:1}),mark:async(_,next)=>{a=next;}};
+        const opts={store,now:Date.now,check:()=>{}};
+        await commitShift({...opts,current:{meta},access:{token:"T"},generate:()=>crypto.randomUUID(),
+            preview:{revision:1,opening:true,marker:"A",rows:[{mode:"Cash"}]},counts:[0]});
+        const request=availableReward({...opts,meta:{...meta,register:a.marker},kind:"loyalty",fields:{customer:"C"},sales:[]});
+        if(rewardsReleased)await assert.rejects(request,/reservations/);
+        else assert.equal((await request).points,10);
+    }
 });

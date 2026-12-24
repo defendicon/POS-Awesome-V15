@@ -165,11 +165,21 @@ export async function commitShift({
 		dedicated: true,
 		device: old.device,
 		giftHistory: old.giftHistory,
+		rewardOrigin:
+			meta.rewardBook?.marker === old.marker
+				? old.marker
+				: (old.rewardOrigin ?? null),
 		site: meta.site,
 		user: meta.user,
 	};
 	let next;
 	if (preview.opening) {
+		if (
+			old.state === "web" &&
+			(old.rewardsReleased || !old.local) &&
+			meta.rewardBook?.reservation === 1
+		)
+			base.rewardOrigin = null;
 		const marker = generate(),
 			opening = "POSA-OFF-" + marker;
 		const balances = Object.fromEntries(

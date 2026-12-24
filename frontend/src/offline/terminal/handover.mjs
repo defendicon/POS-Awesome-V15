@@ -180,6 +180,7 @@ async function deviceRegister(
 		recovering && old.recovering ? old.backup : await store.backup();
 	check();
 	const assignment = {
+		...(resume && activate && old.dedicated ? old : {}),
 		scope,
 		// A locally opened register may finish before the first catalog refresh.
 		...(resume && old.local && !activate
@@ -218,7 +219,10 @@ async function deviceRegister(
 		reply.state !== (activate ? "Native" : "Web")
 	)
 		fail("Unconfirmed device register. Retry online.");
-	const confirmed = { ...assignment };
+	const confirmed = {
+		...assignment,
+		...(!activate && assignment.dedicated ? { rewardsReleased: true } : {}),
+	};
 	delete confirmed.recovering;
 	await store.mark(revision + 1, {
 		...confirmed,
