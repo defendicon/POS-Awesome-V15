@@ -1,6 +1,15 @@
 # Windows hybrid POS rollout and recovery
 
-## Release decision for 0.32.0
+## Release decision for 0.33.0
+
+**Test site only.** Back up SQLite and the bench first. Deploy matching server code, run site migration for the unique offline request field on POS Gift Card Transaction, restart workers and quit the old tray process. Install 0.33.0 under the same Windows account and prepare the profile online. Do not downgrade a register with pending work.
+
+- **First use offline** — Preparation loads permitted customer loyalty points and active company cards with hashed lookup keys. There is no individual online lookup requirement for these records. A catalog refresh may reuse the prepared balance book for up to ten minutes. Missing or expired records, revoked grants and competing redemptions require review. Two disconnected registers cannot reserve against one another.
+- **Payment** — On a regular company-currency Sales Invoice select an existing eligible customer. Open Loyalty points and gift cards and apply whole points or one card. A full redemption leaves no additional tender. A partial redemption resets the split to the remaining amount. Check both receipt paths, Gift Card payment totals and cashier and device reports. Offline redemption remains provisional until ERPNext accepts it.
+- **Funding** — Configure gift cards, liability, company-currency cash source and the corresponding cash mode in the POS Profile. The terminal user needs card read access. Unlock the prepared dedicated register with an authorized supervisor PIN. With an empty cart choose Menu then Issue / top up gift card. Collect the exact positive cash amount (up to two decimals), confirm once and give the generated code to the customer securely. The supervisor can recover the last funding entry in that shift. Use the code on the issuing device before sync. Other devices require sync. Top Up requires an existing available card. Check pending cash movements before closing.
+- **Reconciliation** — Confirm one submitted journal entry per funding request, debit to cash and credit to liability on the captured site date, before dependent invoices and closing. Confirm the expected drawer increases by funding and decreases by expenses and deposits. Test interrupted responses with POS_FUND=1 and POS_OFFLINE_SHIFTS=1 using the packaged reconnect suite. Verify card reversal after a later top-up on a disposable bench. Never re-enter a transaction while its acknowledgement is pending.
+
+## Previous release 0.32.0
 
 **Test site only.** Deploy the matching Python code and restart workers before installing. Quit the previous tray process and verify a backup under the original Windows account first. Refresh the prepared profile online to load its cash policy. SQLite upgrades to version 6 and retains a pre-upgrade checkpoint. Never downgrade over the current database or restore an old queue over newer transactions.
 

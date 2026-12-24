@@ -196,6 +196,56 @@ class TestCutover(unittest.TestCase):
         self.api.resolve_local_customer(invoice, self.key, fields)
         self.assertEqual(invoice["customer"], "C1")
 
+    def test_device_cash_funding_excludes_non_funding_transactions(self):
+        from unittest.mock import Mock
+        from posawesome.posawesome.doctype.pos_closing_shift.closing_processing.funding import gift_cash
+        self.frappe.get_all = Mock(return_value=[{"amount": 15, "offline_request": "A"},
+                                                 {"amount": 5, "offline_request": "B"}, {"amount": 40}])
+        self.assertEqual(gift_cash(self.frappe, "O"), 20)
+        filters = self.frappe.get_all.call_args.kwargs["filters"]
+        self.assertEqual(filters["reference_name"], "O")
+        self.assertEqual(filters["transaction_type"], ["in", ["Issue", "Top Up"]])
+
+    def test_card_funding_replay_checks_grant_and_identity(self):
+        from datetime import datetime, timezone
+        from unittest.mock import Mock
+        from types import SimpleNamespace as Obj
+        spec = importlib.util.spec_from_file_location("rewards", Path(__file__).with_name("terminal_rewards.py"))
+        api = importlib.util.module_from_spec(spec)
+        self.api._context = lambda *_: Obj(company="Co", pos_profile="P", user="U", posa_register_session="R",
+                                           period_start_date=datetime(2026, 1, 1))
+        self.api._writer = lambda *_: "R"
+        self.api._read = lambda *_: None
+        self.frappe.get_cached_doc = lambda *args: Obj(currency="PKR")
+        self.frappe.db.get_value = Mock(return_value=None)
+        validate = Mock(return_value="Boss")
+        cards = Mock()
+        from posawesome.posawesome import api as package
+        with patch.dict(sys.modules, {"frappe":self.frappe,
+                "frappe.utils":Obj(get_system_timezone=lambda:"UTC",get_datetime=lambda v:v,getdate=lambda v:v),
+                "posawesome.posawesome.api.terminal_cutover":self.api,
+                "posawesome.posawesome.api.offline_cashier":Obj(validate_offline_cashier=validate),
+                "posawesome.posawesome.api.pos_access":Obj(user_can_manage_pos=lambda name:name=="Boss")}), \
+                patch.object(package,"gift_cards",cards,create=True), patch("zoneinfo.ZoneInfo",return_value=timezone.utc):
+            spec.loader.exec_module(api)
+            policy = {"mode":"Cash"}
+            api.funding_policy = lambda _: policy
+            code = "GC-"+"A"*32
+            args = ["O",self.key,"token","2026-01-02T00:00:00Z","A"*36,"Issue",code,5,policy]
+            api.fund(*args)
+            validate.assert_called_once_with("token","P",args[3],require_supervisor=True)
+            self.frappe.db.get_value.return_value = Obj(parent=code,transaction_type="Issue",amount=5,
+                                                        reference_name="O",cashier="Boss")
+            api.fund(*args)
+            cards._issue.assert_called_once()
+            args[7]=6
+            with self.assertRaises(PermissionError):
+                api.fund(*args)
+            validate.return_value="Other"
+            args[7]=5
+            with self.assertRaises(PermissionError):
+                api.fund(*args)
+
     def test_reward_preparation_scopes_balances_and_hides_codes(self):
         import hashlib
         from unittest.mock import Mock
