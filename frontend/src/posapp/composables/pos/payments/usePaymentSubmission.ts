@@ -1,3 +1,4 @@
+import { checkWebRewards, consumeLoyalty } from "../../../../offline/webRewards";
 import { unref, type Ref, type ComputedRef } from "vue";
 import invoiceService from "../../../services/invoiceService";
 import { isApiEnvelopeError, unwrapApiResult } from "../../../services/api";
@@ -1179,6 +1180,7 @@ export function usePaymentSubmission(options: PaymentSubmissionOptions) {
 			doc.posting_time = submissionDoc.posting_time;
 			doc.set_posting_time = 1;
 			try {
+				await consumeLoyalty(submissionDoc, profile.name, frappe.session?.user, true);
 				await saveOfflineInvoice({ data, invoice: submissionDoc });
 				stores?.uiStore?.setLastInvoice?.(submissionDoc.posa_client_request_id, { _posa_offline_request_id: submissionDoc.posa_client_request_id });
 				stores?.syncStore?.updatePendingCount();
@@ -1220,6 +1222,8 @@ export function usePaymentSubmission(options: PaymentSubmissionOptions) {
 		}
 		try {
 			await validateStockBeforeOnlineSubmission(doc, profile, type);
+			await checkWebRewards(submissionDoc, data.gift_card_redemptions, (args) => frappe.call(args));
+			await consumeLoyalty(submissionDoc, profile.name, frappe.session?.user, false);
 			const durableInvoice =
 				!isExchangeSubmission &&
 				["Sales Invoice", "POS Invoice"].includes(

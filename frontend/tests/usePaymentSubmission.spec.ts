@@ -1549,6 +1549,7 @@ describe("usePaymentSubmission", () => {
 
 		const invoiceDoc = ref<any>({
 			name: "ACC-SINV-LOYALTY-OFFLINE",
+			posa_pos_opening_shift: "SHIFT-1",
 			doctype: "Sales Invoice",
 			is_return: 0,
 			customer: "CUST-LOYALTY",
@@ -1607,10 +1608,30 @@ describe("usePaymentSubmission", () => {
 			}),
 		});
 
+        const { reserveLoyalty } = await import("../src/offline/webRewards");
+		const saved = new Map();
+		vi.stubGlobal("navigator", { locks: { request: (_key: string, fn: () => any) => fn() } });
+		vi.stubGlobal("localStorage", {
+			getItem: (key: string) => saved.get(key),
+			setItem: (key: string, val: string) => saved.set(key, val),
+		});
+		await expect(submitInvoice(false)).rejects.toThrow(/Reserve loyalty/);
+		expect(offlineModule.saveOfflineInvoice).not.toHaveBeenCalled();
+		await reserveLoyalty(invoiceDoc.value, "Main POS", "terminal@example.com", async ({ args }) => ({
+			message: {
+				...args,
+				points: 10,
+				program: "Retail Loyalty",
+				currency: "USD",
+				factor: 10,
+				profile: "Main POS",
+			},
+		}));
 		await submitInvoice(false, {
 			onFinishNavigation: vi.fn(),
 		});
-
+		await expect(submitInvoice(false)).rejects.toThrow(/Reserve loyalty/);
+		vi.unstubAllGlobals();
 		expect(offlineModule.saveOfflineInvoice).toHaveBeenCalledWith(
 			expect.objectContaining({
 				invoice: expect.objectContaining({

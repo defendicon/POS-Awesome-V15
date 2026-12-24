@@ -151,6 +151,13 @@
 							/></span>
 							<h3 class="payment-section__title">{{ __("Redemption and Totals") }}</h3>
 						</div>
+						<div v-if="(rewardHeld || available_points_amount > 0) && invoice_doc?.posa_pos_opening_shift && !invoice_doc.is_return">
+							<v-btn size="small" variant="tonal" :loading="rewardBusy" @click="toggleLoyaltyHold">
+								{{ rewardHeld ? __("Release offline loyalty") : __("Reserve loyalty for offline use") }}
+							</v-btn>
+							<small v-if="rewardPending">{{ __("Reservation unconfirmed. Release online before retrying.") }}</small>
+							<small v-else-if="rewardHeld">{{ __("Reserved for one invoice. Release before changing customers or abandoning the sale.") }}</small>
+						</div>
 						<PaymentRedemption
 							:invoice-doc="invoice_doc"
 							:customer-info="customer_info"
@@ -356,6 +363,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, getCurrentInstance, nextTick } from "vue";
+import { reserveLoyalty, webHold } from "../../../offline/webRewards";
 import { SAFE_REFRESH_PREPARE } from "../../services/safeRefresh";
 import { storeToRefs } from "pinia";
 
@@ -2175,6 +2183,40 @@ watch(paid_change, (newVal) => {
 		invoice_doc.value.credit_change = creditAmount > 0 ? creditAmount : 0;
 	}
 });
+
+const rewardBusy = ref(false);
+const rewardHeld = ref(false);
+const rewardPending = ref(false);
+function readRewardHold() {
+	rewardPending.value = false;
+	try {
+		const hold = webHold(invoice_doc.value, pos_profile.value.name, frappe.session.user);
+		rewardPending.value = !!hold?.pending;
+		rewardHeld.value = !!hold && !hold.spent;
+	} catch {
+		rewardHeld.value = false;
+	}
+}
+watch(() => [invoice_doc.value?.customer, invoice_doc.value?.posa_pos_opening_shift,
+	pos_profile.value?.name, invoice_doc.value?.posa_client_request_id, paymentDialogOpen.value],
+	readRewardHold, { immediate: true }
+);
+async function toggleLoyaltyHold() {
+	if (rewardBusy.value) return;
+	rewardBusy.value = true;
+	try {
+		if (isOffline()) throw Error(__("Reconnect to change this reservation."));
+		await reserveLoyalty(
+			invoice_doc.value, pos_profile.value.name, frappe.session.user,
+			(args) => frappe.call(args), rewardHeld.value,
+		);
+	} catch (error) {
+		toastStore.show({ title: error.message || __("Reservation unavailable"), color: "error" });
+	} finally {
+		rewardBusy.value = false;
+		readRewardHold();
+	}
+}
 
 watch(loyalty_amount, (value) => {
 	if (!invoice_doc.value) return;
