@@ -709,12 +709,13 @@ const payable = computed(() =>
 );
 async function verifyReward(kind: string) {
 	const s = state.value;
-	if (!online.value || !connected.value || checkingReward.value || busy.value) return;
+	if (checkingReward.value || busy.value) return;
 	checkingReward.value = true;
 	rewardMessage.value = "";
 	try {
 		const { value, error } = await host.request("customerDesk", {
 			operation: kind,
+			offline: !online.value || !connected.value,
 			fields: { customer: s.customer, code: giftCode.value },
 		});
 		if (state.value !== s || !payment.value || credit.value || closed) return;
@@ -750,7 +751,8 @@ async function verifyReward(kind: string) {
 		}
 		tenders.value = [{ mode: s.modes[0], amount: payable.value }];
 	} catch {
-		rewardMessage.value = "Could not verify balance. Check ERPNext and customer eligibility.";
+		rewardMessage.value =
+			"Balance unavailable. Check this customer or card online to prepare offline use.";
 	} finally {
 		checkingReward.value = false;
 	}
@@ -768,7 +770,7 @@ const canPay = computed(() => {
 	if (
 		!s?.enabled ||
 		checkingReward.value ||
-		(redemption.value && (!online.value || !connected.value || credit.value)) ||
+		(redemption.value && credit.value) ||
 		(s.approvalItems?.length &&
 			(!reason.value.trim() || (!s.offlineSupervisor && !connected.value))) ||
 		(s.offer && !s.offlineOffers && !connected.value) ||
@@ -820,7 +822,9 @@ function pay(print = false) {
 			date: s.date,
 			generation: s.generation,
 			total: s.total,
-			redemption: redemption.value ? { ...redemption.value } : undefined,
+			redemption: redemption.value
+				? { ...redemption.value, offline: !online.value || !connected.value }
+				: undefined,
 			credit: credit.value,
 			cashReceived: true,
 			reason: reason.value,
@@ -2035,9 +2039,7 @@ onUnmounted(() => {
 									/>
 									<button
 										type="button"
-										:disabled="
-											!online || !connected || checkingReward || !giftCode.trim()
-										"
+										:disabled="checkingReward || !giftCode.trim()"
 										@click="verifyReward('gift')"
 									>
 										Check / apply gift card
@@ -2051,14 +2053,14 @@ onUnmounted(() => {
 									/>
 									<button
 										type="button"
-										:disabled="!online || !connected || checkingReward"
+										:disabled="checkingReward"
 										@click="verifyReward('loyalty')"
 									>
 										Check / apply points
 									</button>
 									<small
-										>Online only · Leave a remaining payment. Applying resets
-										payment splits.</small
+										>Cached redemptions are provisional until synced. Leave a
+										remaining payment. Applying resets payment splits.</small
 									>
 								</template>
 								<button v-else type="button" @click="resetPayments">
@@ -2307,6 +2309,9 @@ onUnmounted(() => {
 							>Total {{ receipt.invoice.grand_total }}
 							{{ receipt.invoice.currency }}</strong
 						>
+						<p v-if="receipt.invoice.pendingReward && !receipt.erp">
+							Offline redemption pending ERPNext verification
+						</p>
 						<p v-if="receipt.invoice.giftCardAmount">
 							Gift card · {{ receipt.invoice.giftCardAmount }}
 						</p>

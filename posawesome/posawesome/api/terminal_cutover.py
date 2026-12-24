@@ -515,7 +515,8 @@ def card_balance(profile_name, fields, lock=False):
     card = check_gift_card_balance(code, company=profile.company)
     require(card["status"] == "Active" and card["currency"] == profile.currency
             and (not card["expiry_date"] or getdate(card["expiry_date"]) >= getdate()))
-    return {"customer": fields.get("customer"), "balance": card["current_balance"], "currency": card["currency"]}
+    return {"customer": fields.get("customer"), "balance": card["current_balance"], "currency": card["currency"],
+            "expiry": str(card["expiry_date"]) if card["expiry_date"] else None}
 
 
 def validate_reward(invoice, data):

@@ -12,7 +12,7 @@ function snapshots(file, checkpoint = () => {}) {
 		"PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL; PRAGMA journal_mode=WAL",
 	);
 	const version = db.prepare("PRAGMA user_version").get().user_version;
-	if (version > 5) throw Error("Newer snapshot database");
+	if (version > 6) throw Error("Newer snapshot database");
 	if (!version)
 		db.exec(`BEGIN IMMEDIATE;
  CREATE TABLE pages(generation TEXT,resource TEXT,page INTEGER,cipher BLOB NOT NULL, PRIMARY KEY(generation,resource,page)) STRICT, WITHOUT ROWID;
@@ -42,6 +42,10 @@ function snapshots(file, checkpoint = () => {}) {
 		db.exec(`BEGIN IMMEDIATE;
  CREATE TABLE IF NOT EXISTS customer_requests(id TEXT PRIMARY KEY, cipher BLOB NOT NULL) STRICT;
  PRAGMA user_version=5; COMMIT;`);
+	if(version < 6)
+		db.exec(`BEGIN IMMEDIATE;
+ CREATE TABLE IF NOT EXISTS offline_balances(ref TEXT PRIMARY KEY,cipher BLOB NOT NULL) STRICT;
+ PRAGMA user_version=6; COMMIT;`);
 	// Only encrypted page indexes are generation-specific. A row can cross page
 	// boundaries without changing its authenticated reference or ciphertext.
 	let keys, retained, additions, existing;
@@ -99,6 +103,12 @@ function snapshots(file, checkpoint = () => {}) {
 	}
 	return {
 		active,
+		getBalance(ref) {
+			return db.prepare("SELECT cipher FROM offline_balances WHERE ref=?").get(ref)?.cipher;
+		},
+		setBalance(ref,cipher) {
+			db.prepare("INSERT OR REPLACE INTO offline_balances VALUES(?,?)").run(ref,cipher);
+		},
 		customerRequests() {
 			return db.prepare("SELECT id,cipher FROM customer_requests ORDER BY rowid").all();
 		},

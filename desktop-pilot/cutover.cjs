@@ -10,6 +10,7 @@ function verify(db) {
 		"catalog_secret",
 		"sync_history",
 		"customer_requests",
+		"offline_balances",
 		"sales",
 		"register_state",
 		"delivery",
@@ -43,6 +44,7 @@ function checkpoint(db, destination) {
 			"catalog_secret",
 			"sync_history",
 		"customer_requests",
+		"offline_balances",
 			"delivery",
 			"handover",
 			"terminal",
@@ -68,6 +70,7 @@ function protect(file) {
 		".installed",
 		".backup",
 		".backup.tmp",
+		".v5", ".v5.tmp",
 		".v4", ".v4.tmp",
 		".v3",
 		".v3.tmp",
@@ -85,7 +88,7 @@ function protect(file) {
 	const db = new DatabaseSync(file, { readOnly: true });
 	try {
 		const v = db.prepare("PRAGMA user_version").get().user_version;
-		if (v !== 1 && v !== 2 && v !== 3 && v !== 4 && v !== 5)
+		if (v !== 1 && v !== 2 && v !== 3 && v !== 4 && v !== 5 && v !== 6)
 			throw Error("Unsupported database version");
 		verify(db);
 		const expected =
@@ -100,6 +103,7 @@ function protect(file) {
 						"carts",
 						"handover",
 					];
+		if(v>=6)expected.push("offline_balances");
 		if (v >= 5) expected.push("customer_requests");
 		if (v >= 4) expected.push("sync_history");
 		if (v >= 3) expected.push("catalog_rows", "catalog_secret");
@@ -110,7 +114,7 @@ function protect(file) {
 					.get(table)
 			)
 				throw Error("Missing data table");
-		if (v < 5 && !existsSync(file + ".v" + v))
+		if (v < 6 && !existsSync(file + ".v" + v))
 			checkpoint(db, file + ".v" + v);
 	} finally {
 		db.close();
@@ -119,7 +123,7 @@ function protect(file) {
 function install(file, open) {
 	protect(file);
 	const result = open(file);
-	writeFileSync(file + ".installed", "5");
+	writeFileSync(file + ".installed", "6");
 	return result;
 }
 module.exports = { checkpoint, install };

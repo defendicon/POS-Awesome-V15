@@ -54,6 +54,15 @@ function terminal() {
 			access: { user: "U", token: "signed", supervisor: disk.supervisor },
 			store: {
 				customers: { list: async () => disk.customers || [] },
+				balances: {
+					save: async (key: any, row: any) => {
+						disk.balance = { key: JSON.stringify(key), row };
+					},
+					load: async (key: any) =>
+						disk.balance?.key === JSON.stringify(key)
+							? disk.balance.row
+							: null,
+				},
 				register: () => ({
 					...structuredClone({ ...disk, review: undefined }),
 					change: (draft: any, _request: any, sale: any) => {
@@ -977,3 +986,40 @@ it("bills a pending customer using profile pricing after its queue row has synce
 	expect(disk.sales[0].data.terminal_customer.request_id).toBe("id1");
 	expect(disk.sales[0].receipt.customer_name).toBe("Local");
 });
+
+it.each(["loyalty", "gift"])(
+	"reserves %s from the last verified balance across offline sales",
+	async (kind) => {
+		const { pay, disk, run, catalog } = terminal();
+		catalog.stock[0].actual_qty = 20;
+		const redemption = { kind, points: 5, amount: 10, code: "CARD" };
+		const offline = { ...redemption, offline: true };
+		await expect(
+			pay({ mode: "Till", paid: 148.4, redemption: offline }),
+		).rejects.toThrow(/online/);
+		disk.reward = {
+			customer: "C",
+			program: "Club",
+			factor: 2,
+			points: 10,
+			balance: 20,
+			currency: "PKR",
+		};
+		await pay({ mode: "Till", paid: 148.4, redemption });
+		disk.reward = null;
+		for (let i = 0; i < 2; i++) {
+			await run({ op: "customer", customer: "C" });
+			await run({ op: "add", code: "01", qty: 1 });
+			const due = (await run({ op: "read" })).total - 10;
+			const attempt = pay({
+				mode: "Till",
+				paid: due,
+				redemption: offline,
+			});
+			if (i === 0) await attempt;
+			else await expect(attempt).rejects.toThrow(/balance/);
+		}
+		expect(disk.sales).toHaveLength(2);
+		expect(disk.sales[1].receipt.pendingReward).toBe(true);
+	},
+);

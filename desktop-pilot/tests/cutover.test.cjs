@@ -40,7 +40,7 @@ test("migration preserves v1 and creates a verified snapshot including pending w
 	db.close();
 	for (const [suffix, v] of [
 		[".v1", 1],
-		[".backup", 5],
+		[".backup", 6],
 	]) {
 		const copy = new DatabaseSync(file + suffix, { readOnly: true });
 		assert.equal(copy.prepare("PRAGMA user_version").get().user_version, v);

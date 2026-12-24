@@ -1,3 +1,4 @@
+import { availableReward } from "./offlineBalances.mjs";
 import { pendingCustomers } from "./customerQueue.mjs";
 import { catalogIndex } from "./catalogIndex.mjs";
 import { resolveMixedQuantities } from "./promotions";
@@ -1561,9 +1562,8 @@ export async function checkout({
 			!credit &&
 				!cart.order &&
 				invoice.doctype === "Sales Invoice" &&
-				invoice.currency === meta.companyCurrency &&
-				!sales.some((s: Row) => s.journal.state !== "submitted"),
-			"Sync pending invoices before redemption. Use company currency and a regular sale.",
+				invoice.currency === meta.companyCurrency,
+			"Use company currency and a regular sale for redemption.",
 		);
 		const { kind, amount } = redemption;
 		requireSale(
@@ -1574,9 +1574,16 @@ export async function checkout({
 				amount < display.total,
 			"Invalid redemption or missing remaining payment.",
 		);
-		const confirmed = await reward(kind, {
-			customer: invoice.customer,
-			code: redemption.code,
+		const fields = { customer: invoice.customer, code: redemption.code };
+		const confirmed = await availableReward({
+			meta,
+			store,
+			kind,
+			fields,
+			sales,
+			now,
+			check,
+			online: redemption.offline ? null : () => reward(kind, fields),
 		});
 		check();
 		requireSale(
@@ -1722,6 +1729,7 @@ export async function checkout({
 		}
 	}
 	const receipt = structuredClone(invoice);
+	if (redemption?.offline) receipt.pendingReward = true;
 	if (redemption?.kind === "gift") receipt.giftCardAmount = redemption.amount;
 	delete receipt.posa_below_cost_override_reason;
 	invoice._posa_offline_cashier_token = access.token;

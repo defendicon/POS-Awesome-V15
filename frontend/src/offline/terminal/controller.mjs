@@ -1,3 +1,4 @@
+import { availableReward } from "./offlineBalances.mjs";
 import { registerCash } from "./cashMovement.mjs";
 import { customerRequest } from "./customerQueue.mjs";
 import {
@@ -810,6 +811,45 @@ export function terminal({
 					].includes(data?.operation)
 				)
 					throw Error("Invalid customer action.");
+				if (["loyalty", "gift"].includes(data.operation)) {
+					const check = () => {
+						stillCurrent(ticket);
+						view(current);
+					};
+					const { sales } = await readShift(current, access.user);
+					check();
+					return availableReward({
+						meta: current.meta,
+						store,
+						kind: data.operation,
+						fields: data.fields,
+						sales,
+						check,
+						now,
+						online: data.offline
+							? null
+							: async () => {
+									const { source, owner, assignment } =
+										await remote(current, ticket);
+									const result = await source.call(
+										"customerDesk",
+										{
+											opening: owner.opening,
+											terminal: assignment.terminal,
+											operation: data.operation,
+											fields: data.fields,
+										},
+										owner.csrf_token,
+									);
+									if (
+										session !== source ||
+										result?.opening !== owner.opening
+									)
+										throw Error("Invalid reward response.");
+									return result;
+								},
+					});
+				}
 				const { source, owner, assignment } = await remote(
 					current,
 					ticket,

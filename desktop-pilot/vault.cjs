@@ -90,6 +90,17 @@ function vault(file, safeStorage, delivery = () => {}) {
 		await unlocking;
 	}
 	return {
+		balances: {
+			async load(key) {
+				const ref=digest(key);
+				const cipher=await run("getBalance",ref);
+				return cipher ? open("balance/"+ref,cipher) : null;
+			},
+			async save(key,row){
+				const ref=digest(key);
+				await run("setBalance",ref,await seal("balance/"+ref,row));
+			},
+		},
 		customers: {
 			async list() {
 				return Promise.all((await run("customerRequests")).map(async ({id,cipher}) =>
