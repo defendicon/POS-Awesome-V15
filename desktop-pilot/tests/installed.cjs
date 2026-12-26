@@ -134,3 +134,54 @@ test("offline startup, SQLite restart and lazy payment preview", async (t) => {
 		copy.close();
 	}
 });
+
+test("standalone enrollment, cashier restart and switching back to ERPNext stay offline", async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(),"posa-local-"));
+	t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}));
+	for (const first of [true,false]) {
+		const app = await _electron.launch({
+			executablePath:process.env.POS_PILOT_EXE || path.resolve(__dirname,"../out/win-unpacked/POS Offline Pilot.exe"),
+			args:["--user-data-dir="+dir,"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"],
+		});
+		try {
+			const page = await app.firstWindow();
+			page.setDefaultTimeout(6500);
+			await page.context().setOffline(true);
+			const click = name => page.getByRole("button",{name,exact:true}).click();
+			const fill = (field, val) => page.getByLabel(field).fill(val);
+			if(first) {
+				await click("Use standalone POS");
+				await page.setViewportSize({ width: 390, height: 844 });
+				await fill("Company name","Sample Local Store");
+				assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+				await fill("Admin name","Manager");
+				await fill("Admin PIN","728461");
+				await fill("Confirm PIN","728461");
+				await click("Create local company");
+				await click(/staff/i);
+				await fill("Cashier name","Tester");
+				await fill("New PIN","193567");
+				await fill("Confirm PIN","193567");
+				await click("Add cashier");
+				await page.getByText("Tester",{exact:true}).waitFor();
+			} else {
+				await page.getByLabel("Local user").selectOption({label:"Tester · cashier"});
+				await fill("Local PIN","193567");
+				await click("Unlock workspace");
+				await page.getByText("Sample Local Store",{exact:true}).waitFor();
+				assert.equal(await page.getByRole("button",{name:/staff/i}).count(),0);
+				const attempt = await page.evaluate(()=>window.posPilot.terminal.standalone({op:"settings",role:"admin"}));
+				assert.match(attempt.error,/Administrator/);
+				await click("Lock workspace");
+				await click("Switch to ERPNext");
+				await page.getByLabel("ERPNext site").waitFor();
+				await click("Use standalone POS");
+				await page.getByLabel("Local user").waitFor();
+			}
+			assert.equal(await page.evaluate(()=>performance.getEntriesByType("resource").filter(r=>/^https?:/.test(r.name)).length),0);
+		} finally {await app.close();}
+	}
+	const bytes = fs.readFileSync(path.join(dir,"standalone.sqlite"));
+	for (const secret of ["Sample Local Store","728461","193567","Manager"])
+		assert.equal(bytes.includes(secret),false);
+});

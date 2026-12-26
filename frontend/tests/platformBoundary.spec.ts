@@ -5,6 +5,8 @@ describe("shared offline UI", () => {
 	it("has no native driver, browser persistence or host imports", () => {
 		for (const path of [
 			"platform/LocalPilot.vue",
+			"platform/StandalonePanel.vue",
+			"offline/terminal/standalone.mjs",
 			"platform/TerminalPanel.vue",
 			"platform/CashSale.vue",
 			"platform/PosCatalog.vue",

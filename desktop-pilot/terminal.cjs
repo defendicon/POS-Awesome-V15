@@ -8,6 +8,23 @@ const { terminal } = require("./terminal/controller.mjs");
 
 function attachTerminal(win) {
 	const wc = win.webContents;
+	const { standalone } = require("./terminal/standalone.mjs");
+	const { localHost } = require("./standalone.cjs");
+	const local = standalone(localHost(join(app.getPath("userData"), "standalone.sqlite"), safeStorage));
+	ipcMain.handle("terminal:standalone", async (event, data, ...extra) => {
+		if (!authorize(wc, event, extra) || !data || JSON.stringify(data).length > 4096)
+			throw Error("Invalid standalone request");
+		try {
+			return { value: await local.run(data) };
+		} catch (error) {
+			console.warn("Standalone operation failed", error.name);
+			return { error: error.message.startsWith("Standalone:")
+				? error.message.slice(12)
+				: "Local storage unavailable. Preserve the database and restart." };
+		}
+	});
+	win.on("hide", local.lock);
+	wc.on("render-process-gone", local.lock);
 	let timer;
 	function notify() {
 		if (timer || wc.isDestroyed()) return;
@@ -48,7 +65,10 @@ function attachTerminal(win) {
 			.catch(() => console.error("Unable to clear ERP session"))
 			.finally(wake);
 	wc.on("did-start-navigation", (_event, _url, inPlace, main) => {
-		if (main && !inPlace) void lock();
+		if (main && !inPlace) {
+			local.lock();
+			void lock();
+		}
 	});
 	win.once("closed", () => {
 		void lock();

@@ -213,3 +213,71 @@ test("a held write lock and interrupted migration leave original state intact", 
 	assert.equal(old.prepare("PRAGMA user_version").get().user_version, 0);
 	old.close();
 });
+
+const { standalone } = require("../../frontend/src/offline/terminal/standalone.mjs");
+const { localHost } = require("../standalone.cjs");
+const config = {
+	company: "Standalone test", warehouse: "Store", priceList: "Retail", currency: "pkr",
+	customer: "Walk-In", bank: "Card", cash: "Cash", timezone: "Asia/Karachi", precision: 3,
+};
+const setup = {op: "setup", name: "Manager", pin: "483956", settings: config};
+
+test("standalone uses a separate durable store, persists throttling and never grants cashier admin access", async t => {
+	const file = fresh(t);
+	const host = localHost(file, {
+		isAsyncEncryptionAvailable: async () => true,
+		encryptStringAsync: async value => Buffer.from(value),
+		decryptStringAsync: async buffer => ({result: buffer.toString()}),
+	});
+	let now = 1;
+	const restart = () => standalone({...host, now: () => now});
+	let local = restart();
+	const run = data => local.run(data);
+	assert.equal((await run({op:"status"})).configured, false);
+	await assert.rejects(run({...setup, pin:"100"}), /PIN/);
+	await assert.rejects(run({...setup, settings:{...config, bank:"cash"}}), /different/);
+	const admin = await run(setup);
+	assert.equal(admin.settings.currency, "PKR");
+	assert.equal(admin.account.role, "admin");
+	assert.ok(!JSON.stringify(admin).includes("hash"));
+	await assert.rejects(run(setup), /already/);
+	await assert.rejects(run({op:"enable",id:admin.account.id,enabled:false}), /cashier/);
+	const team = await run({op:"add", name:"Staff", role:"admin", pin:"134679"});
+	const id = team.users[1].id;
+	assert.equal(team.users[1].role, "cashier");
+	await assert.rejects(run({op:"add", name:" STAFF ", pin:"134679"}), /already/);
+	await run({op:"settings", settings:{...config, warehouse:"North"}});
+	await run({op:"reset",id,pin:"432198"});
+	await run({op:"enable",id,enabled:false});
+	local = restart();
+	assert.equal((await run({op:"status"})).users.length, 1);
+	await assert.rejects(run({op:"unlock",id,pin:"432198"}), /enabled/);
+	await run({op:"unlock",id:admin.account.id,pin:setup.pin});
+	await run({op:"enable",id,enabled:true});
+	await run({op:"lock"});
+	for(let i=0;i<5;i++) await assert.rejects(run({op:"unlock",id,pin:"134679"}), /Incorrect/);
+	local = restart();
+	await assert.rejects(run({op:"unlock",id,pin:"432198"}), /minute/);
+	now += 61000;
+	const cashier = await run({op:"unlock",id,pin:"432198"});
+	assert.equal(cashier.settings.warehouse, "North");
+	assert.equal(cashier.companyId, admin.companyId);
+	for(const op of ["add","settings","enable","reset"]) await assert.rejects(run({op,role:"admin"}), /Administrator/);
+	await run({op:"erp"});
+	local = restart();
+	assert.equal((await run({op:"status"})).local, false);
+	await assert.rejects(run({op:"unlock",id,pin:"432198"}),/Select standalone/);
+	await run({op:"local"});
+	const row = await host.load();
+	await assert.rejects(host.save(row.revision-1,row.value),/changed/);
+	assert.ok(!JSON.stringify(row).includes("432198"));
+});
+
+test("mobile host can cancel an in-flight setup and fail closed on storage damage", async () => {
+	let local;
+	local = standalone({load:async()=>null, generate:()=> "user", createPin:async()=>local.lock(),
+		save:()=>assert.fail("must not save after lock")});
+	await assert.rejects(local.run(setup),/locked/);
+	const damaged = standalone({load:async()=>({value:{version:99}})});
+	await assert.rejects(damaged.run(setup), /recovery/);
+});

@@ -7,6 +7,7 @@ import CashSale from "./CashSale.vue";
 import { ref, onMounted, onUnmounted, computed } from "vue";
 import type { TerminalHost, TerminalSummary, Prepared, Locked, TerminalAction } from "./terminalHost";
 
+const emit = defineEmits<{ standalone: [] }>();
 const props = defineProps<{ host: TerminalHost }>();
 const activate = ref(false),
 	releaseConfirmed = ref(false);
@@ -207,6 +208,11 @@ onUnmounted(() => {
 			</form>
 		</template>
 		<template v-else-if="!summary">
+			<div v-if="host.standalone" class="choice">
+				<div><strong>Standalone POS</strong><p>Local company and staff · No server required</p></div>
+				<button type="button" :disabled="!!running" @click="emit('standalone')">Use standalone POS</button>
+			</div>
+			<h2>ERPNext</h2>
 			<form @submit.prevent="run('login')">
 				<label
 					>ERPNext site<input
@@ -342,6 +348,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.choice {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:18px; margin:18px 0; background:#149e8514; border:1px solid #149e8566; border-radius:14px}
+.choice p {margin:4px 0; font-size:14px}
 .terminal .catalog {
 	height: 60dvh;
 	margin-top: 16px;

@@ -44,6 +44,7 @@ export interface SyncSnapshot {
 	errors: { source: string; message: string; at: number }[];
 }
 export interface TerminalHost {
+	standalone?(data: unknown): Promise<{ value?: unknown; error?: string }>;
 	syncStatus?(): Promise<SyncSnapshot>;
 	onSyncChanged?(handler: () => void): () => void;
 	receiptPrinters?(): Promise<string[]>;

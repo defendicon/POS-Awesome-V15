@@ -40,6 +40,7 @@ export async function verifyOffline(signed) {
 		"auth",
 		"transport",
 		"vault",
+		"standalone",
 		"snapshots",
 		"snapshotWorker",
 		"boundary",
@@ -83,6 +84,7 @@ export async function verifyOffline(signed) {
 		"syncStatus",
 		"grant",
 		"handover",
+		"standalone",
 		"prepare",
 	]) {
 		files.set(

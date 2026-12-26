@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld("posPilot", {
 	startup: () => ipcRenderer.invoke("pilot:startup"),
 	storage: (command) => ipcRenderer.invoke("pilot:storage", command),
 	terminal: {
+		standalone: (data) => ipcRenderer.invoke("terminal:standalone", data),
 		request: (action, data) =>
 			ipcRenderer.invoke("terminal:request", action, data),
 		syncStatus: () => ipcRenderer.invoke("terminal:syncStatus"),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from "vue";
+import { defineAsyncComponent, ref, onMounted } from "vue";
 import ItemCard from "../posapp/components/pos/items/ItemCard.vue";
 import type { Startup } from "./runtime";
 
@@ -12,6 +12,23 @@ const props = defineProps<{
 	terminal: TerminalHost;
 	previous?: number;
 }>();
+const StandalonePanel = defineAsyncComponent(() => import("./StandalonePanel.vue"));
+const mode = ref<"loading" | "local" | "erp">(props.terminal.standalone && !props.state.preview ? "loading" : "erp");
+const modeError = ref("");
+async function choose(op: "status" | "local" | "erp") {
+	if (!props.terminal.standalone) return;
+	mode.value = "loading";
+	modeError.value = "";
+	try {
+		const result = await props.terminal.standalone({ op });
+		if (!result.value || result.error) throw Error(result.error || "Missing workspace.");
+		mode.value = (result.value as {local:boolean}).local ? "local" : "erp";
+	} catch {
+		mode.value = "erp";
+		modeError.value = "Standalone data unavailable. Preserve the database and restart. ERPNext remains separate.";
+	}
+}
+onMounted(() => { if (mode.value === "loading") void choose("status"); });
 const saved = ref(props.previous);
 const checking = ref(false);
 const failed = ref(false);
@@ -45,10 +62,14 @@ const currency = (code: string) => code;
 	<v-app>
 		<v-main>
 			<section class="pilot" :data-launches="state.launches">
-				<header><strong>POS Awesome</strong><span>Offline pilot</span></header>
+				<header><strong>POS Awesome</strong><span>{{ mode === "local" ? "Standalone" : "Offline pilot" }}</span></header>
 				<article>
+					<p v-if="modeError" role="alert">{{ modeError }}</p>
+					<p v-if="mode === 'loading'" role="status">Opening workspace…</p>
+					<StandalonePanel v-else-if="mode === 'local'" :host="terminal" @erp="choose('erp')" />
+					<template v-else>
 					<h1>{{ item ? "Item preview" : "Terminal setup" }}</h1>
-					<TerminalPanel v-if="!item" :host="terminal" />
+					<TerminalPanel v-if="!item" :host="terminal" @standalone="choose('local')" />
 					<v-btn class="my-4" variant="tonal" :loading="checking" @click="checkStorage"
 						>Check storage</v-btn
 					>
@@ -81,6 +102,7 @@ const currency = (code: string) => code;
 							/>
 							<v-btn disabled>Submit sale</v-btn>
 						</fieldset>
+					</template>
 					</template>
 				</article>
 				<footer>
