@@ -298,6 +298,7 @@ export function erpLink(connect) {
 			["Sale", "Return", "Purchases", "Expenses"].includes(r.kind),
 		);
 		const issues = [];
+		let ledger = records.length > 0;
 		for (let i = 0; i < records.length; i += 50) {
 			check();
 			const rows = records.slice(i, i + 50);
@@ -316,6 +317,7 @@ export function erpLink(connect) {
 					reply.results.length === rows.length,
 				"Incomplete reconciliation.",
 			);
+			ledger = ledger && reply.ledger_version === 1;
 			for (const [j, r] of reply.results.entries()) {
 				ensure(
 					r.reference === rows[j].reference && r.kind === rows[j].kind && r.status,
@@ -325,6 +327,7 @@ export function erpLink(connect) {
 			}
 		}
 		return {
+			ledger,
 			checked: records.length,
 			matched: records.length - issues.length,
 			issues,

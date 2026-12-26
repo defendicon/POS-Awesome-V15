@@ -149,3 +149,7 @@ Billing indexes prices by item and UOM for the selected customer and scans exact
 When ERPNext receives a retry for an already submitted invoice or expense, it checks the linked voucher and original supplier payment before acknowledging it. A later settlement may change outstanding. Review that difference in Reconcile accounting. For a missing, cancelled or inconsistent payment, inspect the original ERPNext voucher and allocation before retrying. The worker never creates a replacement for that linked payment. Locally acknowledged records are reviewed on demand, not polled on every heartbeat.
 
 Opening the ERPNext panel with background sync enabled restores the saved posting and pull choices. Confirm those choices before syncing. Test a dropped response and a later supplier settlement on a staging company before rollout.
+
+### Voucher reconciliation
+
+Reconcile accounting reads active GL entries for linked submitted standalone sales, returns, purchases, supplier payments and expenses. It checks company, voucher, date, debit/credit balance, sales income, tenders and tax, payable party, payment and journal accounts. It requires GL Entry read permission. A legacy server reports document checks only. No repair, repost or cancellation occurs. Results cover the local book, not unrelated company vouchers or a company trial balance.

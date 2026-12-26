@@ -227,5 +227,41 @@ class MirrorTest(unittest.TestCase):
         doc.outstanding_amount = 0
         self.assertEqual(check("Purchases", data, doc, payment), "Outstanding changed")
 
+    def test_active_gl_and_supplier_party(self):
+        doc = SimpleNamespace(doctype="Payment Entry", name="PE1", company="A", posting_date="2026-01-01",
+            paid_from="Bank", paid_to="Payable", base_paid_amount=10, base_received_amount=10,
+            party_type="Supplier", party="S")
+        rows = []
+        def fetch(doctype, filters, **kwargs):
+            self.assertEqual(doctype, "GL Entry")
+            self.assertEqual(filters, dict(company="A", voucher_type="Payment Entry", voucher_no="PE1", is_cancelled=0))
+            return rows
+        self.api.frappe.get_list = fetch
+        check = self.api.ledger_difference
+        self.assertIn("Missing", check(doc))
+        rows.append(SimpleNamespace(account="Bank", posting_date=doc.posting_date, debit=0, credit=10,
+                                    party=None, party_type=None))
+        self.assertEqual(check(doc), "Unbalanced GL")
+        rows.append(SimpleNamespace(account="Payable", posting_date=doc.posting_date, debit=10, credit=0,
+                                    party="S", party_type="Supplier"))
+        self.assertEqual(check(doc), "Matched")
+        rows[1].party = "Other"
+        self.assertIn("party differs", check(doc))
+        rows[0].posting_date = "2025-01-01"
+        self.assertIn("date differs", check(doc))
+
+    def test_return_gl_sign_and_account(self):
+        doc = SimpleNamespace(doctype="Sales Invoice", name="R", company="A", posting_date="2026-01-01",
+            debit_to="Debtors", customer="C", base_grand_total=-10, base_paid_amount=-10,
+            payments=[SimpleNamespace(account="Cash", base_amount=-10)],
+            items=[SimpleNamespace(income_account="Income", base_net_amount=-9)],
+            taxes=[SimpleNamespace(account_head="Tax", base_tax_amount_after_discount_amount=-1)])
+        rows = [SimpleNamespace(account=k, debit=d, credit=c, party_type=None, party=None,
+            posting_date=doc.posting_date) for k,d,c in [("Cash",0,10),("Income",9,0),("Tax",1,0)]]
+        self.api.frappe.get_list = lambda *args, **kwargs: rows
+        self.assertEqual(self.api.ledger_difference(doc), "Matched")
+        rows[0].account = "Bank"
+        self.assertIn("Cash", self.api.ledger_difference(doc))
+
 if __name__ == "__main__":
     unittest.main()

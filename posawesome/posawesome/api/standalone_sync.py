@@ -535,14 +535,77 @@ def changes(source, target, cursor=None, stock=False):
             "cursor": {"time": page[-1].stamp, "key": page[-1].sort_key} if page else cursor}
 
 
-def linked_difference(row, kind, data, doc, target):
+def ledger_difference(doc):
+    """Compare active company-currency GL postings, retaining party and account boundaries."""
+    from collections import defaultdict
+    from decimal import Decimal
+
+    def amount(value):
+        return Decimal(str(value or 0))
+
+    rows = frappe.get_list("GL Entry", filters=dict(company=doc.company, voucher_type=doc.doctype,
+        voucher_no=doc.name, is_cancelled=0), fields=["account", "party_type", "party", "posting_date",
+        "debit", "credit"], limit_page_length=0)
+    if not rows:
+        return "Missing active GL entries"
+    actual, expected = defaultdict(Decimal), defaultdict(Decimal)
+    debit = credit = Decimal(0)
+    for line in rows:
+        if str(line.posting_date) != str(doc.posting_date):
+            return "GL posting date differs"
+        debit += amount(line.debit)
+        credit += amount(line.credit)
+        actual[line.account, line.party_type or "", line.party or ""] += amount(line.debit) - amount(line.credit)
+    if debit != credit:
+        return "Unbalanced GL"
+    if not debit:
+        return "Empty GL"
+
+    def add(account, value, role="", party=""):
+        expected[account, role or "", party or ""] += amount(value)
+
+    if doc.doctype == "Journal Entry":
+        for line in doc.accounts:
+            add(line.account, amount(line.debit) - amount(line.credit), line.party_type, line.party)
+    elif doc.doctype == "Payment Entry":
+        add(doc.paid_from, -amount(doc.base_paid_amount))
+        add(doc.paid_to, doc.base_received_amount, doc.party_type, doc.party)
+    elif doc.doctype == "Sales Invoice":
+        add(doc.debit_to, amount(doc.base_grand_total) - amount(doc.base_paid_amount), "Customer", doc.customer)
+        for line in doc.payments:
+            add(line.account, line.base_amount)
+        for line in doc.items:
+            add(line.income_account, -amount(line.base_net_amount))
+        for tax in doc.taxes:
+            add(tax.account_head, -amount(tax.base_tax_amount_after_discount_amount))
+    elif doc.doctype == "Purchase Invoice":
+        add(doc.credit_to, -amount(doc.base_grand_total), "Supplier", doc.supplier)
+        if debit != abs(amount(doc.base_grand_total)):
+            return "Purchase GL amount differs"
+    for key, value in expected.items():
+        if actual.get(key, 0) != value:
+            return "GL account or party differs · " + str(key[0])
+    if doc.doctype in ("Payment Entry", "Journal Entry"):
+        if any(value != expected.get(key, 0) for key, value in actual.items()):
+            return "Unexpected GL account"
+    return "Matched"
+
+
+def linked_difference(row, kind, data, doc, target, audit=False):
     if doc.company != target["company"] or getattr(doc, "currency", None) not in (None, target["currency"]):
         return "Company or currency differs"
     payment = None
     if getattr(row, "payment_entry", None):
         payment = frappe.get_doc("Payment Entry", row.payment_entry)
         payment.check_permission("read")
-    return accounting_difference(kind, data, doc, payment)
+    status = accounting_difference(kind, data, doc, payment)
+    if audit and status in ("Matched", "Outstanding changed"):
+        for voucher in (doc, payment):
+            if voucher:
+                result = ledger_difference(voucher)
+                if result != "Matched":
+                    return f"{voucher.name} · {result}"
+    return status
 
 
 def accounting_difference(kind, data, doc, payment=None):
@@ -607,9 +670,9 @@ def reconcile(source, target, rows):
                 try:
                     doc = frappe.get_doc(TARGETS[kind], row.linked_name)
                     doc.check_permission("read")
-                    status = linked_difference(row, kind, data, doc, target)
+                    status = linked_difference(row, kind, data, doc, target, audit=True)
                 except frappe.DoesNotExistError:
                     status = "Missing linked document"
         results.append(dict(reference=data["reference"], kind=kind, status=status,
                             document=row.linked_name if row else None))
-    return dict(source=source, results=results)
+    return dict(source=source, results=results, ledger_version=1)

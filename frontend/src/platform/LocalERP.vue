@@ -72,7 +72,7 @@ async function run(op: string) {
 				background.value = !!data.background?.enabled;
 				if (background.value) {
 					automatic.value = data.saved?.automatic === true;
-					pull.value = data.saved?.pull ?? (data.saved?.pulled != null);
+					pull.value = data.saved?.pull ?? data.saved?.pulled != null;
 				}
 			}
 
@@ -116,9 +116,7 @@ onUnmounted(() => clearInterval(timer));
 		<div v-if="worker?.enabled">
 			<p>
 				Background sync · {{ worker.state }}
-				<span v-if="worker.lastSuccess">
-					· {{ new Date(worker.lastSuccess).toLocaleString() }}</span
-				>
+				<span v-if="worker.lastSuccess"> · {{ new Date(worker.lastSuccess).toLocaleString() }}</span>
 			</p>
 			<p v-if="worker.state === 'expired'">Session expired. Sign in again and run sync.</p>
 			<p v-if="worker.state === 'review'">Check the saved mapping and pending ERPNext records.</p>
@@ -130,14 +128,14 @@ onUnmounted(() => clearInterval(timer));
 		<details v-if="worker?.history?.length">
 			<summary>Background sync history</summary>
 			<p v-for="(row, i) in worker.history" :key="i">
-				{{ new Date(row.checked).toLocaleString() }} · {{ row.state }} ·
-				{{ row.uploaded }} uploaded · {{ row.downloaded }} downloaded
+				{{ new Date(row.checked).toLocaleString() }} · {{ row.state }} · {{ row.uploaded }} uploaded ·
+				{{ row.downloaded }} downloaded
 			</p>
 		</details>
 		<p>Records go to POS Standalone Record. Leave posting off for staging only.</p>
 		<p v-if="saved">
-			{{ saved.complete ? "Last upload" : "Incomplete" }} · {{ saved.accepted }} /
-			{{ saved.total }} · {{ saved.target.company }}
+			{{ saved.complete ? "Last upload" : "Incomplete" }} · {{ saved.accepted }} / {{ saved.total }} ·
+			{{ saved.target.company }}
 			<span v-if="saved.at"
 				>{{ new Date(saved.at).toLocaleString() }} · {{ saved.counts.created }} new ·
 				{{ saved.counts.updated }} updated · {{ saved.counts.unchanged }} unchanged</span
@@ -169,6 +167,14 @@ onUnmounted(() => clearInterval(timer));
 				<p>
 					{{ new Date(audit.at).toLocaleString() }} · {{ audit.matched }} /
 					{{ audit.checked }} local documents matched
+					<span v-if="audit.checked">
+						·
+						{{
+							audit.ledger
+								? "Voucher and GL checks"
+								: "Documents only · update ERPNext server app for GL checks"
+						}}
+					</span>
 				</p>
 				<p v-for="(issue, i) in audit.issues" :key="i">
 					{{ issue.kind }} · {{ issue.supplier }} {{ issue.reference }} · {{ issue.document }} ·
@@ -208,21 +214,21 @@ onUnmounted(() => clearInterval(timer));
 			</p>
 			<label
 				><input type="checkbox" v-model="pull" /> Apply ERPNext changes to linked names, disabled
-				status and standard prices. With submission enabled, use ERPNext warehouse quantities
-				after posting.</label
+				status and standard prices. With submission enabled, use ERPNext warehouse quantities after
+				posting.</label
 			>
 			<label
-				><input type="checkbox" v-model="repeat" :disabled="background" /> Repeat every minute
-				while this panel is open after a successful sync</label
+				><input type="checkbox" v-model="repeat" :disabled="background" /> Repeat every minute while
+				this panel is open after a successful sync</label
 			>
 			<label
-				><input type="checkbox" v-model="background" @change="repeat = false" /> Keep syncing in
-				the Windows tray after locking or closing the window</label
+				><input type="checkbox" v-model="background" @change="repeat = false" /> Keep syncing in the
+				Windows tray after locking or closing the window</label
 			>
 			<p v-if="background">
-				After a successful sync, Windows saves this ERPNext session and keeps applying the
-				selected upload, posting and download options until you stop it or the login expires. Exit
-				POS stops work until restart.
+				After a successful sync, Windows saves this ERPNext session and keeps applying the selected
+				upload, posting and download options until you stop it or the login expires. Exit POS stops
+				work until restart.
 			</p>
 			<button>{{ automatic ? "Sync and submit" : "Sync standalone records" }}</button>
 		</form>

@@ -665,6 +665,7 @@ test("accounting reconciliation is read-only and reports mismatches across pages
  }}));
  await link.inspect({site:state.erp.site,profile:"Shop"},state,()=>{});
  const report=await link.audit(state,{entries:Array.from({length:51},(_,i)=>({kind:"Sale",reference:String(i)}))},()=>{});
+ assert.equal(report.ledger,false);
  assert.equal(report.matched,50);
  assert.equal(report.issues[0].reference,"50");
 });
