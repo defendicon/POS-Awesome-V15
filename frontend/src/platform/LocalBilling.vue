@@ -24,15 +24,19 @@ const sale = ref(blank()),
 const catalog = computed(() =>
 	catalogue(book.value.entries, props.settings, sale.value.customer, book.value.balances),
 );
-const matches = computed(() =>
-	catalog.value.options
-		.filter((r) =>
-			[r.item, r.name, r.barcode].some((x) =>
-				x?.toLowerCase().includes(search.value.trim().toLowerCase()),
-			),
+const matches = computed(() => {
+	const query = search.value.trim().toLowerCase();
+	const hits: typeof catalog.value.options = [];
+	for (const row of catalog.value.options) {
+		if (
+			!query ||
+			[row.item, row.name, row.barcode].some((value) => value?.toLowerCase().includes(query))
 		)
-		.slice(0, 30),
-);
+			hits.push(row);
+		if (hits.length === 30) break;
+	}
+	return hits;
+});
 const totals = computed(() => {
 	try {
 		return { value: quote(catalog.value, props.settings, sale.value) };
@@ -46,7 +50,7 @@ function add(r: { item: string; unit: string }) {
 	search.value = "";
 }
 function scan() {
-	const exact = catalog.value.options.find((r) => r.barcode && r.barcode === search.value.trim());
+	const exact = catalog.value.byBarcode.get(search.value.trim());
 	if (exact) add(exact);
 	else if (matches.value.length === 1) add(matches.value[0]!);
 }
@@ -180,7 +184,9 @@ onMounted(() => load());
 				>Customer<select v-model="sale.customer" :disabled="!!sale.lines.length">
 					<option value="">{{ settings.customer }}</option>
 					<option
-						v-for="c in book.entries.filter((r: any) => r.kind === 'Customers' && !r.erpDisabled)"
+						v-for="c in book.entries.filter(
+							(r: any) => r.kind === 'Customers' && !r.erpDisabled,
+						)"
 						:key="c.code"
 						:value="c.code"
 					>

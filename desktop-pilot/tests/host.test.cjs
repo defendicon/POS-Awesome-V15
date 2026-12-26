@@ -668,3 +668,13 @@ test("accounting reconciliation is read-only and reports mismatches across pages
  assert.equal(report.matched,50);
  assert.equal(report.issues[0].reference,"50");
 });
+
+test("indexed standalone prices preserve quote totals and barcode UOM",()=>{
+ const {catalogue,quote}=require("../../frontend/src/offline/terminal/billing.mjs");
+ const cfg={priceList:"Retail",precision:2};
+ const cat=catalogue([{kind:"Items",code:"A",unit:"Each",barcode:"001",name:"Tea"},
+ {kind:"Prices",item:"A",unit:"Each",rate:"5",list:"Retail"}],cfg,"",[]);
+ const input={lines:[{item:"a",unit:"Each",quantity:"2"}],tax:"1",discount:"0",bank:"0",cash:""};
+ assert.equal(cat.byBarcode.get("001").unit,"Each");
+ assert.deepEqual(quote(cat,cfg,input),quote({...cat,byUnit:null},cfg,input));
+});

@@ -125,6 +125,8 @@ export function erpBackground({
 			);
 			check();
 			if (
+				erp.uploadRevision !== local.erp.uploadRevision ||
+				erp.staff !== local.erp.staff ||
 				!erp.complete ||
 				local.erp.total ||
 				local.erp.pulled ||

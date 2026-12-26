@@ -106,20 +106,37 @@ export function erpLink(connect) {
 				mapping.customer,
 			"Check payment and customer mappings.",
 		);
-		const all = recordsForERP(book, state.users);
 		const previous = state.erp;
-		const keys = await Promise.all(
-			all.map(async (row) => {
-				const bytes = await globalThis.crypto.subtle.digest(
-					"SHA-256",
-					new TextEncoder().encode(JSON.stringify(row)),
-				);
-				return Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, "0")).join("");
-			}),
-		);
+		const staff = JSON.stringify(recordsForERP({ entries: [] }, state.users));
+		const idle =
+			silent &&
+			previous?.complete &&
+			Array.isArray(previous.uploaded) &&
+			Number.isSafeInteger(book.revision) &&
+			previous.uploadRevision === book.revision &&
+			previous.staff === staff &&
+			previous.automatic === (data.automatic === true);
+		const all = idle ? [] : recordsForERP(book, state.users);
+		const keys = idle ? previous.uploaded : [];
+		const encoder = new TextEncoder();
+		for (let i = 0; i < all.length; i += 128) {
+			check();
+			const hashes = await Promise.all(
+				all.slice(i, i + 128).map(async (row) => {
+					const bytes = await globalThis.crypto.subtle.digest(
+						"SHA-256",
+						encoder.encode(JSON.stringify(row)),
+					);
+					return Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, "0")).join(
+						"",
+					);
+				}),
+			);
+			keys.push(...hashes);
+		}
 		check();
-		const known = new Set(previous?.uploaded || []);
-		const rows = all.filter((r, i) => !known.has(keys[i]));
+		const known = idle ? null : new Set(previous?.uploaded || []);
+		const rows = idle ? [] : all.filter((r, i) => !known.has(keys[i]));
 		const posted = { ...previous?.posted };
 		const automatic = data.automatic === true;
 		if (previous?.posted && Object.keys(posted).length)
@@ -175,6 +192,8 @@ export function erpLink(connect) {
 			state.erp.accepted += batch.length;
 		}
 		state.erp.uploaded = keys;
+		state.erp.staff = staff;
+		state.erp.uploadRevision = book.revision;
 		if (automatic) {
 			await persist();
 			for (const [i, record] of all.entries()) {
@@ -246,7 +265,7 @@ export function erpLink(connect) {
 				cursor = page.cursor;
 				if (!page.more) break;
 			}
-			const result = mergeRemote(book, cfg, changes, automatic);
+			const result = changes.length ? mergeRemote(book, cfg, changes, automatic) : { changed: 0 };
 			if (result.changed) {
 				check();
 				await writeBook(result.book, check);

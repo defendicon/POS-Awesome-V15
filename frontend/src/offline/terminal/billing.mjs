@@ -46,7 +46,20 @@ export function catalogue(entries, cfg, customer, stock = inventory(entries).Inv
 				rate,
 			});
 	}
-	return { options, list, customer: client?.name || cfg.customer, customerCode: client?.code || "" };
+	const byUnit = new Map(),
+		byBarcode = new Map();
+	for (const option of options) {
+		byUnit.set(key(option.item, option.unit), option);
+		if (option.barcode && !byBarcode.has(option.barcode)) byBarcode.set(option.barcode, option);
+	}
+	return {
+		options,
+		byUnit,
+		byBarcode,
+		list,
+		customer: client?.name || cfg.customer,
+		customerCode: client?.code || "",
+	};
 }
 export function quote(catalog, cfg, input) {
 	const p = cfg.precision,
@@ -55,7 +68,7 @@ export function quote(catalog, cfg, input) {
 		Array.isArray(input.lines) && input.lines.length && input.lines.length <= 500,
 		"Add 1–500 items.",
 	);
-	const prices = new Map(catalog.options.map((r) => [key(r.item, r.unit), r]));
+	const prices = catalog.byUnit ?? new Map(catalog.options.map((r) => [key(r.item, r.unit), r]));
 	let gross = 0;
 	const lines = input.lines.map((row) => {
 		const option = prices.get(key(row.item, row.unit));
