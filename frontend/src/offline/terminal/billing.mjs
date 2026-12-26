@@ -255,3 +255,86 @@ export function receiptText(r) {
 		.filter(Boolean)
 		.join("\n");
 }
+
+// Work in minor units and use the payment method stored on each document.
+export function summary(entries, precision, from = "", to = "") {
+	const scale = 10 ** precision;
+	const units = (n) => BigInt(Math.round(Number(n) * scale));
+	const money = (n) => {
+		check(Number.isSafeInteger(Number(n)), "Report exceeds safe precision. Narrow the date range.");
+		return Number(n) / scale;
+	};
+	const payments = new Map();
+	function move(method, amount) {
+		if (amount) payments.set(method, (payments.get(method) || 0n) + amount);
+	}
+	let sales = 0n,
+		returns = 0n,
+		tax = 0n,
+		discount = 0n,
+		purchases = 0n,
+		paid = 0n,
+		expenses = 0n;
+	const rows = [];
+	for (const r of entries) {
+		if (!r.date || r.date < from || (to && r.date > to)) continue;
+		if (r.kind === "Sale" || r.kind === "Return") {
+			const sign = r.kind === "Sale" ? 1n : -1n;
+			const amount = units(r.total);
+			if (sign === 1n) sales += amount;
+			else returns += amount;
+			tax += sign * units(r.tax);
+			discount += sign * units(r.discount);
+			move(r.cashMethod, sign * units(r.due));
+			move(r.bankMethod, sign * units(r.bank));
+			rows.push({
+				date: r.date,
+				reference: r.reference,
+				type: r.kind,
+				party: r.customer,
+				operator: r.cashier,
+				amount: money(amount * sign),
+			});
+		} else if (r.kind === "Purchases" && r.outstanding != null) {
+			const total = units(r.invoiceTotal ?? r.total);
+			purchases += total;
+			paid += units(r.paid);
+			move(r.method, -units(r.paid));
+			rows.push({
+				date: r.date,
+				reference: r.reference,
+				type: "Purchase",
+				party: r.supplier,
+				operator: r.by,
+				amount: -money(total),
+			});
+		} else if (r.kind === "Expenses") {
+			expenses += units(r.amount);
+			move(r.method, -units(r.amount));
+			rows.push({
+				date: r.date,
+				reference: r.reference,
+				type: "Expense",
+				party: r.account,
+				operator: r.by,
+				amount: -money(units(r.amount)),
+			});
+		}
+	}
+	return {
+		totals: {
+			Sales: money(sales),
+			Refunds: money(returns),
+			"Net sales incl. tax": money(sales - returns),
+			"Net discount": money(discount),
+			"Net tax": money(tax),
+			Purchases: money(purchases),
+			"Purchase payments": money(paid),
+			"Unpaid at purchase": money(purchases - paid),
+			Expenses: money(expenses),
+			"Net payments": money(sales - returns - paid - expenses),
+		},
+		methods: Array.from(payments, ([method, value]) => ({ method, amount: money(value) })),
+		rows: rows.reverse(),
+	};
+}

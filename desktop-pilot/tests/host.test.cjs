@@ -390,3 +390,19 @@ test("partial returns reconcile original fractional tax, tender, discount and st
  }
  assert.equal(inventory(book.entries).Inventory[0].quantity,6);
 });
+
+test("reports reconcile payments with split refunds, expenses and multi-line supplier invoices",()=>{
+ const {summary}=require("../../frontend/src/offline/terminal/billing.mjs");
+ const date="2026-03-01",sale={kind:"Sale",date,total:50,due:30,bank:20,cash:100,change:70,cashMethod:"Cash",bankMethod:"Card",tax:5,discount:2};
+ const data=[sale,{...sale,kind:"Return",total:25,due:15,bank:10,tax:2.5,discount:1},
+ {date,kind:"Purchases",total:6,invoiceTotal:10,paid:"7",outstanding:3,method:"Cash"},
+ {date,kind:"Purchases",total:4,paid:"",method:"Cash"},
+ {date,kind:"Expenses",amount:"1.2",method:"Card"},
+ {date:"2026-03-02",kind:"Expenses",amount:"1",method:"Card"}];
+ const report=summary(data,2,date,date);
+ assert.equal(report.totals["Net payments"],16.8);
+ assert.equal(report.totals["Net tax"],2.5);
+ assert.equal(report.totals.Purchases,10);
+ assert.equal(report.rows.length,4);
+ assert.deepEqual(report.methods,[{method:"Cash",amount:8},{method:"Card",amount:8.8}]);
+});

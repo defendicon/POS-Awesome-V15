@@ -61,3 +61,7 @@ Use **Receipts** for reprints. Cashiers see their own receipts and admins see al
 Open Billing → Receipts and select an original sale. Under **Return items**, enter quantities in the sold units and a reason. Review the refund before confirming. Confirmation adds stock back and creates a separate refund receipt. The original sale stays in history. Only administrators can confirm returns.
 
 Refunds use saved amounts and base quantities. Cumulative rounding reconciles discounts, tax and split tender when the last units are returned. A refund records the original payment split locally. The operator must separately hand back cash or process external refunds. Only use this for stock suitable for return to inventory.
+
+## Reports in 0.40.0
+
+Administrators can open Records → Reports. Both dates are inclusive. Leave both empty for all dates. Refunds reduce sales, tax, discount and tender on the refund date. Purchase totals include unpaid amounts. Payment movements deduct only purchase payments and expenses. Net payments exclude change handed back. These figures describe activity, not profit or a live bank balance.

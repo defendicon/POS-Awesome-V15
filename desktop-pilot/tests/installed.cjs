@@ -242,6 +242,9 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await page.locator("pre").filter({hasText:"TOTAL 20"}).waitFor();
                 await click("New sale");
                 await page.getByRole("button",{name:/Stock 14.5/}).waitFor();
+                await click(/records/i);
+                await page.getByLabel("Record type").selectOption({label:"Reports"});
+                await page.getByText("Net payments").getByText("-40.00",{exact:true}).waitFor();
 				await click("Lock workspace");
 				await click("Switch to ERPNext");
 				await page.getByLabel("ERPNext site").waitFor();

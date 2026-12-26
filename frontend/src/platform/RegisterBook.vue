@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
+import LocalReports from "./LocalReports.vue";
 import { columns, inventory } from "../offline/terminal/records.mjs";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
 type Row = Record<string, string>;
 const views = {
 	...columns,
+	Reports: "",
 	Inventory: "item name unit barcode quantity",
 	Ledger: "date item unit type reference supplier change balance reason by",
 };
@@ -169,7 +171,12 @@ onMounted(() => act(() => request()));
 				{{ kind === "Ledger" ? "Running balance per item, newest first" : "Current quantities" }}
 			</p>
 			<p role="status">{{ busy ? "Working…" : message }}</p>
-			<template v-if="revision >= 0">
+			<LocalReports
+				v-if="revision >= 0 && kind === 'Reports'"
+				:entries="entries"
+				:precision="settings.precision"
+			/>
+			<template v-else-if="revision >= 0">
 				<template v-if="pending.length">
 					<strong>{{ pending.length }} validated · first five rows</strong>
 					<p v-for="(row, i) in pending.slice(0, 5)" :key="i">
