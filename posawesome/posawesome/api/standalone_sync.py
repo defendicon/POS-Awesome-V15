@@ -535,6 +535,38 @@ def changes(source, target, cursor=None, stock=False):
             "cursor": {"time": page[-1].stamp, "key": page[-1].sort_key} if page else cursor}
 
 
+def invoice_stock_difference(doc, data, target, source):
+    from collections import defaultdict
+    from decimal import Decimal
+    expected, actual = defaultdict(Decimal), defaultdict(Decimal)
+    sign = -1 if data["kind"] == "Sale" else 1
+    links = {}
+    for line in data["lines"]:
+        code = line["item"]
+        if code not in links:
+            item = linked_item(source, target, code)
+            if not item:
+                return "Missing item mapping"
+            links[code] = item if frappe.get_cached_value("Item", item, "is_stock_item") else None
+        if links[code]:
+            expected[links[code]] += sign * Decimal(str(line["received"]))
+    rows = frappe.get_list("Stock Ledger Entry", filters=dict(company=doc.company, voucher_type=doc.doctype,
+        voucher_no=doc.name, is_cancelled=0), fields=["item_code", "warehouse", "posting_date", "actual_qty"],
+        limit_page_length=0)
+    for row in rows:
+        if row.warehouse != target["warehouse"] or str(row.posting_date) != data["date"]:
+            return "Invoice stock warehouse or date differs"
+        actual[row.item_code] += Decimal(str(row.actual_qty))
+    if expected != actual:
+        return "Invoice stock item or quantity differs"
+    return "Matched"
+
+
+def linked_item(source, target, code):
+    return frappe.db.get_value(DOCTYPE, {"source_key": identity(source, "Items", {"code": code}),
+        "company": target["company"], "pos_profile": target["profile"]}, "linked_name")
+
+
 def stock_difference(doc, data, target, item):
     from decimal import Decimal
     if doc.docstatus != 1:
@@ -698,12 +730,14 @@ def reconcile(source, target, rows):
                     doc = frappe.get_doc(TARGETS[kind], row.linked_name)
                     doc.check_permission("read")
                     if kind in ("Opening", "Adjustments"):
-                        item = frappe.db.get_value(DOCTYPE, {"source_key": identity(source, "Items",
-                            {"code": data["item"]}), "company": target["company"],
-                            "pos_profile": target["profile"]}, "linked_name")
+                        item = linked_item(source, target, data["item"])
                         status = stock_difference(doc, data, target, item)
                     else:
                         status = linked_difference(row, kind, data, doc, target, audit=True)
+                        if kind != "Expenses" and status in ("Matched", "Outstanding changed"):
+                            stock = invoice_stock_difference(doc, data, target, source)
+                            if stock != "Matched":
+                                status = stock
                 except frappe.DoesNotExistError:
                     status = "Missing linked document"
         results.append(dict(reference=data["reference"], kind=kind, status=status,

@@ -157,3 +157,5 @@ Reconcile accounting reads active GL entries for linked submitted standalone sal
 Stock audit checks linked local openings and adjustments against active Stock Ledger Entries for the mapped item, warehouse, date and signed quantity. For valued movements under perpetual inventory it also compares GL turnover with stock value. ERPNext-origin mirror adjustments are excluded. Older servers show an explicit exclusion.
 
 Windows release verification requires a valid timestamped signature on both binaries with matching signer thumbprints. Set POS_SIGNER_THUMBPRINT in trusted release CI to pin the expected certificate. windows:verify writes a .sha256 sidecar for comparison after transfer. This checksum alone does not authenticate a publisher. Only distribute production packages after windows:release succeeds.
+
+Invoice stock verification aggregates the local base quantities by mapped stock item and compares signed active Stock Ledger Entry totals for sales, returns and purchases. Services are excluded. Changed item mapping, classification or warehouse can require manual review.

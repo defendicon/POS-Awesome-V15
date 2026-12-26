@@ -282,5 +282,23 @@ class MirrorTest(unittest.TestCase):
         row.warehouse = "Other"
         self.assertIn("warehouse", check())
 
+    def test_invoice_stock_aggregates_units_and_excludes_services(self):
+        self.api.linked_item = lambda source, target, code: code
+        self.api.frappe.get_cached_value = lambda dt, item, field: item != "Service"
+        doc = SimpleNamespace(company="A", doctype="Sales Invoice", name="INV")
+        lines = [dict(item="A", received=2), dict(item="A", received=0.5), dict(item="Service", received=1)]
+        data = dict(kind="Sale", date="2026-01-01", lines=lines)
+        row = SimpleNamespace(warehouse="WH", item_code="A", posting_date=data["date"], actual_qty=-2.5)
+        self.api.frappe.get_list = lambda *args, **kwargs: [row]
+        def check():
+            return self.api.invoice_stock_difference(doc, data, dict(warehouse="WH"), self.source)
+        self.assertEqual(check(), "Matched")
+        data["kind"] = "Return"
+        self.assertIn("quantity differs", check())
+        row.actual_qty = 2.5
+        self.assertEqual(check(), "Matched")
+        row.warehouse = "Other"
+        self.assertIn("warehouse", check())
+
 if __name__ == "__main__":
     unittest.main()
