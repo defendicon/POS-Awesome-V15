@@ -176,6 +176,8 @@ onUnmounted(() => clearInterval(timer));
 						}}
 					</span>
 				</p>
+				<p v-if="audit.stockAudit">Includes local opening stock and adjustments.</p>
+				<p v-else>Stock movements excluded. Update the server app for stock checks.</p>
 				<p v-for="(issue, i) in audit.issues" :key="i">
 					{{ issue.kind }} · {{ issue.supplier }} {{ issue.reference }} · {{ issue.document }} ·
 					{{ issue.status }}

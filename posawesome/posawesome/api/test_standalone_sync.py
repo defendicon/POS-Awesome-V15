@@ -263,5 +263,24 @@ class MirrorTest(unittest.TestCase):
         rows[0].account = "Bank"
         self.assertIn("Cash", self.api.ledger_difference(doc))
 
+    def test_outgoing_stock_reconciles_with_gl(self):
+        doc = SimpleNamespace(name="S", company="A", posting_date="2026-01-01", docstatus=1, doctype="Stock Entry")
+        row = SimpleNamespace(item_code="I", warehouse="WH", posting_date=doc.posting_date,
+                               actual_qty=-2, stock_value_difference=-20)
+        data = dict(date=doc.posting_date, received=2, direction="Out")
+        self.api.frappe.get_cached_value = lambda *args: True
+        gl = [SimpleNamespace(account=k, debit=d, credit=c, party_type=None, party=None,
+            posting_date=doc.posting_date) for k,d,c in [("Stock",0,20),("Expense",20,0)]]
+        self.api.frappe.get_list = lambda kind, **kwargs: gl if kind == "GL Entry" else [row]
+        def check():
+            return self.api.stock_difference(doc, data, dict(company="A", warehouse="WH"), "I")
+        self.assertEqual(check(), "Matched")
+        row.stock_value_difference = -18
+        self.assertEqual(check(), "Stock GL value differs")
+        row.actual_qty = 2
+        self.assertEqual(check(), "Stock quantity differs")
+        row.warehouse = "Other"
+        self.assertIn("warehouse", check())
+
 if __name__ == "__main__":
     unittest.main()

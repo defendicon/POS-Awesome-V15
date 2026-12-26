@@ -31,7 +31,7 @@ def profile_info(profile):
 @frappe.whitelist(methods=["GET"])
 def inspect_profile(profile):
     from frappe.sessions import get_csrf_token
-    return dict(target=profile_info(profile), token=get_csrf_token())
+    return dict(target=profile_info(profile), token=get_csrf_token(), stock_audit=True)
 
 
 def encode(value):
@@ -535,7 +535,32 @@ def changes(source, target, cursor=None, stock=False):
             "cursor": {"time": page[-1].stamp, "key": page[-1].sort_key} if page else cursor}
 
 
-def ledger_difference(doc):
+def stock_difference(doc, data, target, item):
+    from decimal import Decimal
+    if doc.docstatus != 1:
+        return "Cancelled" if doc.docstatus == 2 else "Draft"
+    if doc.company != target["company"] or str(doc.posting_date) != data["date"]:
+        return "Stock company or date differs"
+    rows = frappe.get_list("Stock Ledger Entry", filters=dict(company=doc.company, voucher_type=doc.doctype,
+        voucher_no=doc.name, is_cancelled=0), fields=["item_code", "warehouse", "posting_date", "actual_qty",
+        "stock_value_difference"], limit_page_length=0)
+    if not rows:
+        return "Missing stock ledger"
+    if any(r.item_code != item or r.warehouse != target["warehouse"] or str(r.posting_date) != data["date"]
+           for r in rows):
+        return "Stock item, warehouse or date differs"
+    expected = Decimal(str(data["received"])) * (-1 if data.get("direction") == "Out" else 1)
+    if sum(Decimal(str(r.actual_qty)) for r in rows) != expected:
+        return "Stock quantity differs"
+    value = sum(Decimal(str(r.stock_value_difference)) for r in rows)
+    if value * expected < 0:
+        return "Stock value direction differs"
+    if value and frappe.get_cached_value("Company", doc.company, "enable_perpetual_inventory"):
+        return ledger_difference(doc, abs(value))
+    return "Matched"
+
+
+def ledger_difference(doc, stock_value=None):
     """Compare active company-currency GL postings, retaining party and account boundaries."""
     from collections import defaultdict
     from decimal import Decimal
@@ -558,6 +583,8 @@ def ledger_difference(doc):
         actual[line.account, line.party_type or "", line.party or ""] += amount(line.debit) - amount(line.credit)
     if debit != credit:
         return "Unbalanced GL"
+    if stock_value is not None and debit != stock_value:
+        return "Stock GL value differs"
     if not debit:
         return "Empty GL"
 
@@ -656,7 +683,7 @@ def reconcile(source, target, rows):
     results = []
     for data in rows:
         kind = data["kind"]
-        if kind not in ("Sale", "Return", "Purchases", "Expenses"):
+        if kind not in POSTABLE:
             frappe.throw("Invalid document type.")
         key = identity(source, kind, data)
         row = frappe.db.get_value(DOCTYPE, {"source_key": key, "company": target["company"],
@@ -670,7 +697,13 @@ def reconcile(source, target, rows):
                 try:
                     doc = frappe.get_doc(TARGETS[kind], row.linked_name)
                     doc.check_permission("read")
-                    status = linked_difference(row, kind, data, doc, target, audit=True)
+                    if kind in ("Opening", "Adjustments"):
+                        item = frappe.db.get_value(DOCTYPE, {"source_key": identity(source, "Items",
+                            {"code": data["item"]}), "company": target["company"],
+                            "pos_profile": target["profile"]}, "linked_name")
+                        status = stock_difference(doc, data, target, item)
+                    else:
+                        status = linked_difference(row, kind, data, doc, target, audit=True)
                 except frappe.DoesNotExistError:
                     status = "Missing linked document"
         results.append(dict(reference=data["reference"], kind=kind, status=status,

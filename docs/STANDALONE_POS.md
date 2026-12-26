@@ -153,3 +153,5 @@ Opening the ERPNext panel with background sync enabled restores the saved postin
 ### Voucher reconciliation
 
 Reconcile accounting reads active GL entries for linked submitted standalone sales, returns, purchases, supplier payments and expenses. It checks company, voucher, date, debit/credit balance, sales income, tenders and tax, payable party, payment and journal accounts. It requires GL Entry read permission. A legacy server reports document checks only. No repair, repost or cancellation occurs. Results cover the local book, not unrelated company vouchers or a company trial balance.
+
+Stock audit checks linked local openings and adjustments against active Stock Ledger Entries for the mapped item, warehouse, date and signed quantity. For valued movements under perpetual inventory it also compares GL turnover with stock value. ERPNext-origin mirror adjustments are excluded. Older servers show an explicit exclusion.

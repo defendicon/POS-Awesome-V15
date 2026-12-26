@@ -18,9 +18,21 @@ export function recordsForERP(book, users) {
 			output.push(r);
 			continue;
 		}
-		const id = JSON.stringify([r.supplier.toLowerCase(), r.reference.toLowerCase()]);
+		const id = JSON.stringify([
+			r.supplier.toLowerCase(),
+			r.reference.toLowerCase(),
+		]);
 		if (!invoices.has(id)) {
-			const { supplier, reference, date, method, paid, outstanding, by, created } = r;
+			const {
+				supplier,
+				reference,
+				date,
+				method,
+				paid,
+				outstanding,
+				by,
+				created,
+			} = r;
 			const invoice = {
 				kind: r.kind,
 				supplier,
@@ -38,12 +50,14 @@ export function recordsForERP(book, users) {
 			output.push(invoice);
 		}
 		const { item, unit, quantity, rate, total, received } = r;
-		invoices.get(id).lines.push({ item, unit, quantity, rate, total, received });
+		invoices
+			.get(id)
+			.lines.push({ item, unit, quantity, rate, total, received });
 	}
 	return output;
 }
 export function erpLink(connect) {
-	let handle, profile, token;
+	let handle, profile, token, stockAudit;
 	async function disconnect() {
 		const old = handle;
 		handle = profile = token = undefined;
@@ -56,7 +70,9 @@ export function erpLink(connect) {
 		try {
 			session = await connect(data.site);
 			check();
-			const result = await session.call("standaloneProfile", { profile: data.profile });
+			const result = await session.call("standaloneProfile", {
+				profile: data.profile,
+			});
 			check();
 			ensure(
 				result?.token &&
@@ -78,7 +94,12 @@ export function erpLink(connect) {
 			handle = session;
 			profile = result.target;
 			token = result.token;
-			return { site: handle.site, target: profile, previous: state.erp?.mapping };
+			stockAudit = result.stock_audit === true;
+			return {
+				site: handle.site,
+				target: profile,
+				previous: state.erp?.mapping,
+			};
 		} catch (e) {
 			if (session) await session.clear();
 			if (e.message?.startsWith("Standalone:")) throw e;
@@ -87,7 +108,16 @@ export function erpLink(connect) {
 			);
 		}
 	}
-	async function push(data, state, book, version, check, persist, writeBook, silent = false) {
+	async function push(
+		data,
+		state,
+		book,
+		version,
+		check,
+		persist,
+		writeBook,
+		silent = false,
+	) {
 		const session = handle,
 			target = profile,
 			csrf = token;
@@ -102,12 +132,15 @@ export function erpLink(connect) {
 		ensure(
 			target.payments.includes(mapping.cash) &&
 				(!cfg.bank ||
-					(target.payments.includes(mapping.bank) && mapping.bank !== mapping.cash)) &&
+					(target.payments.includes(mapping.bank) &&
+						mapping.bank !== mapping.cash)) &&
 				mapping.customer,
 			"Check payment and customer mappings.",
 		);
 		const previous = state.erp;
-		const staff = JSON.stringify(recordsForERP({ entries: [] }, state.users));
+		const staff = JSON.stringify(
+			recordsForERP({ entries: [] }, state.users),
+		);
 		const idle =
 			silent &&
 			previous?.complete &&
@@ -127,9 +160,9 @@ export function erpLink(connect) {
 						"SHA-256",
 						encoder.encode(JSON.stringify(row)),
 					);
-					return Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, "0")).join(
-						"",
-					);
+					return Array.from(new Uint8Array(bytes), (x) =>
+						x.toString(16).padStart(2, "0"),
+					).join("");
 				}),
 			);
 			keys.push(...hashes);
@@ -161,7 +194,11 @@ export function erpLink(connect) {
 		};
 		await persist();
 		const heartbeat = silent && !rows.length && previous?.complete;
-		for (let i = 0; i < (heartbeat ? 0 : Math.max(1, rows.length)); i += 100) {
+		for (
+			let i = 0;
+			i < (heartbeat ? 0 : Math.max(1, rows.length));
+			i += 100
+		) {
 			check();
 			const batch = rows.slice(i, i + 100);
 			let result;
@@ -184,9 +221,14 @@ export function erpLink(connect) {
 					result.version === version &&
 					result.accepted === batch.length &&
 					Object.keys(counts).every(
-						(k) => Number.isInteger(result.counts?.[k]) && result.counts[k] >= 0,
+						(k) =>
+							Number.isInteger(result.counts?.[k]) &&
+							result.counts[k] >= 0,
 					) &&
-					Object.keys(counts).reduce((n, k) => n + result.counts[k], 0) === batch.length,
+					Object.keys(counts).reduce(
+						(n, k) => n + result.counts[k],
+						0,
+					) === batch.length,
 				"Unexpected acknowledgement. Retry sync.",
 			);
 			for (const k of Object.keys(counts)) counts[k] += result.counts[k];
@@ -199,9 +241,14 @@ export function erpLink(connect) {
 			await persist();
 			for (const [i, record] of all.entries()) {
 				if (
-					!["Sale", "Return", "Purchases", "Opening", "Adjustments", "Expenses"].includes(
-						record.kind,
-					) ||
+					![
+						"Sale",
+						"Return",
+						"Purchases",
+						"Opening",
+						"Adjustments",
+						"Expenses",
+					].includes(record.kind) ||
 					posted[keys[i]]
 				)
 					continue;
@@ -246,7 +293,9 @@ export function erpLink(connect) {
 						csrf,
 					);
 				} catch {
-					throw Error("Standalone: Download failed. Check server version and reconnect.");
+					throw Error(
+						"Standalone: Download failed. Check server version and reconnect.",
+					);
 				}
 				check();
 				ensure(
@@ -259,14 +308,18 @@ export function erpLink(connect) {
 				);
 				ensure(
 					!page.more ||
-						(page.rows.length && JSON.stringify(cursor) !== JSON.stringify(page.cursor)),
+						(page.rows.length &&
+							JSON.stringify(cursor) !==
+								JSON.stringify(page.cursor)),
 					"Sync cursor stalled.",
 				);
 				changes.push(...page.rows);
 				cursor = page.cursor;
 				if (!page.more) break;
 			}
-			const result = changes.length ? mergeRemote(book, cfg, changes, automatic) : { changed: 0 };
+			const result = changes.length
+				? mergeRemote(book, cfg, changes, automatic)
+				: { changed: 0 };
 			if (result.changed) {
 				check();
 				await writeBook(result.book, check);
@@ -276,7 +329,13 @@ export function erpLink(connect) {
 			state.erp.cursors[mode] = cursor;
 			state.erp.pulled = result.changed;
 		}
-		state.erp = { ...state.erp, complete: true, counts, revision: book.revision, at: Date.now() };
+		state.erp = {
+			...state.erp,
+			complete: true,
+			counts,
+			revision: book.revision,
+			at: Date.now(),
+		};
 		await persist();
 		return state.erp;
 	}
@@ -291,11 +350,15 @@ export function erpLink(connect) {
 			target = profile,
 			csrf = token;
 		ensure(
-			session && state.erp?.site === session.site && target.profile === state.erp?.target.profile,
+			session &&
+				state.erp?.site === session.site &&
+				target.profile === state.erp?.target.profile,
 			"Connect to the mapped profile first.",
 		);
-		const records = recordsForERP(book, []).filter((r) =>
-			["Sale", "Return", "Purchases", "Expenses"].includes(r.kind),
+		const records = recordsForERP(book, []).filter(
+			(r) =>
+				["Sale", "Return", "Purchases", "Expenses"].includes(r.kind) ||
+				(stockAudit && ["Opening", "Adjustments"].includes(r.kind)),
 		);
 		const issues = [];
 		let ledger = records.length > 0;
@@ -304,7 +367,11 @@ export function erpLink(connect) {
 			const rows = records.slice(i, i + 50);
 			let reply;
 			try {
-				reply = await session.call("standaloneAudit", { source: state.id, target, rows }, csrf);
+				reply = await session.call(
+					"standaloneAudit",
+					{ source: state.id, target, rows },
+					csrf,
+				);
 			} catch {
 				throw Error(
 					"Standalone: Reconciliation interrupted. Check the server version and sign in again.",
@@ -320,13 +387,17 @@ export function erpLink(connect) {
 			ledger = ledger && reply.ledger_version === 1;
 			for (const [j, r] of reply.results.entries()) {
 				ensure(
-					r.reference === rows[j].reference && r.kind === rows[j].kind && r.status,
+					r.reference === rows[j].reference &&
+						r.kind === rows[j].kind &&
+						r.status,
 					"Invalid reconciliation result.",
 				);
-				if (r.status !== "Matched") issues.push({ ...r, supplier: rows[j].supplier });
+				if (r.status !== "Matched")
+					issues.push({ ...r, supplier: rows[j].supplier });
 			}
 		}
 		return {
+			stockAudit,
 			ledger,
 			checked: records.length,
 			matched: records.length - issues.length,
