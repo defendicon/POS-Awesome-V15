@@ -397,9 +397,11 @@ def submit_record(row, data, header):
         if doc.docstatus == 1:
             if doc.company != row.company:
                 frappe.throw("Linked company mismatch.")
-            if kind == "Purchases" and row.get("payment_entry") and frappe.db.get_value(
-                    "Payment Entry", row.payment_entry, "docstatus") != 1:
-                frappe.throw("Linked payment cancelled. Reconcile manually.")
+            if invoice or kind == "Expenses":
+                difference = linked_difference(row, kind, data, doc, header["target"])
+                # Later settlements can change outstanding without altering the original posting.
+                if difference not in ("Matched", "Outstanding changed"):
+                    frappe.throw(f"Linked posting requires reconciliation. {difference}")
             return doc.name
         if doc.docstatus == 2 or not invoice:
             frappe.throw("Linked document cancelled or changed. Manual reconciliation required.")
@@ -533,6 +535,16 @@ def changes(source, target, cursor=None, stock=False):
             "cursor": {"time": page[-1].stamp, "key": page[-1].sort_key} if page else cursor}
 
 
+def linked_difference(row, kind, data, doc, target):
+    if doc.company != target["company"] or getattr(doc, "currency", None) not in (None, target["currency"]):
+        return "Company or currency differs"
+    payment = None
+    if getattr(row, "payment_entry", None):
+        payment = frappe.get_doc("Payment Entry", row.payment_entry)
+        payment.check_permission("read")
+    return accounting_difference(kind, data, doc, payment)
+
+
 def accounting_difference(kind, data, doc, payment=None):
     from decimal import Decimal
     def amount(n):
@@ -553,6 +565,8 @@ def accounting_difference(kind, data, doc, payment=None):
         return "Invoice total differs"
     if kind == "Purchases":
         paid = amount(data["paid"])
+        if not paid and payment:
+            return "Unexpected supplier payment"
         if paid and (not payment or payment.docstatus != 1 or payment.company != doc.company
                      or amount(payment.paid_amount) != paid
                      or not any(x.reference_doctype == "Purchase Invoice" and x.reference_name == doc.name
@@ -593,14 +607,7 @@ def reconcile(source, target, rows):
                 try:
                     doc = frappe.get_doc(TARGETS[kind], row.linked_name)
                     doc.check_permission("read")
-                    payment = None
-                    if row.payment_entry:
-                        payment = frappe.get_doc("Payment Entry", row.payment_entry)
-                        payment.check_permission("read")
-                    if doc.company != target["company"] or (doc.get("currency") or target["currency"]) != target["currency"]:
-                        status = "Company or currency differs"
-                    else:
-                        status = accounting_difference(kind, data, doc, payment)
+                    status = linked_difference(row, kind, data, doc, target)
                 except frappe.DoesNotExistError:
                     status = "Missing linked document"
         results.append(dict(reference=data["reference"], kind=kind, status=status,

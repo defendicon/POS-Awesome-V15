@@ -113,7 +113,18 @@ class MirrorTest(unittest.TestCase):
         row = SimpleNamespace(record_kind="Sale", linked_name="INV-1", company="A")
         doc = SimpleNamespace(docstatus=1, company="A", name="INV-1", check_permission=lambda p: None)
         self.api.frappe.get_doc = lambda *args: doc
-        self.assertEqual(self.api.submit_record(row, {}, {}), "INV-1")
+        doc.posting_date, doc.is_return, doc.grand_total = "2026-01-01", 0, 10
+        doc.total_taxes_and_charges, doc.discount_amount, doc.paid_amount = 0, 0, 10
+        header = dict(target=dict(company="A", currency="PKR"))
+        data = dict(date=doc.posting_date, total=10, tax=0, discount=0, due=10, bank=0)
+        self.assertEqual(self.api.submit_record(row, data, header), "INV-1")
+        doc.paid_amount = 9
+        with self.assertRaisesRegex(ValueError, "Payment differs"):
+            self.api.submit_record(row, data, header)
+        row.record_kind = "Purchases"
+        data.update(paid=10, outstanding=0)
+        with self.assertRaisesRegex(ValueError, "Supplier payment differs"):
+            self.api.submit_record(row, data, header)
         doc.docstatus = 2
         with self.assertRaisesRegex(ValueError, "cancelled"):
             self.api.submit_record(row, {}, {})

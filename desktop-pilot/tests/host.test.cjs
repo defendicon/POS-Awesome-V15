@@ -678,3 +678,28 @@ test("indexed standalone prices preserve quote totals and barcode UOM",()=>{
  assert.equal(cat.byBarcode.get("001").unit,"Each");
  assert.deepEqual(quote(cat,cfg,input),quote({...cat,byUnit:null},cfg,input));
 });
+
+test("idle worker still polls remote changes and invalidates uploads on staff and book changes",async()=>{
+ const {erpLink}=require("../../frontend/src/offline/terminal/erpLink.mjs");
+ const target={profile:"Retail",company:"A",currency:"pkr",payments:["Cash","Bank"]};
+ const state={id:"store",users:[],settings:config};
+ let scans=0,polls=0,uploads=0;
+ const book={revision:1,get entries(){scans++;return [{kind:"Items",code:"A",name:String(this.revision)}]}};
+ const link=erpLink(async()=>({site:"https://example.test",clear:async()=>{},call:async(op,a)=>{
+ if(op==="standaloneProfile")return {target,token:"t"};
+ if(op==="standaloneBatch"){
+ uploads+=a.rows.length;
+ return {source:a.source,version:a.version,accepted:a.rows.length,counts:{created:a.rows.length,updated:0,unchanged:0}};
+ }
+ assert.equal(op,"standaloneChanges");polls++;
+ return {source:a.source,rows:[],more:false,cursor:{key:String(polls)}};
+ }}));
+ const data={profile:"Retail",cash:"Cash",bank:"Bank",customer:"Guest",pull:true};
+ await link.inspect(data,state,()=>{});
+ const run=()=>link.push(data,state,book,4,()=>{},async()=>{},async()=>assert.fail(),true);
+ await run();await run();
+ assert.equal(scans,1);assert.equal(polls,2);assert.equal(state.erp.pull,true);
+ state.users.push({id:"manager",enabled:true});await run();
+ book.revision++;await run();
+ assert.equal(scans,3);assert.equal(uploads,3);assert.equal(polls,4);
+});

@@ -68,7 +68,13 @@ async function run(op: string) {
 		}
 		if (op === "erpStatus" || op === "erpRefresh") {
 			worker.value = data.background;
-			if (op === "erpStatus") background.value = !!data.background?.enabled;
+			if (op === "erpStatus") {
+				background.value = !!data.background?.enabled;
+				if (background.value) {
+					automatic.value = data.saved?.automatic === true;
+					pull.value = data.saved?.pull ?? (data.saved?.pulled != null);
+				}
+			}
 
 			saved.value = data.saved;
 			revision.value = data.revision;

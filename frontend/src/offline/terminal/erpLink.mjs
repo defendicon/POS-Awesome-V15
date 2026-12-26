@@ -153,6 +153,7 @@ export function erpLink(connect) {
 			complete: false,
 			total: rows.length,
 			automatic,
+			pull: data.pull === true,
 			posted,
 			uploaded: previous?.uploaded || [],
 			cursors: { ...previous?.cursors },

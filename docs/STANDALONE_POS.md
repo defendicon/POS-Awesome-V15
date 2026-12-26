@@ -143,3 +143,9 @@ The tray checks the Windows network indication every five seconds and wakes both
 Sign in to the linked profile and choose **Reconcile accounting**. The read-only comparison uses the saved local documents and checks their ERPNext copies and linked vouchers in groups of 50. It reports missing, draft, cancelled or changed documents and compares invoice totals, discount, tax, payments, supplier allocations, outstanding and expense account amounts. Later supplier payments may explain a changed outstanding. Review differences before taking action. This is a document comparison, not a complete general ledger audit or a scan for unrelated ERPNext transactions.
 
 Billing indexes prices by item and UOM for the selected customer and scans exact barcodes before partial results. Background sync reuses completed upload hashes only for unchanged book revisions, staff and posting mode. Remote polling continues. Changed books are hashed in batches of 128.
+
+### Linked posting recovery (0.51)
+
+When ERPNext receives a retry for an already submitted invoice or expense, it checks the linked voucher and original supplier payment before acknowledging it. A later settlement may change outstanding. Review that difference in Reconcile accounting. For a missing, cancelled or inconsistent payment, inspect the original ERPNext voucher and allocation before retrying. The worker never creates a replacement for that linked payment. Locally acknowledged records are reviewed on demand, not polled on every heartbeat.
+
+Opening the ERPNext panel with background sync enabled restores the saved posting and pull choices. Confirm those choices before syncing. Test a dropped response and a later supplier settlement on a staging company before rollout.
