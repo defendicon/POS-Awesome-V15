@@ -13,7 +13,8 @@
   "scripts": {
     "build:local": "npm --prefix frontend run build:local",
     "windows:verify": "node scripts/electron_smoke_check.mjs --offline",
-    "windows:release": "npm run build:local && npm --prefix desktop-pilot run signed && node scripts/electron_smoke_check.mjs --offline --signed && npm run test:sqlite-packaged",
+    "windows:preflight": "python posawesome/posawesome/api/test_standalone_sync.py && npm --prefix frontend run test:unit -- tests/mobileHostContract.spec.ts tests/platformBoundary.spec.ts tests/terminalFeatures.spec.ts tests/posParity.spec.ts tests/localBoot.spec.ts tests/terminalHandover.spec.ts",
+    "windows:release": "npm run windows:preflight && npm run build:local && npm --prefix desktop-pilot run signed && node scripts/electron_smoke_check.mjs --offline --signed && npm run test:sqlite-packaged",
     "build:pilot": "npm run build:local && npm --prefix desktop-pilot run build",
     "test:local-boot": "npm --prefix frontend run test:unit -- tests/localBoot.spec.ts tests/posParity.spec.ts tests/platformBoundary.spec.ts",
     "test:installed-pos": "node scripts/test-installed-pos.mjs",
