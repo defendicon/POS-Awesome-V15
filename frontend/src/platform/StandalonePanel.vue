@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import LocalDrawer from "./LocalDrawer.vue";
 import LocalBilling from "./LocalBilling.vue";
 import RegisterBook from "./RegisterBook.vue";
 import type { TerminalHost } from "./terminalHost";
@@ -38,7 +39,7 @@ const selected = ref(""),
 const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
-const page = ref<"overview" | "billing" | "records" | "staff" | "settings">("overview");
+const page = ref<"overview" | "billing" | "shift" | "records" | "staff" | "settings">("overview");
 const reset = ref<Staff>();
 const account = computed(() => state.value?.account);
 const admin = computed(() => account.value?.role === "admin");
@@ -136,7 +137,7 @@ onMounted(() => void send("status"));
 						Billing</button
 					><template v-if="admin">
 						<button
-							v-for="tab in ['overview', 'records', 'settings', 'staff'] as const"
+							v-for="tab in ['overview', 'shift', 'records', 'settings', 'staff'] as const"
 							:key="tab"
 							:class="{ outline: page !== tab }"
 							@click="navigate(tab)"
@@ -302,6 +303,11 @@ onMounted(() => void send("status"));
 						</div>
 					</form>
 				</template>
+				<LocalDrawer
+					v-else-if="admin && page === 'shift' && state.settings"
+					:settings="state.settings"
+					:host="host"
+				/>
 				<LocalBilling
 					:admin="admin"
 					v-else-if="page === 'billing' && state.settings"

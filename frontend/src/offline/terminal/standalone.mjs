@@ -1,4 +1,4 @@
-import { bill } from "./billing.mjs";
+import { bill, drawer, postDrawer } from "./billing.mjs";
 import { applyRows } from "./records.mjs";
 // Host-independent local identity and settings. The host owns storage and PIN derivation.
 function requireLocal(condition, message) {
@@ -171,6 +171,15 @@ export function standalone({
 				return { receipt: result.entries.at(-1), revision: result.revision };
 			}
 			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
+			if (op === "drawer") {
+				const book = await readBook(state.id);
+				check();
+				if (!data.action) return drawer(book, state.settings);
+				const next = postDrawer(book, data, state, admin, now());
+				await writeBook(next, check);
+				check();
+				return drawer(next, state.settings);
+			}
 			if (op === "records") {
 				const book = await readBook(state.id);
 				check();
@@ -183,6 +192,11 @@ export function standalone({
 			}
 			if (op === "settings") {
 				const config = settings(data.settings);
+				if (readBook && config.cash !== state.settings.cash)
+					requireLocal(
+						!drawer(await readBook(state.id), state.settings).active,
+						"Close the register shift before changing cash method.",
+					);
 				if (
 					readBook &&
 					(config.currency !== state.settings.currency ||

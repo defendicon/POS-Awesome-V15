@@ -338,3 +338,50 @@ export function summary(entries, precision, from = "", to = "") {
 		rows: rows.reverse(),
 	};
 }
+
+// A drawer belongs to the local register. Posting order determines shift membership.
+export function drawer(book, cfg) {
+	const events = book.entries.filter((r) => ["Open", "Close"].includes(r.kind));
+	const last = events.at(-1);
+	const view = { revision: book.revision, history: events.filter((r) => r.kind === "Close").reverse() };
+	if (last?.kind !== "Open") return view;
+	const report = summary(book.entries.slice(book.entries.lastIndexOf(last) + 1), cfg.precision);
+	const net = report.methods.find((m) => m.method === last.method)?.amount || 0;
+	const scale = 10 ** cfg.precision;
+	const expected = Math.round(last.opening * scale) + Math.round(net * scale);
+	check(Number.isSafeInteger(expected), "Drawer total exceeds precision.");
+	return { ...view, active: last, expected: expected / scale, net };
+}
+export function postDrawer(book, data, state, user, now) {
+	const cfg = state.settings;
+	const view = drawer(book, cfg);
+	check(data.revision === book.revision, "Drawer changed. Refresh before continuing.");
+	check(data.action === (view.active ? "Close" : "Open"), "Check current shift.");
+	const scale = 10 ** cfg.precision;
+	const amount = fixed(data.amount, cfg.precision);
+	const notes = String(data.notes || "").trim();
+	check(notes.length <= 200, "Shorten shift notes.");
+	const event = {
+		kind: data.action,
+		reference: "D-" + (book.revision + 1),
+		by: user.id,
+		operator: user.name,
+		created: now,
+		date: new Intl.DateTimeFormat("sv-SE", { timeZone: cfg.timezone }).format(new Date(now)),
+		notes,
+	};
+	if (view.active) {
+		const difference = amount - Math.round(view.expected * scale);
+		check(!difference || notes, "Explain the cash difference.");
+		Object.assign(event, {
+			opening: view.active.opening,
+			shift: view.active.reference,
+			method: view.active.method,
+			net: view.net,
+			expected: view.expected,
+			counted: amount / scale,
+			difference: difference / scale,
+		});
+	} else Object.assign(event, { method: cfg.cash, opening: amount / scale });
+	return { company: state.id, revision: book.revision + 1, entries: [...book.entries, event] };
+}

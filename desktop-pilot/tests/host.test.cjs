@@ -406,3 +406,20 @@ test("reports reconcile payments with split refunds, expenses and multi-line sup
  assert.equal(report.rows.length,4);
  assert.deepEqual(report.methods,[{method:"Cash",amount:8},{method:"Card",amount:8.8}]);
 });
+
+test("local drawer excludes earlier entries, guards stale closes and records differences",()=>{
+ const {drawer,postDrawer}=require("../../frontend/src/offline/terminal/billing.mjs");
+ const state={settings:config,id:"c"},user={id:"admin",name:"manager"};
+ const expense={kind:"Expenses",date:"2026-03-01",method:"Cash",amount:"12"};
+ let book={revision:1,entries:[expense]};
+ const post=data=>postDrawer(book,{revision:book.revision,...data},state,user,Date.UTC(2026,2,1));
+ book=post({action:"Open",amount:"100"});
+ book.entries.push(expense,{...expense,method:"Card"});
+ assert.equal(drawer(book,config).expected,88);
+ const close={action:"Close",amount:"87"};
+ assert.throws(()=>post(close),/Explain/);
+ assert.throws(()=>post({...close,revision:0}),/Refresh/);
+ book=post({...close,notes:"Count variance"});
+ assert.equal(drawer(book,config).history[0].difference,-1);
+ assert.throws(()=>post(close),/current shift/);
+});

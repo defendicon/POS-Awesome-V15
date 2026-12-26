@@ -65,3 +65,7 @@ Refunds use saved amounts and base quantities. Cumulative rounding reconciles di
 ## Reports in 0.40.0
 
 Administrators can open Records → Reports. Both dates are inclusive. Leave both empty for all dates. Refunds reduce sales, tax, discount and tender on the refund date. Purchase totals include unpaid amounts. Payment movements deduct only purchase payments and expenses. Net payments exclude change handed back. These figures describe activity, not profit or a live bank balance.
+
+## Optional register shifts in 0.41.0
+
+An admin opens **Shift** and enters the starting cash count. There is one drawer for the local register across all users and restarts. Posting order determines which sales, returns, purchases and expenses belong to the count. Refresh before closing. Count the actual cash, add notes for any discrepancy and close. History preserves expected and counted amounts separately. Opening and closing do not post to ERPNext. Billing outside shifts remains available and appears in reports only.

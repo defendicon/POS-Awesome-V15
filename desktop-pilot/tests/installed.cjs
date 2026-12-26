@@ -203,6 +203,10 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                     await click("Confirm import");
                     await page.getByText("Excel Supplier",{exact:true}).waitFor();
                 }
+                await click(/^shift$/i);
+                await fill("Opening cash","100");
+                await click("Open shift");
+                await page.getByText(/Expected 100/).waitFor();
                 await click(/staff/i);
 				await fill("Cashier name","Tester");
 				await fill("New PIN","193567");
@@ -245,6 +249,11 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await click(/records/i);
                 await page.getByLabel("Record type").selectOption({label:"Reports"});
                 await page.getByText("Net payments").getByText("-40.00",{exact:true}).waitFor();
+                await click(/^shift$/i);
+                await page.getByText(/Expected 120/).waitFor();
+                await fill("Counted cash","120");
+                await click("Close shift");
+                await page.getByText(/Difference 0.00/).waitFor();
 				await click("Lock workspace");
 				await click("Switch to ERPNext");
 				await page.getByLabel("ERPNext site").waitFor();
