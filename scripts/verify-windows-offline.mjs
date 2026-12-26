@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -121,20 +122,26 @@ export async function verifyOffline(signed) {
 	}
 	console.log("Verified", files.size, "offline files for", version);
 	if (signed) {
-		for (const path of [installer, executable]) {
+		const signers = [installer, executable].map((path) =>
 			execFileSync(
 				"powershell.exe",
 				[
 					"-NoProfile",
 					"-NonInteractive",
 					"-Command",
-					'$ErrorActionPreference = "Stop"; $env:PSModulePath = "$PSHOME\\Modules"; if ((Get-AuthenticodeSignature -LiteralPath $env:POS_CHECK_FILE).Status -ne "Valid") { throw "Valid Authenticode signature required" }',
+					'$ErrorActionPreference = "Stop"; $env:PSModulePath = "$PSHOME\\Modules"; $sig = Get-AuthenticodeSignature -LiteralPath $env:POS_CHECK_FILE; if ($sig.Status -ne "Valid" -or !$sig.TimeStamperCertificate) { throw "Valid timestamped Authenticode signature required" }; $sig.SignerCertificate.Thumbprint',
 				],
 				{
 					env: { ...process.env, POS_CHECK_FILE: path },
 					windowsHide: true,
 				},
-			);
-		}
+			).toString().trim(),
+		);
+		assert.ok(signers[0] && signers[0] === signers[1], "Windows signing identities differ");
+		if (process.env.POS_SIGNER_THUMBPRINT)
+			assert.equal(signers[0], process.env.POS_SIGNER_THUMBPRINT.trim().toUpperCase());
 	}
+	const digest = createHash("sha256").update(readFileSync(installer)).digest("hex");
+	writeFileSync(installer + ".sha256", digest + "  " + build.productName + " Setup " + version + ".exe\n");
+	console.log("Installer SHA-256", digest);
 }
