@@ -285,11 +285,19 @@ export function standalone({
 				const book = await readBook(state.id);
 				check();
 				let revision = row.revision;
-				return await link.push(data, state, book, revision + book.revision, check, async () => {
-					check();
-					await save(revision++, state);
-					check();
-				});
+				return await link.push(
+					data,
+					state,
+					book,
+					revision + book.revision,
+					check,
+					async () => {
+						check();
+						await save(revision++, state);
+						check();
+					},
+					writeBook,
+				);
 			}
 			if (op === "backup") {
 				requireLocal(backup, "Backup unavailable on this host.");

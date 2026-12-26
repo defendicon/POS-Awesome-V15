@@ -88,6 +88,7 @@ export async function verifyOffline(signed) {
 		"records",
 		"billing",
 		"erpLink",
+		"erpDelta",
 		"standalone",
 		"prepare",
 	]) {

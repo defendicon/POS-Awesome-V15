@@ -558,3 +558,54 @@ test("incremental sync stages only edits and retries uncertain posting once",asy
  assert.equal(docs.size,1);
  assert.equal(attempts,2);
 });
+
+test("ERPNext changes update linked masters and balances once without stock echo",()=>{
+ const {mergeRemote}=require("../../frontend/src/offline/terminal/erpDelta.mjs");
+ const {recordsForERP}=require("../../frontend/src/offline/terminal/erpLink.mjs");
+ const {inventory}=require("../../frontend/src/offline/terminal/records.mjs");
+ const book={company:"test",revision:11,entries:[
+ {kind:"Items",code:"A",unit:"Each",name:"Old"},
+ {kind:"Opening",item:"A",received:5,date:"2025-01-01"},
+ {kind:"Customers",code:"C",name:"Guest"},
+ {kind:"Suppliers",code:"S",name:"Supplier"}]};
+ const changes=[{kind:"Items",code:"A",value:"Tea",unit:"Each"},
+ {kind:"Prices",code:"A",value:"10.5",unit:"Each"},
+ {kind:"Stock",code:"A",value:"3.25",stamp:"2026-01-01"},
+ {kind:"Customers",code:"C",value:"New"},
+ {kind:"Suppliers",code:"S",value:"Supplier",disabled:1}];
+ const next=mergeRemote(book,config,changes,true);
+ assert.equal(next.changed,5);
+ assert.equal(next.book.entries[0].name,"Tea");
+ assert.equal(next.book.entries[3].erpDisabled,true);
+ assert.equal(next.book.entries[4].rate,"10.500");
+ assert.equal(inventory(next.book.entries).Inventory[0].quantity,3.25);
+ assert.equal(recordsForERP(next.book,[]).some(r=>r.origin==="ERPNext"),false);
+ assert.equal(mergeRemote(next.book,config,changes,true).changed,0);
+ assert.throws(()=>mergeRemote(book,config,changes,false),/stock/);
+ assert.equal(book.entries[0].name,"Old");
+});
+
+test("download cursor waits for all pages and SQLite persistence",async()=>{
+ const {erpLink}=require("../../frontend/src/offline/terminal/erpLink.mjs");
+ const target={profile:"Retail",company:"A",currency:"pkr",payments:["Cash","Bank"]};
+ const book={revision:2,entries:[{kind:"Items",code:"A",unit:"Each",name:"Old"}]};
+ const state={id:"store",users:[],settings:config};
+ let fail=true,saves=0;
+ const link=erpLink(async()=>({site:"https://example.test",clear:async()=>{},call:async(op,a)=>{
+ if(op==="standaloneProfile")return {target,token:"t"};
+ if(op==="standaloneBatch")return {source:a.source,version:a.version,accepted:a.rows.length,counts:{created:a.rows.length,updated:0,unchanged:0}};
+ if(!a.cursor.key)return {source:a.source,rows:[{kind:"Items",code:"A",value:"New",unit:"Each"}],more:true,cursor:{key:"a"}};
+ if(fail)throw Error("timeout");
+ return {source:a.source,rows:[],more:false,cursor:{key:"b"}};
+ }}));
+ const data={profile:"Retail",cash:"Cash",bank:"Bank",customer:"Guest",pull:true};
+ await link.inspect(data,state,()=>{});
+ const run=()=>link.push(data,state,book,4,()=>{},async()=>{},async next=>{assert.equal(next.entries[0].name,"New");saves++});
+ await assert.rejects(run(),/Download failed/);
+ assert.equal(saves,0);
+ assert.deepEqual(state.erp.cursors,{});
+ fail=false;
+ await run();
+ assert.equal(saves,1);
+ assert.equal(state.erp.cursors.masters.key,"b");
+});

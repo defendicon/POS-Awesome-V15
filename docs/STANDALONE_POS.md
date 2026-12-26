@@ -115,3 +115,13 @@ Update the server code and migrate before connecting. Test in a disposable compa
 The server locks one source record at a time. A linked submitted document is reused on retry. Cancelled documents require review. Sales and returns update stock on the invoice itself. Supplier payments use a separate Payment Entry for the paid amount. Company currency, the correct payment accounts, ERPNext UOMs and matching invoice totals are required. Expenses need the exact company expense account name. Stock movements require untracked items. Incoming stock needs a positive ERPNext valuation rate. Opening stock requires an empty item ledger for that warehouse.
 
 A posting failure pauses the run. Check the displayed reference, reconcile the server data and retry. Already committed documents remain posted. Source keys protect retries of the same store, not independently created records in other systems.
+
+## Linked incremental downloads in 0.46.0
+
+After the server update and migration, sign in to the standalone ERPNext panel. Choose **Apply ERPNext changes** to receive linked Item, Customer and Supplier names and disabled flags, and active general selling prices in the mapped list and currency. Existing linked master names and prices take their ERPNext values when downloaded. Local edits upload to the integration inbox. They do not blindly change ERPNext masters.
+
+Stock downloads require both download and submission switches. All pending local postings must succeed first. ERPNext Bin quantities for the mapped warehouse become the local balance through identifiable ERPNext adjustment rows. The uploader excludes these rows to avoid stock feedback. The client advances each download cursor only after validating every page and saving the SQLite change. If a response is lost, replaying the same balance cannot add it twice. Use one active installation per store UUID.
+
+Select **Repeat every minute** and run once to start polling while the panel stays open and signed in. Leaving the panel or an error stops repetition. Reconnect and retry after resolving errors. The desktop still computes local fingerprints across saved records. The network carries changes, not the entire catalog, after the first checkpoint.
+
+Scope is linked records only. Hard deletes, expiring offers, customer-specific prices, unknown units, unlinked ERPNext masters and external invoice history are outside this download. The change query targets MariaDB. Validate the integration in a disposable company before production, including the stock cutoff and account balances.

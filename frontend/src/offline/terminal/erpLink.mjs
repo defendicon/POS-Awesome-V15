@@ -1,3 +1,4 @@
+import { mergeRemote } from "./erpDelta.mjs";
 // Portable transport contract. A host supplies an isolated authenticated ERPNext session.
 function ensure(ok, msg) {
 	if (!ok) throw Error("Standalone: " + msg);
@@ -12,6 +13,7 @@ export function recordsForERP(book, users) {
 	}));
 	const invoices = new Map();
 	for (const r of book.entries) {
+		if (r.kind === "Adjustments" && r.origin === "ERPNext") continue;
 		if (r.kind !== "Purchases") {
 			output.push(r);
 			continue;
@@ -85,7 +87,7 @@ export function erpLink(connect) {
 			);
 		}
 	}
-	async function push(data, state, book, version, check, persist) {
+	async function push(data, state, book, version, check, persist, writeBook) {
 		const session = handle,
 			target = profile,
 			csrf = token;
@@ -136,6 +138,7 @@ export function erpLink(connect) {
 			automatic,
 			posted,
 			uploaded: previous?.uploaded || [],
+			cursors: previous?.cursors || {},
 			accepted: 0,
 		};
 		await persist();
@@ -207,6 +210,50 @@ export function erpLink(connect) {
 				);
 				posted[keys[i]] = result.document;
 			}
+		}
+		if (data.pull === true) {
+			const mode = automatic ? "withStock" : "masters";
+			let cursor = state.erp.cursors[mode] || {};
+			const changes = [];
+			while (true) {
+				check();
+				let page;
+				try {
+					page = await session.call(
+						"standaloneChanges",
+						{ source: state.id, target, stock: automatic, cursor },
+						csrf,
+					);
+				} catch {
+					throw Error("Standalone: Download failed. Check server version and reconnect.");
+				}
+				check();
+				ensure(
+					page?.source === state.id &&
+						Array.isArray(page.rows) &&
+						page.rows.length <= 100 &&
+						page.cursor &&
+						typeof page.more === "boolean",
+					"Invalid sync page.",
+				);
+				ensure(
+					!page.more ||
+						(page.rows.length && JSON.stringify(cursor) !== JSON.stringify(page.cursor)),
+					"Sync cursor stalled.",
+				);
+				changes.push(...page.rows);
+				cursor = page.cursor;
+				if (!page.more) break;
+			}
+			const result = mergeRemote(book, cfg, changes, automatic);
+			if (result.changed) {
+				check();
+				await writeBook(result.book, check);
+				book = result.book;
+				check();
+			}
+			state.erp.cursors[mode] = cursor;
+			state.erp.pulled = result.changed;
 		}
 		state.erp = { ...state.erp, complete: true, counts, revision: book.revision, at: Date.now() };
 		await persist();

@@ -150,5 +150,51 @@ class MirrorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expense account"):
             self.api.movement_fields(row, data, header)
 
+    def test_incremental_query_scopes_linked_prices_and_stock_and_pages_ties(self):
+        import re
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.create_function("GREATEST", 2, max)
+        db.create_function("CONCAT", -1, lambda *args: "".join(args))
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+        CREATE TABLE `tabPOS Standalone Record` (name,source_id,record_kind,company,pos_profile,
+            reference,linked_name,linked_at,creation);
+        CREATE TABLE tabItem(name,item_name,modified,disabled,stock_uom);
+        CREATE TABLE tabCustomer(name,customer_name,modified,disabled);
+        CREATE TABLE tabSupplier(name,supplier_name,modified,disabled);
+        CREATE TABLE tabBin(name,item_code,warehouse,modified,actual_qty);
+        CREATE TABLE `tabItem Price` (name,item_code,price_list_rate,uom,modified,price_list,currency,
+            selling,customer,batch_no,valid_from,valid_upto,packing_unit);
+        INSERT INTO tabBin VALUES ('X','A0','Elsewhere','2026-02-01',999),('Y','A0','Here','2026-02-01',17);
+        INSERT INTO `tabItem Price` VALUES ('P','A0',12,'Each','2026-02-01','Retail','PKR',1,NULL,NULL,NULL,NULL,1);
+        """)
+        for i in range(102):
+            code = "A" + str(i)
+            db.execute("INSERT INTO tabItem VALUES (?,?,'2026-02-01',0,'Each')", (code,code))
+            db.execute("INSERT INTO `tabPOS Standalone Record` VALUES (?,?,'Items','A','Shop',?,?,'2026-01-01','2026-01-01')",
+                       (code,self.source,code,code))
+        self.target.update(warehouse="Here", priceList="Retail")
+        class Row(dict):
+            __getattr__ = dict.__getitem__
+            __setattr__ = dict.__setitem__
+        def sql(query,params,as_dict):
+            query = re.sub(r"%\((\w+)\)s", r":\1",query)
+            return [Row(x) for x in db.execute(query,params)]
+        self.api.frappe.db.sql = sql
+        self.api.frappe.has_permission = lambda *args: True
+        self.api.frappe.db.get_value = lambda *args: self.api.encode(dict(target=self.target))
+        def page(cursor=None):
+            return self.api.changes(self.source,self.target,cursor,True)
+        first = page()
+        self.assertTrue(first["more"])
+        second = page(first["cursor"])
+        self.assertEqual(len(second["rows"]),4)
+        self.assertEqual(second["rows"][-1].value,17)
+        self.assertFalse(page(second["cursor"])["rows"])
+        db.execute("UPDATE tabItem SET item_name='Tea',modified='2026-03-01' WHERE name='A1'")
+        self.assertEqual([x.value for x in page(second["cursor"])["rows"]],["Tea"])
+
 if __name__ == "__main__":
     unittest.main()

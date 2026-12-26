@@ -17,7 +17,7 @@ function ratio(a, b, divisor) {
 }
 const key = (...values) => JSON.stringify(values.map((v) => String(v).toLowerCase()));
 export function catalogue(entries, cfg, customer, stock = inventory(entries).Inventory) {
-	const client = entries.find((r) => r.kind === "Customers" && r.code === customer);
+	const client = entries.find((r) => r.kind === "Customers" && !r.erpDisabled && r.code === customer);
 	check(!customer || client, "Unknown customer.");
 	const list = client?.list || cfg.priceList;
 	const items = new Map(),
@@ -32,6 +32,7 @@ export function catalogue(entries, cfg, customer, stock = inventory(entries).Inv
 	for (const u of entries) {
 		if (!["Items", "Units"].includes(u.kind)) continue;
 		const item = items.get(key(u.item || u.code));
+		if (item.erpDisabled) continue;
 		const rate = rates.get(key(item.code, u.unit));
 		if (rate != null)
 			options.push({

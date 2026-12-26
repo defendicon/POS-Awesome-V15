@@ -470,3 +470,64 @@ def post_record(source, target, record):
             or encode(data) != encode(record) or row.source_id != source):
         frappe.throw("Staged record or mapping changed.")
     return {"source": source, "document": submit_record(row, data, header), "reference": data["reference"]}
+
+
+# The link timestamp includes masters linked after the native document was last edited.
+@frappe.whitelist(methods=["POST"])
+def changes(source, target, cursor=None, stock=False):
+    frappe.only_for("System Manager")
+    source = str(UUID(source))
+    if target != profile_info(target["profile"]):
+        frappe.throw("POS Profile changed.")
+    header = frappe.db.get_value(DOCTYPE, {"source_key": identity(source, "Settings", {})}, "payload")
+    if not header or json.loads(header)["target"] != target:
+        frappe.throw("Unknown register mapping.")
+    cursor = cursor or {}
+    params = {"source": source, "profile": target["profile"], "company": target["company"],
+              "warehouse": target["warehouse"], "price_list": target["priceList"],
+              "currency": target["currency"], "after": cursor.get("time") or "1970-01-01 00:00:00",
+              "last": cursor.get("key") or ""}
+    branches = []
+    specs = [("Items", "Item", "item_name"), ("Customers", "Customer", "customer_name"),
+             ("Suppliers", "Supplier", "supplier_name"), ("Prices", "Item Price", "price_list_rate")]
+    if stock is True:
+        specs.append(("Stock", "Bin", "actual_qty"))
+    for kind, table, field in specs:
+        if not frappe.has_permission("Warehouse" if kind == "Stock" else table, "read"):
+            frappe.throw("Missing read permission for " + table, frappe.PermissionError)
+        via_item = kind in ("Prices", "Stock")
+        link_kind = "Items" if via_item else kind
+        join = "d.item_code" if via_item else "d.name"
+        unit = "d.uom" if kind == "Prices" else "d.stock_uom" if kind == "Items" else "NULL"
+        extra = "AND d.warehouse=%(warehouse)s" if kind == "Stock" else ""
+        if kind == "Prices":
+            extra = """AND d.price_list=%(price_list)s AND d.currency=%(currency)s AND d.selling=1
+                AND COALESCE(d.customer,'')='' AND COALESCE(d.batch_no,'')=''
+                AND (d.valid_from IS NULL OR d.valid_from<=CURRENT_DATE) AND d.valid_upto IS NULL
+                AND COALESCE(d.packing_unit,0)<=1
+                AND NOT EXISTS (SELECT 1 FROM `tabItem Price` newer
+                    WHERE newer.item_code=d.item_code AND newer.price_list=d.price_list
+                    AND COALESCE(newer.uom,'')=COALESCE(d.uom,'') AND newer.currency=d.currency
+                    AND newer.selling=1 AND COALESCE(newer.customer,'')='' AND COALESCE(newer.batch_no,'')=''
+                    AND COALESCE(newer.packing_unit,0)<=1 AND newer.valid_upto IS NULL
+                    AND (newer.valid_from IS NULL OR newer.valid_from<=CURRENT_DATE)
+                    AND (COALESCE(newer.valid_from,'1900-01-01'),newer.modified,newer.name)>
+                    (COALESCE(d.valid_from,'1900-01-01'),d.modified,d.name))"""
+        disabled = "0" if via_item else "d.disabled"
+        branches.append(f"""SELECT '{kind}' AS kind, r.reference AS code, d.{field} AS value,
+            {unit} AS unit, {disabled} AS disabled, d.name AS native_name,
+            GREATEST(d.modified,COALESCE(r.linked_at,r.creation)) AS stamp,
+            CONCAT('{kind}:',r.name,':',d.name) AS sort_key
+            FROM `tabPOS Standalone Record` r JOIN `tab{table}` d ON {join}=r.linked_name
+            WHERE r.source_id=%(source)s AND r.record_kind='{link_kind}' AND r.company=%(company)s
+            AND r.pos_profile=%(profile)s AND r.linked_name IS NOT NULL {extra}
+            AND (d.modified >= %(after)s OR r.linked_at >= %(after)s)""")
+    # Compare native timestamps and a stable tie breaker so equal timestamps cannot skip a page.
+    rows = frappe.db.sql("SELECT * FROM (" + " UNION ALL ".join(branches) + """) delta
+        WHERE stamp > %(after)s OR (stamp = %(after)s AND sort_key > %(last)s)
+        ORDER BY stamp,sort_key LIMIT 101""", params, as_dict=True)
+    page = rows[:100]
+    for r in page:
+        r.stamp = str(r.stamp)
+    return {"source": source, "rows": page, "more": len(rows)>100,
+            "cursor": {"time": page[-1].stamp, "key": page[-1].sort_key} if page else cursor}

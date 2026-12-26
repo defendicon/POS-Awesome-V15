@@ -127,6 +127,7 @@ export function applyRows(book, data, state, admin, now) {
 		check(!seen.has(unique), "Duplicate row");
 		seen.add(unique);
 		const old = entries[existing];
+		if (old?.erpDisabled) r.erpDisabled = true;
 		check(
 			!old ||
 				(data.update === true &&
@@ -167,7 +168,11 @@ export function applyRows(book, data, state, admin, now) {
 					if (kind === "Adjustments")
 						check(["In", "Out"].includes(r.direction), "Choose In or Out");
 					if (kind === "Purchases") {
-						check(index.has(key("Suppliers", r.supplier)), "Unknown supplier");
+						check(
+							index.has(key("Suppliers", r.supplier)) &&
+								!entries[index.get(key("Suppliers", r.supplier))].erpDisabled,
+							"Unknown or disabled supplier",
+						);
 						const rate = decimal("rate", cfg.precision);
 						const product = BigInt(Math.round(qty * 1e6)) * BigInt(Math.round(rate * scale));
 						const total = Number((product + 500000n) / 1000000n);

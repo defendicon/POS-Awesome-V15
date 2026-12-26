@@ -1,8 +1,24 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
-const automatic = ref(false);
+const automatic = ref(false),
+	pull = ref(false),
+	repeat = ref(false);
+let timer: ReturnType<typeof setInterval> | undefined;
+let approved = "";
+const signature = () =>
+	JSON.stringify([
+		site.value,
+		profile.value,
+		cash.value,
+		bank.value,
+		customer.value,
+		automatic.value,
+		pull.value,
+		repeat.value,
+	]);
+
 const site = ref(""),
 	profile = ref(""),
 	target = ref<any>(),
@@ -21,6 +37,7 @@ async function run(op: string) {
 		const result = await props.host.standalone!({
 			op,
 			automatic: automatic.value,
+			pull: pull.value,
 			site: site.value,
 			profile: profile.value,
 			cash: cash.value,
@@ -41,16 +58,25 @@ async function run(op: string) {
 			bank.value = data.previous?.bank || props.settings.bank;
 			customer.value = data.previous?.customer || data.target.customer || props.settings.customer;
 		} else {
+			approved = signature();
 			saved.value = data;
 			revision.value = data.revision;
 		}
 	} catch (e) {
+		approved = "";
 		error.value = (e as Error).message;
 	} finally {
 		busy.value = false;
 	}
 }
-onMounted(() => run("erpStatus"));
+onMounted(() => {
+	void run("erpStatus");
+	timer = setInterval(() => {
+		if (repeat.value && approved === signature() && !busy.value && navigator.onLine)
+			void run("erpPush");
+	}, 60000);
+});
+onUnmounted(() => clearInterval(timer));
 </script>
 <template>
 	<fieldset :disabled="busy">
@@ -68,6 +94,7 @@ onMounted(() => run("erpStatus"));
 		<p v-if="saved?.posted">
 			{{ Object.keys(saved.posted).length }} submitted · {{ saved.error || "No posting errors" }}
 		</p>
+		<p v-if="saved?.pulled != null">{{ saved.pulled }} local changes from ERPNext</p>
 		<p v-if="error" role="alert">{{ error }}</p>
 		<form @submit.prevent="run('erpInspect')">
 			<label
@@ -113,6 +140,15 @@ onMounted(() => run("erpStatus"));
 				This changes ERPNext stock and accounts. Link masters and check existing history first.
 				Expense accounts must use their full ERPNext names.
 			</p>
+			<label
+				><input type="checkbox" v-model="pull" /> Apply ERPNext changes to linked names, disabled
+				status and standard prices. With submission enabled, use ERPNext warehouse quantities
+				after posting.</label
+			>
+			<label
+				><input type="checkbox" v-model="repeat" /> Repeat every minute while this panel is open
+				after a successful sync</label
+			>
 			<button>{{ automatic ? "Sync and submit" : "Sync standalone records" }}</button>
 		</form>
 		<p v-if="busy" role="status">Working…</p>

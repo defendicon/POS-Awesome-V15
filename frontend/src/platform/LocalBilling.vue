@@ -180,7 +180,7 @@ onMounted(() => load());
 				>Customer<select v-model="sale.customer" :disabled="!!sale.lines.length">
 					<option value="">{{ settings.customer }}</option>
 					<option
-						v-for="c in book.entries.filter((r: any) => r.kind === 'Customers')"
+						v-for="c in book.entries.filter((r: any) => r.kind === 'Customers' && !r.erpDisabled)"
 						:key="c.code"
 						:value="c.code"
 					>
