@@ -24,6 +24,17 @@ export function inventory(entries, allowNegative = true, previousCount = 0) {
 				barcode: r.barcode,
 				quantity: 0,
 			});
+		if (r.kind === "Sale")
+			for (const line of r.lines)
+				movements.push({
+					...line,
+					kind: r.kind,
+					date: r.date,
+					reference: r.reference,
+					by: r.by,
+					direction: "Out",
+					source: r,
+				});
 		if (["Opening", "Purchases", "Adjustments"].includes(r.kind)) movements.push(r);
 	}
 	movements.sort(
@@ -43,7 +54,7 @@ export function inventory(entries, allowNegative = true, previousCount = 0) {
 		const delta = Math.round(r.received * 1e6) * (r.direction === "Out" ? -1 : 1);
 		const balance = (balances.get(token) ?? 0) + delta;
 		if (!Number.isSafeInteger(balance)) throw Error("Standalone: Stock quantity exceeds precision.");
-		if (added.has(r) && delta < 0) affected.add(token);
+		if (added.has(r.source || r) && delta < 0) affected.add(token);
 		if (balance < 0 && !allowNegative && affected.has(token))
 			throw Error("Standalone: Negative stock for " + r.item + " on " + r.date);
 		balances.set(token, balance);

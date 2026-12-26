@@ -189,6 +189,9 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await page.getByRole("cell",{name:"15",exact:true}).waitFor();
                 await view("Ledger");
                 await page.getByRole("cell",{name:"15",exact:true}).waitFor();
+                await view("Prices");
+                await enter({item:"001",unit:"Each",rate:"40"});
+                await saveRecord();
                 await view("Customers");
                 await page.getByText("Import Excel or CSV").click();
                 await page.getByLabel("Import file").setInputFiles({name:"customers.csv",mimeType:"text/csv",buffer:Buffer.from('code,name,phone,list\n007,"Jane, Doe",01234,Retail')});
@@ -214,6 +217,15 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 				assert.equal(await page.getByRole("button",{name:/staff/i}).count(),0);
 				const attempt = await page.evaluate(()=>window.posPilot.terminal.standalone({op:"settings",role:"admin"}));
 				assert.match(attempt.error,/Administrator/);
+                await click("Billing");
+                await click(/Local Tea/);
+                await click(/Pay 40/);
+                await page.locator("pre").filter({hasText:"TOTAL 40"}).waitFor();
+                await click("New sale");
+                await page.getByRole("button",{name:/Stock 14/}).waitFor();
+                await page.getByText(/Receipts · 1/).click();
+                await click(/S-.*Walk-In/);
+                await page.getByText("Print receipt",{exact:true}).waitFor();
 				await click("Lock workspace");
 				await click("Switch to ERPNext");
 				await page.getByLabel("ERPNext site").waitFor();

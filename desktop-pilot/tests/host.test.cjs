@@ -349,3 +349,27 @@ test("inventory replays old receipts once and validates whole purchase and adjus
  assert.deepEqual(inventory(book.entries).Ledger.filter(x=>x.item==="A").map(x=>x.balance),[2,2.125,8.125,32.125,29.125]);
  assert.throws(()=>post("Adjustments",{...out,direction:"In",reference:"early",date:"2025-12-01"}),/Opening/);
 });
+
+test("local billing uses stored prices and atomic stock, payment and revision guards",()=>{
+ const {bill,receiptText}=require("../../frontend/src/offline/terminal/billing.mjs");
+ const {inventory}=require("../../frontend/src/offline/terminal/records.mjs");
+ const state={id:"one",settings:config},user={id:"u",name:"Cashier",role:"cashier"};
+ const book={revision:5,entries:[
+ {kind:"Items",code:"A",unit:"Each",name:"Sample"},
+ {kind:"Opening",item:"A",date:"2025-01-01",received:6},
+ {kind:"Units",item:"A",unit:"Pack",factor:"3"},
+ {kind:"Customers",code:"C",name:"Ali",list:"Trade"},
+ {kind:"Prices",item:"A",unit:"Pack",list:"Trade",rate:"10"}]};
+ const sale={lines:[{item:"A",unit:"Pack",quantity:"2",rate:"0"}],customer:"C",discount:"10",percent:true,tax:"5",cash:"20",bank:"8"};
+ const post=(b,s)=>bill(b,{revision:5,sale:s},state,user,Date.UTC(2026,1,1));
+ assert.throws(()=>post(book,{...sale,cash:"1"}),/short/);
+ assert.throws(()=>post(book,{...sale,lines:[{...sale.lines[0],quantity:"3"}],cash:"100"}),/Negative/);
+ const next=post(book,sale),r=next.entries.at(-1);
+ assert.equal(r.total,18.9);
+ assert.equal(r.change,9.1);
+ assert.equal(inventory(next.entries).Inventory[0].quantity,0);
+ assert.equal(inventory(book.entries).Inventory[0].quantity,6);
+ assert.match(receiptText(r),/TOTAL 18.900/);
+ assert.throws(()=>post(next,sale),/Register changed/);
+ assert.equal(bill(next,{},state,{id:"other",role:"cashier"}).history.length,0);
+});

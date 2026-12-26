@@ -1,0 +1,182 @@
+import { inventory } from "./records.mjs";
+const check = (ok, msg) => {
+	if (!ok) throw Error("Standalone: " + msg);
+};
+function fixed(value, digits) {
+	const text = String(value ?? "");
+	check(
+		/^\d+(\.\d+)?$/.test(text) && (text.split(".")[1]?.length || 0) <= digits && Number(text) <= 1e9,
+		"Check amount or quantity precision.",
+	);
+	return Math.round(Number(text) * 10 ** digits);
+}
+function ratio(a, b, divisor) {
+	const n = Number((BigInt(a) * BigInt(b) + BigInt(divisor / 2)) / BigInt(divisor));
+	check(Number.isSafeInteger(n), "Amount too large.");
+	return n;
+}
+const key = (...values) => JSON.stringify(values.map((v) => String(v).toLowerCase()));
+export function catalogue(entries, cfg, customer, stock = inventory(entries).Inventory) {
+	const client = entries.find((r) => r.kind === "Customers" && r.code === customer);
+	check(!customer || client, "Unknown customer.");
+	const list = client?.list || cfg.priceList;
+	const items = new Map(),
+		rates = new Map(),
+		balances = new Map();
+	for (const r of stock) balances.set(key(r.item), r.quantity);
+	for (const r of entries) {
+		if (r.kind === "Items") items.set(key(r.code), r);
+		if (r.kind === "Prices" && key(r.list) === key(list)) rates.set(key(r.item, r.unit), r.rate);
+	}
+	const options = [];
+	for (const u of entries) {
+		if (!["Items", "Units"].includes(u.kind)) continue;
+		const item = items.get(key(u.item || u.code));
+		const rate = rates.get(key(item.code, u.unit));
+		if (rate != null)
+			options.push({
+				item: item.code,
+				name: item.name,
+				barcode: u.barcode,
+				unit: u.unit,
+				base: item.unit,
+				factor: u.factor || "1",
+				available: balances.get(key(item.code)),
+				rate,
+			});
+	}
+	return { options, list, customer: client?.name || cfg.customer, customerCode: client?.code || "" };
+}
+export function quote(catalog, cfg, input) {
+	const p = cfg.precision,
+		scale = 10 ** p;
+	check(
+		Array.isArray(input.lines) && input.lines.length && input.lines.length <= 500,
+		"Add 1–500 items.",
+	);
+	const prices = new Map(catalog.options.map((r) => [key(r.item, r.unit), r]));
+	let gross = 0;
+	const lines = input.lines.map((row) => {
+		const option = prices.get(key(row.item, row.unit));
+		check(option, "Check item and price list.");
+		const qty = fixed(row.quantity, 6);
+		const product = BigInt(qty) * BigInt(fixed(option.factor, 6));
+		const base = Number(product / 1000000n);
+		check(qty > 0 && product % 1000000n === 0n && Number.isSafeInteger(base), "Check base quantity.");
+		const amount = ratio(qty, fixed(option.rate, p), 1000000);
+		gross += amount;
+		check(Number.isSafeInteger(gross), "Total too large.");
+		return {
+			item: option.item,
+			name: option.name,
+			unit: option.unit,
+			quantity: qty / 1e6,
+			received: base / 1e6,
+			rate: option.rate,
+			amount: amount / scale,
+		};
+	});
+	const discount = input.percent
+		? ratio(gross, fixed(input.discount, 2), 10000)
+		: fixed(input.discount, p);
+	const taxRate = fixed(input.tax, 2);
+	check(
+		discount <= gross && taxRate <= 10000 && (!input.percent || Number(input.discount) <= 100),
+		"Check discount and tax.",
+	);
+	const tax = ratio(gross - discount, taxRate, 10000);
+	const total = gross - discount + tax;
+	check(total <= 1e9 * scale, "Invoice too large.");
+	const bank = fixed(input.bank, p);
+	check((!bank || cfg.bank) && bank <= total, "Check second payment.");
+	const due = total - bank;
+	const cash = input.cash === "" ? due : fixed(input.cash, p);
+	return {
+		lines,
+		customer: catalog.customer,
+		customerCode: catalog.customerCode,
+		list: catalog.list,
+		gross: gross / scale,
+		discount: discount / scale,
+		tax: tax / scale,
+		taxRate: taxRate / 100,
+		total: total / scale,
+		cashMethod: cfg.cash,
+		bankMethod: cfg.bank,
+		bank: bank / scale,
+		cash: cash / scale,
+		due: due / scale,
+		change: (cash - due) / scale,
+	};
+}
+export function bill(book, data, state, user, now) {
+	const cfg = state.settings;
+	const history = book.entries.filter(
+		(r) => r.kind === "Sale" && (user.role === "admin" || r.by === user.id),
+	);
+	if (!data.sale)
+		return {
+			entries: book.entries.filter((r) =>
+				["Items", "Units", "Customers", "Prices"].includes(r.kind),
+			),
+			balances: inventory(book.entries).Inventory,
+			history,
+			revision: book.revision,
+		};
+	check(
+		data.revision === book.revision,
+		"Register changed. Reload and check receipts before retrying.",
+	);
+	const input = data.sale;
+	const result = quote(catalogue(book.entries, cfg, input.customer), cfg, input);
+	check(result.change >= 0, "Payment is short.");
+	const receipt = {
+		...result,
+		kind: "Sale",
+		reference: "S-" + (book.revision + 1),
+		by: user.id,
+		cashier: user.name,
+		created: now,
+		date: new Intl.DateTimeFormat("sv-SE", { timeZone: cfg.timezone }).format(new Date(now)),
+		company: cfg.company,
+		warehouse: cfg.warehouse,
+		currency: cfg.currency,
+		precision: cfg.precision,
+	};
+	const entries = [...book.entries, receipt];
+	inventory(entries, cfg.allowNegativeStock === true, book.entries.length);
+	return { entries, company: state.id, revision: book.revision + 1 };
+}
+export function receiptText(r) {
+	const money = (n) => Number(n).toFixed(r.precision);
+	return [
+		r.company,
+		r.warehouse,
+		r.kind + " " + r.reference + "  " + r.date,
+		r.cashier + " · " + r.customer,
+		r.list + " · " + r.currency,
+		...r.lines.map(
+			(l) =>
+				l.item +
+				" " +
+				l.name +
+				"\n" +
+				l.quantity +
+				" " +
+				l.unit +
+				" × " +
+				l.rate +
+				" = " +
+				money(l.amount),
+		),
+		"Subtotal " + money(r.gross),
+		"Discount " + money(r.discount),
+		"Tax " + r.taxRate + "% " + money(r.tax),
+		"TOTAL " + money(r.total),
+		r.cashMethod + " " + money(r.cash),
+		r.bank ? r.bankMethod + " " + money(r.bank) : "",
+		"Change " + money(r.change),
+	]
+		.filter(Boolean)
+		.join("\n");
+}

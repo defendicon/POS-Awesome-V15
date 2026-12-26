@@ -47,3 +47,11 @@ Open **Records** as administrator. Inventory is local to the company warehouse. 
 - **Inventory** includes zero balances. **Ledger** shows changes and per-item running balances, newest first. Both use base units, including fractional quantities to six decimal places. Each entry freezes the converted quantity. Opening precedes same-day movements, then posting order applies. All entered dates count immediately, including future dates. A backdated issue cannot cause a negative running balance unless negative stock is enabled.
 
 These quantity reports derive from the encrypted local register. No separate balance migration is needed. This pilot does not provide stock valuation, transfers between warehouses, sales deductions or ERPNext posting.
+
+## Standalone checkout in 0.38.0
+
+Admins and cashiers can open **Billing**. Set up items, stock and prices under **Records** first. Choose the customer before adding items. Only priced units for the selected price list appear. Search by code, name or barcode. Enter on a barcode adds the matching unit. Use Remove to correct the cart. Leaving Billing discards the unsaved cart.
+
+Discount is invoice-wide, in currency or percent. Tax is an additional percentage of the discounted subtotal. Both default to zero. Set the optional second payment amount and leave cash blank to tender the exact remainder. **Pay** records a local fully paid sale and deducts stock in one save. Cash given above the remainder is change. No external bank transaction is initiated.
+
+Use **Receipts** for reprints. Cashiers see their own receipts and admins see all. Print through the system dialog or select a QZ Tray printer. Check history before retrying after interruptions. Standalone sales do not post to ERPNext or change the web POS register.

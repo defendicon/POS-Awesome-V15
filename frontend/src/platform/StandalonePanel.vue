@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import LocalBilling from "./LocalBilling.vue";
 import RegisterBook from "./RegisterBook.vue";
 import type { TerminalHost } from "./terminalHost";
 
@@ -37,7 +38,7 @@ const selected = ref(""),
 const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
-const page = ref<"overview" | "records" | "staff" | "settings">("overview");
+const page = ref<"overview" | "billing" | "records" | "staff" | "settings">("overview");
 const reset = ref<Staff>();
 const account = computed(() => state.value?.account);
 const admin = computed(() => account.value?.role === "admin");
@@ -134,7 +135,7 @@ onMounted(() => void send("status"));
 				<button>Unlock workspace</button>
 			</form>
 			<template v-else>
-				<nav v-if="admin">
+				<nav v-if="account"><button :class="{outline:page!=='billing'}" @click="navigate('billing')">Billing</button><template v-if="admin">
 					<button
 						v-for="tab in ['overview', 'records', 'settings', 'staff'] as const"
 						:key="tab"
@@ -143,7 +144,7 @@ onMounted(() => void send("status"));
 					>
 						{{ tab }}
 					</button>
-				</nav>
+				</template></nav>
 				<form
 					v-if="!state.configured || (admin && page === 'settings')"
 					@submit.prevent="
@@ -313,7 +314,8 @@ onMounted(() => void send("status"));
 						</div>
 					</form>
 				</template>
-				<RegisterBook v-else-if="admin && page==='records' && state.settings" :host="host" :settings="state.settings" />
+				<LocalBilling v-else-if="page==='billing' && state.settings" :host="host" :settings="state.settings" />
+<RegisterBook v-else-if="admin && page==='records' && state.settings" :host="host" :settings="state.settings" />
  <template v-else-if="state.settings">
 					<div class="grid">
 						<div
@@ -331,8 +333,7 @@ onMounted(() => void send("status"));
 						</div>
 					</div>
 					<p role="status">
-						Local workspace ready. Standalone sales billing is not available in
-						this build.
+						Open Billing to start a local sale.
 					</p>
 				</template>
 			</template>

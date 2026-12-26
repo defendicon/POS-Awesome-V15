@@ -1,3 +1,4 @@
+import { bill } from "./billing.mjs";
 import { applyRows } from "./records.mjs";
 // Host-independent local identity and settings. The host owns storage and PIN derivation.
 function requireLocal(condition, message) {
@@ -158,6 +159,16 @@ export function standalone({
 				return view(state, user);
 			}
 			const admin = find(active);
+			if (op === "billing") {
+				requireLocal(admin?.enabled, "Unlock the workspace.");
+				const book = await readBook(state.id);
+				check();
+				const result = bill(book, data, state, admin, now());
+				if (!data.sale) return result;
+				await writeBook(result, check);
+				check();
+				return { receipt: result.entries.at(-1) };
+			}
 			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
 			if (op === "records") {
 				const book = await readBook(state.id);
