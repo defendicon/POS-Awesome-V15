@@ -61,6 +61,11 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 		if (op === "lock") state.value = undefined;
 		const result = await props.host.standalone!({ op, ...fields });
 		if (result.error || !result.value) throw Error(result.error || "No local response.");
+		if (op === "backup") {
+			const copy = result.value as { path: string; bytes: number };
+			notice.value = "Verified backup (" + copy.bytes + " bytes) · " + copy.path;
+			return;
+		}
 		if (op === "lock") {
 			navigate("overview");
 			busy.value = false;
@@ -335,6 +340,10 @@ onMounted(() => void send("status"));
 							><strong>{{ value }}</strong>
 						</div>
 					</div>
+					<button v-if="admin" @click="send('backup')">Back up standalone data</button>
+					<small v-if="admin"
+						>Encrypted copy on this PC. Keep this Windows profile for recovery.</small
+					>
 					<p role="status">Open Billing to start a local sale.</p>
 				</template>
 			</template>

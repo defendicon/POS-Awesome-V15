@@ -69,3 +69,9 @@ Administrators can open Records → Reports. Both dates are inclusive. Leave bot
 ## Optional register shifts in 0.41.0
 
 An admin opens **Shift** and enters the starting cash count. There is one drawer for the local register across all users and restarts. Posting order determines which sales, returns, purchases and expenses belong to the count. Refresh before closing. Count the actual cash, add notes for any discrepancy and close. History preserves expected and counted amounts separately. Opening and closing do not post to ERPNext. Billing outside shifts remains available and appears in reports only.
+
+## Standalone backup in 0.42.0
+
+An administrator can choose **Overview → Back up standalone data**. Wait for the verified path and size. The app creates a uniquely named SQLite snapshot beside standalone.sqlite and checks SQLite integrity and the stored revisions and encrypted contents of the workspace and company register. The copy includes local users, settings, records, receipts and shifts as of that save. Existing backups are retained. Each copy consumes additional disk space.
+
+Keep the original Windows account, app profile and protected keys. This is a local recovery copy, not a portable export. It does not contain ERPNext register data. Preserve the original files if recovery is needed. This release does not replace a running database or provide a restore wizard.

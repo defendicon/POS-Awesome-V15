@@ -20,6 +20,38 @@ function localHost(file, safeStorage) {
 	const key = (pin, salt) => derive(pin, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 67108864 });
 	return {
 		generate: randomUUID,
+		backup(company, revision, bookRevision) {
+			const path = file + "." + Date.now() + "-" + randomUUID() + ".backup";
+			return database((db) => {
+				const result = require("./cutover.cjs").checkpoint(db, path);
+				const copy = new DatabaseSync(path, { readOnly: true });
+				try {
+					for (const [sql, expected, args] of [
+						["SELECT revision,cipher FROM workspace WHERE singleton=1", revision, []],
+						[
+							"SELECT revision,cipher FROM local_book WHERE company=?",
+							bookRevision,
+							[company],
+						],
+					]) {
+						const original = db.prepare(sql).get(...args);
+						const saved = copy.prepare(sql).get(...args);
+						if (!expected && !original && !saved) continue;
+						if (
+							original?.revision !== expected ||
+							saved?.revision !== expected ||
+							!Buffer.from(original.cipher).equals(saved.cipher)
+						)
+							throw Error(
+								"Standalone: Backup verification failed. Preserve the original database.",
+							);
+					}
+					return { ...result, path };
+				} finally {
+					copy.close();
+				}
+			});
+		},
 		async readBook(company) {
 			const row = database((db) => {
 				db.exec(

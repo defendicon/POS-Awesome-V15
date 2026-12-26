@@ -254,6 +254,12 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await fill("Counted cash","120");
                 await click("Close shift");
                 await page.getByText(/Difference 0.00/).waitFor();
+                await click(/^overview$/i);
+                await click("Back up standalone data");
+                await page.getByText(/Verified backup/).waitFor();
+                const copies=fs.readdirSync(dir).filter(n=>n.startsWith("standalone.sqlite.")&&n.endsWith(".backup"));
+                assert.equal(copies.length,1);
+                assert.equal(fs.readFileSync(path.join(dir,copies[0])).includes("Local Tea"),false);
 				await click("Lock workspace");
 				await click("Switch to ERPNext");
 				await page.getByLabel("ERPNext site").waitFor();

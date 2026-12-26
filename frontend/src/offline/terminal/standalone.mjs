@@ -48,6 +48,7 @@ export function standalone({
 	save,
 	readBook,
 	writeBook,
+	backup,
 	createPin,
 	verifyPin,
 	generate,
@@ -171,6 +172,14 @@ export function standalone({
 				return { receipt: result.entries.at(-1), revision: result.revision };
 			}
 			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
+			if (op === "backup") {
+				requireLocal(backup, "Backup unavailable on this host.");
+				const book = await readBook(state.id);
+				check();
+				const result = await backup(state.id, row.revision, book.revision);
+				check();
+				return result;
+			}
 			if (op === "drawer") {
 				const book = await readBook(state.id);
 				check();

@@ -262,7 +262,7 @@ test("standalone uses a separate durable store, persists throttling and never gr
 	const cashier = await run({op:"unlock",id,pin:"432198"});
 	assert.equal(cashier.settings.warehouse, "North");
 	assert.equal(cashier.companyId, admin.companyId);
-	for(const op of ["add","settings","enable","reset","records"]) await assert.rejects(run({op,role:"admin"}), /Administrator/);
+	for(const op of ["add","settings","enable","reset","records","backup","drawer"]) await assert.rejects(run({op,role:"admin"}), /Administrator/);
 	await run({op:"erp"});
 	local = restart();
 	assert.equal((await run({op:"status"})).local, false);
@@ -316,6 +316,16 @@ test("standalone register validates batches, purchase conversion and immutable s
  const restarted=standalone(host);
  await restarted.run({op:"unlock",id:admin.account.id,pin:setup.pin});
  assert.equal((await restarted.run({op:"records"})).entries.length,7);
+ const copy=await restarted.run({op:"backup"});
+ const second=await restarted.run({op:"backup"});
+ assert.notEqual(copy.path,second.path);
+ const restored=standalone(localHost(copy.path,{
+ isAsyncEncryptionAvailable:async()=>true,
+ encryptStringAsync:async value=>Buffer.from(value),
+ decryptStringAsync:async buffer=>({result:buffer.toString()})
+ }));
+ await restored.run({op:"unlock",id:admin.account.id,pin:setup.pin});
+ assert.deepEqual(await restored.run({op:"records"}),await restarted.run({op:"records"}));
 });
 
 test("inventory replays old receipts once and validates whole purchase and adjustment batches", () => {
