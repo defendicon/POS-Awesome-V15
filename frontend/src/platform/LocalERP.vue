@@ -3,6 +3,9 @@ import { ref, onMounted, onUnmounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
 const audit = ref<any>();
+const trial = ref<any>(),
+	start = ref(""),
+	end = ref("");
 const background = ref(false),
 	worker = ref<any>();
 const automatic = ref(false),
@@ -35,12 +38,15 @@ const site = ref(""),
 	revision = ref(0);
 async function run(op: string) {
 	if (busy.value) return;
+	if (["erpInspect", "erpPush", "erpTrial"].includes(op)) trial.value = null;
 	if (["erpPush", "erpAudit", "erpInspect"].includes(op)) audit.value = null;
 	error.value = "";
 	busy.value = true;
 	try {
 		const result = await props.host.standalone!({
 			op: op === "erpRefresh" ? "erpStatus" : op,
+			start: start.value,
+			end: end.value,
 			automatic: automatic.value,
 			background: background.value,
 			pull: pull.value,
@@ -52,6 +58,10 @@ async function run(op: string) {
 		});
 		if (!result.value || result.error) throw Error(result.error || "ERPNext unavailable.");
 		const data = result.value as any;
+		if (op === "erpTrial") {
+			trial.value = data;
+			return;
+		}
 		if (op === "erpAudit") {
 			audit.value = data;
 			return;
@@ -162,6 +172,58 @@ onUnmounted(() => clearInterval(timer));
 			<button>Sign in and check profile</button>
 		</form>
 		<section v-if="target && saved">
+			<form @submit.prevent="run('erpTrial')" @input="trial = null">
+				<h3>Company trial balance · {{ target.company }}</h3>
+				<label>From<input required type="date" v-model="start" /></label>
+				<label>Through<input required type="date" v-model="end" :min="start" /></label>
+				<button>Verify all finance books</button>
+			</form>
+			<div v-if="trial" class="ledger">
+				<p role="status">
+					{{
+						!trial.accounts.length
+							? "No ledger entries"
+							: trial.balanced
+								? "Balanced"
+								: "Review differences"
+					}}
+					· {{ trial.currency }} · {{ trial.start }} — {{ trial.end }}
+				</p>
+				<p v-for="issue in trial.issues" :key="issue.kind + issue.document">
+					{{ issue.kind }} · {{ issue.document }} · {{ issue.difference }}
+				</p>
+				<p v-if="trial.more">Showing the first 50 unbalanced vouchers.</p>
+				<table>
+					<thead>
+						<tr>
+							<th>Account</th>
+							<th
+								v-for="title in [
+									'Opening Dr',
+									'Opening Cr',
+									'Period Dr',
+									'Period Cr',
+									'Closing Dr',
+									'Closing Cr',
+								]"
+								:key="title"
+							>
+								{{ title }}
+							</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr>
+							<th>Total</th>
+							<td v-for="(amount, i) in trial.totals" :key="i">{{ amount }}</td>
+						</tr>
+						<tr v-for="row in trial.accounts" :key="row.account">
+							<th>{{ row.account }}</th>
+							<td v-for="(amount, i) in row.amounts" :key="i">{{ amount }}</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
 			<button @click="run('erpAudit')">Reconcile accounting</button>
 			<template v-if="audit">
 				<p>
@@ -238,6 +300,30 @@ onUnmounted(() => clearInterval(timer));
 	</fieldset>
 </template>
 <style scoped>
+.ledger {
+	overflow: auto;
+	max-height: 55vh;
+	min-width: 0;
+}
+section {
+	min-width: 0;
+}
+td,
+th {
+	padding: 6px;
+	white-space: nowrap;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+th:first-child {
+	text-align: left;
+}
+thead {
+	position: sticky;
+	top: 0;
+	background: #183431;
+	color: white;
+}
 fieldset,
 form,
 label {

@@ -704,3 +704,22 @@ test("idle worker still polls remote changes and invalidates uploads on staff an
  book.revision++;await run();
  assert.equal(scans,3);assert.equal(uploads,3);assert.equal(polls,4);
 });
+
+test("company trial balance rejects a foreign company and invalid dates",async()=>{
+ const {erpLink}=require("../../frontend/src/offline/terminal/erpLink.mjs");
+ const target={profile:"Shop",currency:"PKR",company:"A",payments:["Cash"]};
+ const state={settings:{currency:"PKR"},erp:{site:"https://example.test",target}};
+ const period={start:"2026-01-01",end:"2026-01-31"};
+ let company="B";
+ const link=erpLink(async site=>({site,clear:async()=>{},call:async(op,data)=>{
+ if(op==="standaloneProfile")return {target,token:"fixture"};
+ assert.equal(op,"standaloneTrial");
+ assert.deepEqual(data,{...period,profile:"Shop"});
+ return {...period,company,currency:"PKR",accounts:[],issues:[],totals:Array(6).fill("0"),balanced:false};
+ }}));
+ await link.inspect({site:state.erp.site,profile:"Shop"},state,()=>{});
+ await assert.rejects(link.trial(state,period,()=>{}),/Invalid trial/);
+ await assert.rejects(link.trial(state,{...period,start:"2027-01-01"},()=>{}),/dates/);
+ company="A";
+ assert.equal((await link.trial(state,period,()=>{})).balanced,false);
+});

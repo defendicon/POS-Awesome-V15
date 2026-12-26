@@ -300,5 +300,70 @@ class MirrorTest(unittest.TestCase):
         row.warehouse = "Other"
         self.assertIn("warehouse", check())
 
+    def test_trial_balance_signed_openings_and_crossovers(self):
+        totals = self.api.trial_totals
+        self.assertFalse(totals([])["balanced"])
+        result = totals([("Bank", "1.25", 0, "2.30"), ("Income", "-1.25", "2.30", 0)])
+        self.assertTrue(result["balanced"])
+        self.assertEqual(result["totals"], ["1.25", "1.25", "2.30", "2.30", "1.05", "1.05"])
+        self.assertFalse(totals([("Bank", 1, 0, 1)])["balanced"])
+
+    def test_company_trial_blocks_restrictions_and_offsetting_errors(self):
+        api = self.api
+        api.frappe.session = SimpleNamespace(user="tester")
+        api.frappe.has_permission = lambda *args: True
+        with self.assertRaisesRegex(ValueError, "Unrestricted"):
+            api.trial_balance("Shop", "2026-01-01", "2026-01-31")
+        api.frappe.db.exists = lambda *args: False
+        api.frappe.get_cached_value = lambda *args: "PKR"
+        with self.assertRaisesRegex(ValueError, "period"):
+            api.trial_balance("Shop", "2026-02-01", "2026-01-31")
+        def query(sql, args):
+            self.assertEqual(args["company"], "A")
+            self.assertIn("is_cancelled=0", sql)
+            self.assertIn("posting_date <= %(end)s", sql)
+            if "HAVING" in sql:
+                return [("Journal Entry", "A", 1), ("Journal Entry", "B", -1)]
+            return [("Bank", 0, 1, 0), ("Income", 0, 0, 1)]
+        api.frappe.db.sql = query
+        result = api.trial_balance("Shop", "2026-01-01", "2026-01-31")
+        self.assertFalse(result["balanced"])
+        self.assertEqual(len(result["issues"]), 2)
+
+    def test_trial_sql_company_boundaries_dates_and_reversals(self):
+        import re
+        import sqlite3
+        api = self.api
+        api.frappe.session = SimpleNamespace(user="tester")
+        api.frappe.has_permission = lambda *args: True
+        api.frappe.db.exists = lambda *args: False
+        api.frappe.get_cached_value = lambda *args: "PKR"
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("""CREATE TABLE `tabGL Entry` (company, posting_date, account,
+            debit, credit, is_cancelled, voucher_type, voucher_no)""")
+        def insert(company, date, account, debit, credit, cancelled=0):
+            db.execute("INSERT INTO `tabGL Entry` VALUES (?,?,?,?,?,?,'Journal Entry',?)",
+                       (company, date, account, debit, credit, cancelled, date))
+        insert("A", "2025-12-31", "Cash", 20, 0)
+        insert("A", "2025-12-31", "Equity", 0, 20)
+        for date in ("2026-01-01", "2026-01-31"):
+            insert("A", date, "Expense", 4, 0)
+            insert("A", date, "Cash", 0, 4)
+        insert("Other", "2026-01-01", "Cash", 1, 0)
+        insert("A", "2026-02-01", "Cash", 1, 0)
+        insert("A", "2026-01-02", "Cash", 1, 0, 1)
+        def execute(sql, args):
+            return db.execute(re.sub(r"%[(](\w+)[)]s", r":\1", sql), args).fetchall()
+        api.frappe.db.sql = execute
+        result = api.trial_balance("Shop", "2026-01-01", "2026-01-31")
+        self.assertTrue(result["balanced"])
+        self.assertEqual(result["totals"], ["20", "20", "8", "8", "20", "20"])
+        insert("A", "2026-01-10", "Cash", 1, 0)
+        insert("A", "2026-01-11", "Cash", 0, 1)
+        result = api.trial_balance("Shop", "2026-01-01", "2026-01-31")
+        self.assertFalse(result["balanced"])
+        self.assertEqual(len(result["issues"]), 2)
+
 if __name__ == "__main__":
     unittest.main()

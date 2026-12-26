@@ -159,3 +159,7 @@ Stock audit checks linked local openings and adjustments against active Stock Le
 Windows release verification requires a valid timestamped signature on both binaries with matching signer thumbprints. Set POS_SIGNER_THUMBPRINT in trusted release CI to pin the expected certificate. windows:verify writes a .sha256 sidecar for comparison after transfer. This checksum alone does not authenticate a publisher. Only distribute production packages after windows:release succeeds.
 
 Invoice stock verification aggregates the local base quantities by mapped stock item and compares signed active Stock Ledger Entry totals for sales, returns and purchases. Services are excluded. Changed item mapping, classification or warehouse can require manual review.
+
+### Company trial balance
+
+After interactive sign-in, a local administrator can verify a company date range. This read-only action requires System Manager, Accounts Manager, GL read access and no ERPNext User Permission restrictions. It uses the profile company and company currency. All finance books and closing vouchers are included. Opening is the net before the first date per account. Entries within the inclusive period count as activity even when tagged opening. Cancelled entries are excluded. The same request flags vouchers with nonzero net through the cutoff, including prior periods, and shows up to 50. An empty ledger never passes. A balanced result cannot detect omitted or misclassified balanced transactions. Compare against the same date scope on staging before rollout.

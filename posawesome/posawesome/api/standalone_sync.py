@@ -743,3 +743,59 @@ def reconcile(source, target, rows):
         results.append(dict(reference=data["reference"], kind=kind, status=status,
                             document=row.linked_name if row else None))
     return dict(source=source, results=results, ledger_version=1)
+
+
+def trial_totals(groups):
+    from decimal import Decimal
+    totals = [Decimal(0)] * 6
+    accounts = []
+    for account, opening, debit, credit in groups:
+        opening, debit, credit = (Decimal(str(x or 0)) for x in (opening, debit, credit))
+        closing = opening + debit - credit
+        values = [max(opening, 0), max(-opening, 0), debit, credit, max(closing, 0), max(-closing, 0)]
+        totals = [a + b for a, b in zip(totals, values)]
+        accounts.append(dict(account=account, amounts=[format(x, "f") for x in values]))
+    return dict(accounts=accounts, totals=[format(x, "f") for x in totals],
+                balanced=bool(accounts) and totals[::2] == totals[1::2])
+
+
+@frappe.whitelist(methods=["POST"])
+def trial_balance(profile, start, end):
+    """Company-wide, all finance books. Explicit unrestricted accounting access for aggregate SQL."""
+    from datetime import date
+    target = profile_info(profile)
+    frappe.only_for("Accounts Manager")
+    if (not frappe.has_permission("GL Entry", "read") or
+            frappe.db.exists("User Permission", {"user": frappe.session.user})):
+        frappe.throw("Unrestricted GL access required for company trial balance.")
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        if start != first.isoformat() or end != last.isoformat() or last < first:
+            raise ValueError
+    except (ValueError, TypeError):
+        frappe.throw("Invalid trial balance period.")
+    company = target["company"]
+    currency = frappe.get_cached_value("Company", company, "default_currency")
+    args = dict(company=company, start=start, end=end)
+    groups = frappe.db.sql("""
+        SELECT account,
+          SUM(CASE WHEN posting_date < %(start)s THEN debit-credit ELSE 0 END),
+          SUM(CASE WHEN posting_date >= %(start)s THEN debit ELSE 0 END),
+          SUM(CASE WHEN posting_date >= %(start)s THEN credit ELSE 0 END)
+        FROM `tabGL Entry`
+        WHERE company=%(company)s AND is_cancelled=0 AND posting_date <= %(end)s
+        GROUP BY account ORDER BY account
+    """, args)
+    result = trial_totals(groups)
+    problems = frappe.db.sql("""
+        SELECT voucher_type, voucher_no, SUM(debit-credit) AS difference
+        FROM `tabGL Entry`
+        WHERE company=%(company)s AND is_cancelled=0 AND posting_date <= %(end)s
+        GROUP BY voucher_type, voucher_no
+        HAVING SUM(debit-credit) <> 0
+        ORDER BY voucher_type, voucher_no LIMIT 51
+    """, args)
+    result.update(company=company, currency=currency, start=start, end=end,
+        balanced=result["balanced"] and not problems, more=len(problems) > 50,
+        issues=[dict(kind=k, document=n, difference=str(v)) for k,n,v in problems[:50]])
+    return result

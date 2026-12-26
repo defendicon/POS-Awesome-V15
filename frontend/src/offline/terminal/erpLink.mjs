@@ -345,6 +345,44 @@ export function erpLink(connect) {
 		check();
 		await handle.remember(user, scope, check);
 	}
+	async function trial(state, { start, end }, check) {
+		const session = handle,
+			target = profile;
+		ensure(
+			session &&
+				state.erp?.site === session.site &&
+				target?.company === state.erp?.target.company &&
+				target.profile === state.erp.target.profile,
+			"Connect to the mapped profile first.",
+		);
+		ensure(start && end && start <= end, "Check the trial balance dates.");
+		check();
+		let result;
+		try {
+			result = await session.call(
+				"standaloneTrial",
+				{ profile: target.profile, start, end },
+				token,
+			);
+		} catch {
+			throw Error(
+				"Standalone: Check server version and unrestricted Accounts Manager access.",
+			);
+		}
+		check();
+		ensure(
+			result?.company === target.company &&
+				result.currency &&
+				result.start === start &&
+				result.end === end &&
+				Array.isArray(result.accounts) &&
+				Array.isArray(result.issues) &&
+				result.totals?.length === 6 &&
+				typeof result.balanced === "boolean",
+			"Invalid trial balance.",
+		);
+		return result;
+	}
 	async function audit(state, book, check) {
 		const session = handle,
 			target = profile,
@@ -405,5 +443,5 @@ export function erpLink(connect) {
 			at: Date.now(),
 		};
 	}
-	return { inspect, push, disconnect, remember, audit };
+	return { inspect, push, disconnect, remember, audit, trial };
 }
