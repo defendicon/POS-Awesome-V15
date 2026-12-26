@@ -1,5 +1,5 @@
-import { bill, drawer, postDrawer } from "./billing.mjs";
-import { applyRows } from "./records.mjs";
+import { summary, bill, drawer, postDrawer } from "./billing.mjs";
+import { inventory, columns, applyRows } from "./records.mjs";
 // Host-independent local identity and settings. The host owns storage and PIN derivation.
 function requireLocal(condition, message) {
 	if (!condition) throw Error("Standalone: " + message);
@@ -49,6 +49,10 @@ export function standalone({
 	readBook,
 	writeBook,
 	backup,
+	exportPortable,
+	importPortable,
+	confirmRestore,
+	restoreEmpty,
 	createPin,
 	verifyPin,
 	generate,
@@ -86,6 +90,101 @@ export function standalone({
 				users: state?.users.filter((u) => u.enabled).map(identity) ?? [],
 			});
 			if (op === "status") return status();
+			if (op === "exportPortable" || op === "importPortable") {
+				const password = data.password;
+				requireLocal(
+					typeof password === "string" &&
+						password.trim().length >= 12 &&
+						password.length <= 256,
+					"Use a recovery password of 12–256 characters.",
+				);
+				if (op === "exportPortable") {
+					requireLocal(
+						state?.local &&
+							state.users.some((u) => u.id === active && u.enabled && u.role === "admin"),
+						"Administrator access required.",
+					);
+					requireLocal(exportPortable, "Portable backup unavailable.");
+					const book = await readBook(state.id);
+					check();
+					const result = await exportPortable(
+						{
+							version: 1,
+							created: now(),
+							workspace: row,
+							book: { ...book, company: state.id },
+						},
+						password,
+						check,
+					);
+					check();
+					return result;
+				}
+				requireLocal(!row, "Restore requires an empty workspace.");
+				requireLocal(importPortable && confirmRestore && restoreEmpty, "Restore unavailable.");
+				const payload = await importPortable(password, check);
+				if (!payload) return { cancelled: true };
+				const { workspace, book } = payload,
+					company = workspace?.value;
+				const valid = (ok) => requireLocal(ok, "Invalid or incompatible portable backup.");
+				valid(
+					payload.version === 1 &&
+						Number.isSafeInteger(payload.created) &&
+						workspace?.tag === "standalone-v1" &&
+						Number.isSafeInteger(workspace.revision) &&
+						workspace.revision > 0,
+				);
+				valid(
+					company?.version === 1 &&
+						typeof company.id === "string" &&
+						company.id &&
+						Array.isArray(company.users) &&
+						company.users.filter((u) => u.role === "admin" && u.enabled).length === 1,
+				);
+				valid(new Set(company.users.map((u) => u.id)).size === company.users.length);
+				for (const u of company.users) {
+					label(u.name, "user name");
+					valid(
+						typeof u.id === "string" &&
+							u.id &&
+							["cashier", "admin"].includes(u.role) &&
+							typeof u.enabled === "boolean" &&
+							/^[a-f0-9]{48}$/.test(u.pin?.salt) &&
+							/^[a-f0-9]{64}$/.test(u.pin?.hash),
+					);
+				}
+				company.settings = settings(company.settings);
+				company.local = true;
+				valid(
+					book?.company === company.id &&
+						Number.isSafeInteger(book.revision) &&
+						book.revision >= 0 &&
+						Array.isArray(book.entries),
+				);
+				valid(
+					book.entries.every(
+						(r) =>
+							Object.hasOwn(columns, r.kind) ||
+							["Open", "Close", "Sale", "Return"].includes(r.kind),
+					),
+				);
+				inventory(book.entries);
+				summary(book.entries, company.settings.precision);
+				drawer(book, company.settings);
+				check();
+				if (
+					!(await confirmRestore({
+						company: company.settings.company,
+						created: payload.created,
+						count: book.entries.length,
+					}))
+				)
+					return { cancelled: true };
+				check();
+				await restoreEmpty(workspace, book, check);
+				lock();
+				return { restored: true };
+			}
 			if (op === "erp" || op === "local") {
 				lock();
 				if (state && state.local !== (op === "local"))

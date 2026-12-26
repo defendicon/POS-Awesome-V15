@@ -75,3 +75,14 @@ An admin opens **Shift** and enters the starting cash count. There is one drawer
 An administrator can choose **Overview → Back up standalone data**. Wait for the verified path and size. The app creates a uniquely named SQLite snapshot beside standalone.sqlite and checks SQLite integrity and the stored revisions and encrypted contents of the workspace and company register. The copy includes local users, settings, records, receipts and shifts as of that save. Existing backups are retained. Each copy consumes additional disk space.
 
 Keep the original Windows account, app profile and protected keys. This is a local recovery copy, not a portable export. It does not contain ERPNext register data. Preserve the original files if recovery is needed. This release does not replace a running database or provide a restore wizard.
+
+## Moving to a new PC or reinstalling Windows in 0.43.0
+
+1. Before reinstalling, open the working standalone company as administrator. Finish any unsaved cart. Stop taking transactions on the old copy when making the final backup.
+2. In **Overview → Create portable backup**, enter a separate recovery password twice (12–256 characters). Choose a folder on a different drive, preferably removable storage. Wait for the verified path. Keep the .posabackup file off the old PC and the password separately. There is no password reset. Keep at least one original administrator PIN.
+3. Install the same or a compatible version on the new PC. Select **Use standalone POS → Restore portable backup** before creating a company. Enter the recovery password and select your trusted file. Check the company, timestamp and record count before confirming.
+4. Unlock with the original PIN. Compare the latest receipt, stock, staff and shift status before using the new register. Keep a backup. Avoid operating both copies independently.
+
+The snapshot contains the standalone company workspace and entire saved local register, including staff, settings, all masters, purchases, spending, receipts, refunds, movements and shifts. Unsaved forms, ERPNext credentials, ERPNext outbox and system printer installations are outside this backup. No data is merged. Only an empty standalone store can be restored. The original .backup format still needs the original Windows profile. If Windows is already lost and there is no portable backup, this feature cannot recover the old protected file.
+
+The Windows adapter uses a versioned file with scrypt and AES-256-GCM. Limit 256 MiB per file. Restore validates the file, re-protects both records with the destination profile and writes them in one SQLite transaction. The portable file is a point-in-time copy. Create a fresh copy after further activity.

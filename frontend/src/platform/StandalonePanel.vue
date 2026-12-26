@@ -40,12 +40,15 @@ const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
 const page = ref<"overview" | "billing" | "shift" | "records" | "staff" | "settings">("overview");
+const password = ref(""),
+	confirmation = ref("");
 const reset = ref<Staff>();
 const account = computed(() => state.value?.account);
 const admin = computed(() => account.value?.role === "admin");
 function navigate(next: typeof page.value) {
 	page.value = next;
 	if (state.value?.settings) config.value = { ...state.value.settings };
+	password.value = confirmation.value = "";
 	reset.value = undefined;
 	pin.value = repeat.value = name.value = notice.value = error.value = "";
 }
@@ -61,7 +64,17 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 		if (op === "lock") state.value = undefined;
 		const result = await props.host.standalone!({ op, ...fields });
 		if (result.error || !result.value) throw Error(result.error || "No local response.");
-		if (op === "backup") {
+		if ((result.value as { cancelled?: boolean }).cancelled) {
+			notice.value = "Cancelled.";
+			return;
+		}
+		if (op === "importPortable") {
+			busy.value = false;
+			await send("status");
+			notice.value = "Restored. Unlock with your original staff PIN.";
+			return;
+		}
+		if (op === "backup" || op === "exportPortable") {
 			const copy = result.value as { path: string; bytes: number };
 			notice.value = "Verified backup (" + copy.bytes + " bytes) · " + copy.path;
 			return;
@@ -79,6 +92,7 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 		error.value = e instanceof Error ? e.message : "Could not open local storage.";
 	} finally {
 		busy.value = false;
+		password.value = confirmation.value = "";
 		pin.value = repeat.value = "";
 	}
 }
@@ -109,6 +123,44 @@ onMounted(() => void send("status"));
 		<p v-if="error" role="alert">{{ error }}</p>
 		<p v-if="notice" role="status">{{ notice }}</p>
 		<fieldset :disabled="busy">
+			<details v-if="state && (!state.configured || (admin && page === 'overview'))">
+				<summary>
+					{{ state.configured ? "Create portable backup" : "Restore portable backup" }}
+				</summary>
+				<p>
+					{{
+						state.configured
+							? "Save the file outside this PC before reinstalling Windows. Keep the password separately. It cannot be reset."
+							: "Choose a .posabackup file created before the move. Local .backup files require the original Windows profile."
+					}}
+				</p>
+				<form
+					@submit.prevent="
+						send(state.configured ? 'exportPortable' : 'importPortable', { password })
+					"
+				>
+					<label
+						>Recovery password<input
+							v-model="password"
+							type="password"
+							autocomplete="off"
+							required
+							minlength="12"
+							maxlength="256"
+					/></label>
+					<label v-if="state.configured"
+						>Repeat recovery password<input
+							v-model="confirmation"
+							type="password"
+							autocomplete="off"
+							required
+							maxlength="256"
+					/></label>
+					<button :disabled="state.configured && password !== confirmation">
+						{{ state.configured ? "Choose backup folder" : "Choose backup file" }}
+					</button>
+				</form>
+			</details>
 			<template v-if="!state">
 				<p v-if="busy">Checking workspace…</p>
 				<button v-else @click="send('lock')">Retry</button>

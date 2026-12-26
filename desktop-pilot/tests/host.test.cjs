@@ -433,3 +433,55 @@ test("local drawer excludes earlier entries, guards stale closes and records dif
  assert.equal(drawer(book,config).history[0].difference,-1);
  assert.throws(()=>post(close),/current shift/);
 });
+
+test("portable backup moves between unrelated protected profiles and rejects corruption and overwrite", async t=>{
+ const source=fresh(t),destination=fresh(t);
+ const protect=prefix=>({
+ isAsyncEncryptionAvailable:async()=>true,
+ encryptStringAsync:async text=>Buffer.from(prefix+text),
+ decryptStringAsync:async cipher=>{
+ const text=cipher.toString();
+ assert.ok(text.startsWith(prefix));
+ return {result:text.slice(prefix.length)};
+ }
+ });
+ let file,approve=false;
+ const picker={directory:async()=>path.dirname(source),file:async()=>file,confirm:async info=>{
+ assert.equal(info.company,config.company);
+ assert.equal(info.count,3);
+ return approve;
+ }};
+ const old=standalone(localHost(source,protect("old:"),picker));
+ const admin=await old.run(setup);
+ const team=await old.run({op:"add",name:"Clerk",pin:"617253"});
+ await old.run({op:"records",kind:"Items",revision:0,rows:[{code:"1",name:"Confidential item",unit:"Each"}]});
+ await old.run({op:"records",kind:"Opening",revision:1,rows:[{reference:"start",date:"2026-01-01",item:"1",unit:"Each",quantity:"25"}]});
+ await old.run({op:"drawer",action:"Open",revision:2,amount:"110"});
+ const expected=await old.run({op:"records"});
+ const password="portable test passphrase";
+ const restore={op:"importPortable",password};
+ const copy=await old.run({op:"exportPortable",password});
+ file=copy.path;
+ const bytes=fs.readFileSync(file);
+ for(const s of [password,config.company,"Confidential item","617253"])assert.ok(!bytes.includes(s));
+ const next=()=>standalone(localHost(destination,protect("new:"),picker));
+ const freshStore=next();
+ await assert.rejects(freshStore.run({...restore,password:"wrong recovery password"}),/Wrong recovery/);
+ file=copy.path+".broken";
+ bytes[bytes.length-1]^=1;
+ fs.writeFileSync(file,bytes);
+ await assert.rejects(freshStore.run(restore),/damaged/);
+ file=copy.path;
+ assert.equal((await freshStore.run(restore)).cancelled,true);
+ assert.equal((await freshStore.run({op:"status"})).configured,false);
+ approve=true;
+ assert.equal((await freshStore.run(restore)).restored,true);
+ await assert.rejects(freshStore.run(restore),/empty workspace/);
+ const restart=next();
+ await restart.run({op:"unlock",id:admin.account.id,pin:setup.pin});
+ assert.deepEqual(await restart.run({op:"records"}),expected);
+ assert.equal((await restart.run({op:"drawer"})).expected,110);
+ await restart.run({op:"lock"});
+ await restart.run({op:"unlock",id:team.users[1].id,pin:"617253"});
+ await assert.rejects(restart.run({op:"exportPortable",password}),/Administrator/);
+});

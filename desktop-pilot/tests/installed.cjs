@@ -260,6 +260,12 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 const copies=fs.readdirSync(dir).filter(n=>n.startsWith("standalone.sqlite.")&&n.endsWith(".backup"));
                 assert.equal(copies.length,1);
                 assert.equal(fs.readFileSync(path.join(dir,copies[0])).includes("Local Tea"),false);
+                await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({filePaths:[dir]})},dir);
+                await page.getByText("Create portable backup",{exact:true}).click();
+                await page.getByLabel("Recovery password",{exact:true}).fill("test portable password");
+                await fill("Repeat recovery password","test portable password");
+                await click("Choose backup folder");
+                await page.getByText(/Verified backup.*posabackup/).waitFor();
 				await click("Lock workspace");
 				await click("Switch to ERPNext");
 				await page.getByLabel("ERPNext site").waitFor();
@@ -269,7 +275,35 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 			assert.equal(await page.evaluate(()=>performance.getEntriesByType("resource").filter(r=>/^https?:/.test(r.name)).length),0);
 		} finally {await app.close();}
 	}
-	const bytes = fs.readFileSync(path.join(dir,"standalone.sqlite"));
+	const portable=fs.readdirSync(dir).find(n=>n.endsWith(".posabackup"));
+    assert.ok(portable);
+    const dest=path.join(dir,"replacement");
+    const app=await _electron.launch({
+       executablePath:process.env.POS_PILOT_EXE||path.resolve(__dirname,"../out/win-unpacked/POS Offline Pilot.exe"),
+       args:["--user-data-dir="+dest,"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"]
+    });
+    try{
+        const page=await app.firstWindow();
+        page.setDefaultTimeout(9000);
+        await page.context().setOffline(true);
+        await app.evaluate(({dialog},file)=>{
+          dialog.showOpenDialog=async()=>({filePaths:[file]});
+          dialog.showMessageBox=async()=>({response:1});
+        },path.join(dir,portable));
+        const click=name=>page.getByRole("button",{name,exact:true}).click();
+        await click("Use standalone POS");
+        await page.getByText("Restore portable backup",{exact:true}).click();
+        await page.getByLabel("Recovery password",{exact:true}).fill("test portable password");
+        await click("Choose backup file");
+        await page.getByLabel("Local PIN").fill("728461");
+        await click("Unlock workspace");
+        await click("Billing");
+        await page.getByText(/Receipts · 2/).waitFor();
+        await page.getByRole("button",{name:/Stock 14.5/}).waitFor();
+        await click(/^shift$/i);
+        await page.getByText(/Difference 0.00/).waitFor();
+    }finally{await app.close()}
+    const bytes = fs.readFileSync(path.join(dir,"standalone.sqlite"));
 	for (const secret of ["Sample Local Store","728461","193567","Manager"])
 		assert.equal(bytes.includes(secret),false);
 });

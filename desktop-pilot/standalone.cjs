@@ -4,7 +4,7 @@ const derive = require("node:util").promisify(scrypt);
 
 // Only the host can read credentials. Keep this database separate from the
 // ERPNext cache, so refresh, handover and delivery cannot touch local records.
-function localHost(file, safeStorage) {
+function localHost(file, safeStorage, picker) {
 	function database(fn) {
 		const db = new DatabaseSync(file);
 		try {
@@ -20,6 +20,44 @@ function localHost(file, safeStorage) {
 	const key = (pin, salt) => derive(pin, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 67108864 });
 	return {
 		generate: randomUUID,
+		...(picker ? require("./portable.cjs").portable(picker) : {}),
+		async restoreEmpty(workspace, book, check) {
+			if (!(await safeStorage.isAsyncEncryptionAvailable()))
+				throw Error("Protected storage unavailable");
+			const encrypt = async (data) => {
+				const text = JSON.stringify(data);
+				const cipher = await safeStorage.encryptStringAsync(text);
+				if ((await safeStorage.decryptStringAsync(cipher)).result !== text)
+					throw Error("Verification failed");
+				return cipher;
+			};
+			const config = await encrypt(workspace);
+			const records = await encrypt(book);
+			check();
+			database((db) => {
+				db.exec("BEGIN IMMEDIATE");
+				try {
+					db.exec(
+						"CREATE TABLE IF NOT EXISTS local_book(company TEXT PRIMARY KEY, revision INTEGER NOT NULL, cipher BLOB NOT NULL) STRICT",
+					);
+					if (
+						db.prepare("SELECT 1 FROM workspace").get() ||
+						db.prepare("SELECT 1 FROM local_book").get()
+					)
+						throw Error("Standalone: Restore requires empty storage.");
+					db.prepare("INSERT INTO workspace VALUES(1,?,?)").run(workspace.revision, config);
+					db.prepare("INSERT INTO local_book VALUES(?,?,?)").run(
+						book.company,
+						book.revision,
+						records,
+					);
+					db.exec("COMMIT");
+				} catch (e) {
+					db.exec("ROLLBACK");
+					throw e;
+				}
+			});
+		},
 		backup(company, revision, bookRevision) {
 			const path = file + "." + Date.now() + "-" + randomUUID() + ".backup";
 			return database((db) => {

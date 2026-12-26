@@ -40,6 +40,7 @@ export async function verifyOffline(signed) {
 		"auth",
 		"transport",
 		"vault",
+		"portable",
 		"standalone",
 		"snapshots",
 		"snapshotWorker",

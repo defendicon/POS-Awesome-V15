@@ -10,7 +10,7 @@ function attachTerminal(win) {
 	const wc = win.webContents;
 	const { standalone } = require("./terminal/standalone.mjs");
 	const { localHost } = require("./standalone.cjs");
-	const local = standalone(localHost(join(app.getPath("userData"), "standalone.sqlite"), safeStorage));
+	const local = standalone(localHost(join(app.getPath("userData"), "standalone.sqlite"), safeStorage, require("./portable.cjs").windowsPicker(win)));
 	ipcMain.handle("terminal:standalone", async (event, data, ...extra) => {
 		if (!authorize(wc, event, extra) || !data || JSON.stringify(data).length > (["billing","records"].includes(data.op) ? 4000000 : 4096))
 			throw Error("Invalid standalone request");
