@@ -164,10 +164,11 @@ export function standalone({
 				const book = await readBook(state.id);
 				check();
 				const result = bill(book, data, state, admin, now());
-				if (!data.sale) return result;
+				if (!data.sale && !data.refund) return result;
+				if (data.preview) return { receipt: result.entries.at(-1) };
 				await writeBook(result, check);
 				check();
-				return { receipt: result.entries.at(-1) };
+				return { receipt: result.entries.at(-1), revision: result.revision };
 			}
 			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
 			if (op === "records") {

@@ -109,12 +109,80 @@ export function quote(catalog, cfg, input) {
 		change: (cash - due) / scale,
 	};
 }
+export function refund(book, input, user, now, cfg) {
+	check(user.role === "admin", "Administrator access required.");
+	const original = book.entries.find((r) => r.kind === "Sale" && r.reference === input.original);
+	check(original, "Select an original sale.");
+	const reason = String(input.reason || "").trim();
+	check(reason && reason.length <= 120 && !/\p{Cc}/u.test(reason), "Enter a return reason.");
+	check(
+		Array.isArray(input.quantities) && input.quantities.length === original.lines.length,
+		"Check return lines.",
+	);
+	const previous = book.entries.filter((r) => r.kind === "Return" && r.original === original.reference);
+	const scale = 10 ** original.precision;
+	const minor = (n) => Math.round(n * scale);
+	const share = (amount, part, whole) =>
+		whole ? Number((BigInt(amount) * BigInt(part) + BigInt(whole) / 2n) / BigInt(whole)) : 0;
+	const lines = [];
+	let gross = 0;
+	for (const [i, l] of original.lines.entries()) {
+		const qty = fixed(input.quantities[i] || 0, 6);
+		if (!qty) continue;
+		const sold = fixed(l.quantity, 6);
+		const before = previous
+			.flatMap((r) => r.lines)
+			.filter((x) => x.index === i)
+			.reduce((n, x) => n + fixed(x.quantity, 6), 0);
+		check(before + qty <= sold, "Return exceeds remaining quantity on line " + (i + 1));
+		const base = BigInt(Math.round(l.received * 1e6)) * BigInt(qty);
+		check(base % BigInt(sold) === 0n, "Return quantity exceeds base precision.");
+		const amount = share(minor(l.amount), before + qty, sold) - share(minor(l.amount), before, sold);
+		gross += amount;
+		lines.push({
+			...l,
+			index: i,
+			quantity: qty / 1e6,
+			received: Number(base / BigInt(sold)) / 1e6,
+			amount: amount / scale,
+		});
+	}
+	check(lines.length, "Enter a return quantity.");
+	const sum = (field) => previous.reduce((n, r) => n + minor(r[field]), 0);
+	const cumulative = sum("gross") + gross;
+	const discount = share(minor(original.discount), cumulative, minor(original.gross)) - sum("discount");
+	const tax = share(minor(original.tax), cumulative, minor(original.gross)) - sum("tax");
+	const total = gross - discount + tax;
+	const bank = share(minor(original.bank), sum("total") + total, minor(original.total)) - sum("bank");
+	const date = new Intl.DateTimeFormat("sv-SE", { timeZone: cfg.timezone }).format(new Date(now));
+	check(date >= original.date, "Check terminal date.");
+	return {
+		...original,
+		lines,
+		kind: "Return",
+		original: original.reference,
+		reference: "R-" + (book.revision + 1),
+		reason,
+		date,
+		created: now,
+		cashier: user.name,
+		by: user.id,
+		gross: gross / scale,
+		discount: discount / scale,
+		tax: tax / scale,
+		total: total / scale,
+		cash: (total - bank) / scale,
+		due: (total - bank) / scale,
+		bank: bank / scale,
+		change: 0,
+	};
+}
 export function bill(book, data, state, user, now) {
 	const cfg = state.settings;
 	const history = book.entries.filter(
-		(r) => r.kind === "Sale" && (user.role === "admin" || r.by === user.id),
+		(r) => ["Sale", "Return"].includes(r.kind) && (user.role === "admin" || r.by === user.id),
 	);
-	if (!data.sale)
+	if (!data.sale && !data.refund)
 		return {
 			entries: book.entries.filter((r) =>
 				["Items", "Units", "Customers", "Prices"].includes(r.kind),
@@ -127,6 +195,12 @@ export function bill(book, data, state, user, now) {
 		data.revision === book.revision,
 		"Register changed. Reload and check receipts before retrying.",
 	);
+	if (data.refund) {
+		const receipt = refund(book, data.refund, user, now, cfg);
+		const entries = [...book.entries, receipt];
+		inventory(entries, cfg.allowNegativeStock === true, book.entries.length);
+		return { entries, company: state.id, revision: book.revision + 1 };
+	}
 	const input = data.sale;
 	const result = quote(catalogue(book.entries, cfg, input.customer), cfg, input);
 	check(result.change >= 0, "Payment is short.");
@@ -153,6 +227,7 @@ export function receiptText(r) {
 		r.company,
 		r.warehouse,
 		r.kind + " " + r.reference + "  " + r.date,
+		r.original ? "Refund for " + r.original + " · " + r.reason : "",
 		r.cashier + " · " + r.customer,
 		r.list + " · " + r.currency,
 		...r.lines.map(

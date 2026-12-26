@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, onMounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import { catalogue, quote, receiptText } from "../offline/terminal/billing.mjs";
-const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
+const props = defineProps<{ admin: boolean; host: TerminalHost; settings: Record<string, any> }>();
 type Line = { item: string; unit: string; quantity: string };
 const blank = () => ({
 	customer: "",
@@ -71,13 +71,45 @@ async function load(post = false) {
 		});
 		if (!result.value || result.error)
 			throw Error(result.error || "Check saved receipts before retrying.");
-		if (post) receipt.value = (result.value as any).receipt;
-		else {
+		if (post) {
+			receipt.value = (result.value as any).receipt;
+			book.value.revision = (result.value as any).revision;
+		} else {
 			book.value = result.value;
 			receipt.value = null;
 		}
 		sale.value = blank();
 		search.value = "";
+	});
+}
+const quantities = ref<string[]>([]),
+	reason = ref(""),
+	preview = ref<any>();
+function resetRefund() {
+	quantities.value = [];
+	reason.value = "";
+	preview.value = null;
+}
+async function processRefund(confirm = false) {
+	await run(async () => {
+		const result = await props.host.standalone!({
+			op: "billing",
+			revision: book.value.revision,
+			preview: !confirm,
+			refund: {
+				original: receipt.value.reference,
+				quantities: receipt.value.lines.map(
+					(_: unknown, i: number) => quantities.value[i] || "0",
+				),
+				reason: reason.value,
+			},
+		});
+		if (result.error || !result.value) throw Error(result.error || "Unable to return items.");
+		const copy = (result.value as any).receipt;
+		if (confirm) {
+			receipt.value = copy;
+			resetRefund();
+		} else preview.value = copy;
 	});
 }
 async function print() {
@@ -108,7 +140,34 @@ onMounted(() => load());
 				<option value="">System printer</option>
 				<option v-for="p in printers" :key="p">{{ p }}</option>
 			</select>
-			<button @click="load()">New sale</button>
+			<details v-if="admin && receipt.kind === 'Sale'">
+				<summary>Return items</summary>
+				<template v-if="!preview">
+					<label v-for="(line, i) in receipt.lines" :key="i"
+						>{{ line.name }} · {{ line.quantity }} {{ line.unit }} sold
+						<input
+							v-model="quantities[i]"
+							aria-label="Return quantity"
+							inputmode="decimal"
+							placeholder="0"
+					/></label>
+					<label>Return reason<input v-model="reason" maxlength="120" /></label>
+					<button @click="processRefund()">Review refund</button>
+				</template>
+				<template v-else
+					><p style="white-space: pre-wrap">{{ receiptText(preview) }}</p>
+					<button @click="processRefund(true)">Confirm refund and restock</button>
+					<button @click="preview = null">Edit refund</button></template
+				>
+			</details>
+			<button
+				@click="
+					resetRefund();
+					load();
+				"
+			>
+				New sale
+			</button>
 		</template>
 		<template v-else-if="book">
 			<details>

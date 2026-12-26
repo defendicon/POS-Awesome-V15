@@ -68,8 +68,7 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 		state.value = result.value as View;
 		selected.value = state.value.users[0]?.id || "";
 		navigate(["add", "enable", "reset"].includes(op) ? "staff" : "overview");
-		if (["settings", "add", "enable", "reset"].includes(op))
-			notice.value = "Saved on this device.";
+		if (["settings", "add", "enable", "reset"].includes(op)) notice.value = "Saved on this device.";
 	} catch (e) {
 		error.value = e instanceof Error ? e.message : "Could not open local storage.";
 	} finally {
@@ -83,9 +82,7 @@ onMounted(() => void send("status"));
 	<div class="workspace">
 		<div class="row">
 			<div>
-				<small>{{
-					account ? account.name + " · " + account.role : "LOCAL WORKSPACE"
-				}}</small>
+				<small>{{ account ? account.name + " · " + account.role : "LOCAL WORKSPACE" }}</small>
 				<h1>
 					{{
 						state?.settings?.company ||
@@ -101,8 +98,7 @@ onMounted(() => void send("status"));
 			</button>
 		</div>
 		<p v-if="!account">
-			Company data stays on this device. Switching workspaces does not import or upload
-			records.
+			Company data stays on this device. Switching workspaces does not import or upload records.
 		</p>
 		<p v-if="error" role="alert">{{ error }}</p>
 		<p v-if="notice" role="status">{{ notice }}</p>
@@ -135,16 +131,20 @@ onMounted(() => void send("status"));
 				<button>Unlock workspace</button>
 			</form>
 			<template v-else>
-				<nav v-if="account"><button :class="{outline:page!=='billing'}" @click="navigate('billing')">Billing</button><template v-if="admin">
-					<button
-						v-for="tab in ['overview', 'records', 'settings', 'staff'] as const"
-						:key="tab"
-						:class="{ outline: page !== tab }"
-						@click="navigate(tab)"
-					>
-						{{ tab }}
-					</button>
-				</template></nav>
+				<nav v-if="account">
+					<button :class="{ outline: page !== 'billing' }" @click="navigate('billing')">
+						Billing</button
+					><template v-if="admin">
+						<button
+							v-for="tab in ['overview', 'records', 'settings', 'staff'] as const"
+							:key="tab"
+							:class="{ outline: page !== tab }"
+							@click="navigate(tab)"
+						>
+							{{ tab }}
+						</button>
+					</template>
+				</nav>
 				<form
 					v-if="!state.configured || (admin && page === 'settings')"
 					@submit.prevent="
@@ -165,10 +165,7 @@ onMounted(() => void send("status"));
 								placeholder="Your business"
 						/></label>
 						<label
-							>Warehouse<input
-								v-model.trim="config.warehouse"
-								required
-								maxlength="80"
+							>Warehouse<input v-model.trim="config.warehouse" required maxlength="80"
 						/></label>
 						<label
 							>Currency code<input
@@ -186,10 +183,7 @@ onMounted(() => void send("status"));
 								max="4"
 						/></label>
 						<label
-							>Price list<input
-								v-model.trim="config.priceList"
-								required
-								maxlength="80"
+							>Price list<input v-model.trim="config.priceList" required maxlength="80"
 						/></label>
 						<label
 							>Default customer<input
@@ -210,15 +204,13 @@ onMounted(() => void send("status"));
 							>Time zone<input v-model.trim="config.timezone" required maxlength="80"
 						/></label>
 						<label class="check"
-							><input v-model="config.allowNegativeStock" type="checkbox" /> Allow
-							negative stock</label
+							><input v-model="config.allowNegativeStock" type="checkbox" /> Allow negative
+							stock</label
 						>
 					</div>
 					<template v-if="!state.configured">
 						<h2>Administrator</h2>
-						<label
-							>Admin name<input v-model.trim="name" required maxlength="80"
-						/></label>
+						<label>Admin name<input v-model.trim="name" required maxlength="80" /></label>
 						<div class="grid">
 							<label
 								>Admin PIN (6–12 digits)<input
@@ -271,11 +263,7 @@ onMounted(() => void send("status"));
 							</button>
 						</div>
 					</div>
-					<form
-						@submit.prevent="
-							send(reset ? 'reset' : 'add', { id: reset?.id, name, pin })
-						"
-					>
+					<form @submit.prevent="send(reset ? 'reset' : 'add', { id: reset?.id, name, pin })">
 						<h2>{{ reset ? "Change PIN for " + reset.name : "New cashier" }}</h2>
 						<label v-if="!reset"
 							>Cashier name<input v-model.trim="name" maxlength="80" required
@@ -314,9 +302,18 @@ onMounted(() => void send("status"));
 						</div>
 					</form>
 				</template>
-				<LocalBilling v-else-if="page==='billing' && state.settings" :host="host" :settings="state.settings" />
-<RegisterBook v-else-if="admin && page==='records' && state.settings" :host="host" :settings="state.settings" />
- <template v-else-if="state.settings">
+				<LocalBilling
+					:admin="admin"
+					v-else-if="page === 'billing' && state.settings"
+					:host="host"
+					:settings="state.settings"
+				/>
+				<RegisterBook
+					v-else-if="admin && page === 'records' && state.settings"
+					:host="host"
+					:settings="state.settings"
+				/>
+				<template v-else-if="state.settings">
 					<div class="grid">
 						<div
 							class="tile"
@@ -332,9 +329,7 @@ onMounted(() => void send("status"));
 							><strong>{{ value }}</strong>
 						</div>
 					</div>
-					<p role="status">
-						Open Billing to start a local sale.
-					</p>
+					<p role="status">Open Billing to start a local sale.</p>
 				</template>
 			</template>
 		</fieldset>

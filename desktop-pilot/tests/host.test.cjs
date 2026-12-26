@@ -373,3 +373,20 @@ test("local billing uses stored prices and atomic stock, payment and revision gu
  assert.throws(()=>post(next,sale),/Register changed/);
  assert.equal(bill(next,{},state,{id:"other",role:"cashier"}).history.length,0);
 });
+
+test("partial returns reconcile original fractional tax, tender, discount and stock exactly once",()=>{
+ const {bill}=require("../../frontend/src/offline/terminal/billing.mjs");
+ const {inventory}=require("../../frontend/src/offline/terminal/records.mjs");
+ const admin={id:"u",role:"admin",name:"Admin"}, state={settings:config,id:"company"};
+ const receipt={kind:"Sale",date:"2025-01-01",reference:"S-5",precision:3,lines:[{item:"A",quantity:3,received:6,amount:20}],gross:20,discount:1,tax:0.777,total:19.777,bank:9.5};
+ let book={revision:5,entries:[{kind:"Items",code:"A",unit:"Each"},{kind:"Opening",date:receipt.date,item:"A",received:6},receipt]};
+ const post=(user=admin)=>bill(book,{revision:book.revision,refund:{original:"S-5",reason:"Damage",quantities:["1"]}},state,user,Date.UTC(2026,2,1));
+ assert.throws(()=>post({...admin,role:"cashier"}),/Administrator/);
+ for(let i=0;i<3;i++)book=post();
+ assert.throws(()=>post(),/remaining/);
+ for(const field of ["gross","discount","tax","total","bank"]){
+ const refunded=book.entries.slice(3).reduce((sum,r)=>sum+Math.round(r[field]*1000),0);
+ assert.equal(refunded,Math.round(receipt[field]*1000));
+ }
+ assert.equal(inventory(book.entries).Inventory[0].quantity,6);
+});

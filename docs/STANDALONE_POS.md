@@ -55,3 +55,9 @@ Admins and cashiers can open **Billing**. Set up items, stock and prices under *
 Discount is invoice-wide, in currency or percent. Tax is an additional percentage of the discounted subtotal. Both default to zero. Set the optional second payment amount and leave cash blank to tender the exact remainder. **Pay** records a local fully paid sale and deducts stock in one save. Cash given above the remainder is change. No external bank transaction is initiated.
 
 Use **Receipts** for reprints. Cashiers see their own receipts and admins see all. Print through the system dialog or select a QZ Tray printer. Check history before retrying after interruptions. Standalone sales do not post to ERPNext or change the web POS register.
+
+## Admin returns in 0.39.0
+
+Open Billing → Receipts and select an original sale. Under **Return items**, enter quantities in the sold units and a reason. Review the refund before confirming. Confirmation adds stock back and creates a separate refund receipt. The original sale stays in history. Only administrators can confirm returns.
+
+Refunds use saved amounts and base quantities. Cumulative rounding reconciles discounts, tax and split tender when the last units are returned. A refund records the original payment split locally. The operator must separately hand back cash or process external refunds. Only use this for stock suitable for return to inventory.

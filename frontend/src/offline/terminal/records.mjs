@@ -24,7 +24,7 @@ export function inventory(entries, allowNegative = true, previousCount = 0) {
 				barcode: r.barcode,
 				quantity: 0,
 			});
-		if (r.kind === "Sale")
+		if (r.kind === "Sale" || r.kind === "Return")
 			for (const line of r.lines)
 				movements.push({
 					...line,
@@ -32,7 +32,8 @@ export function inventory(entries, allowNegative = true, previousCount = 0) {
 					date: r.date,
 					reference: r.reference,
 					by: r.by,
-					direction: "Out",
+					direction: r.kind === "Sale" ? "Out" : "In",
+					reason: r.reason,
 					source: r,
 				});
 		if (["Opening", "Purchases", "Adjustments"].includes(r.kind)) movements.push(r);
