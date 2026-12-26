@@ -1,4 +1,4 @@
-const { app, Tray, Menu, nativeImage, powerMonitor } = require("electron");
+const { app, Tray, Menu, nativeImage, powerMonitor, net } = require("electron");
 const { hasSession, readSession } = require("./auth.cjs");
 const { siteOrigin } = require("./transport.cjs");
 const { listenCatalog } = require("./terminal/catalogEvents.mjs");
@@ -203,7 +203,14 @@ function watch(win, controller, monitor, background) {
 			wake();
 		}
 	}
+	let online = net.isOnline();
+	const connectivity = setInterval(() => {
+		const current = net.isOnline();
+		if (!online && current) wake();
+		online = current;
+	}, 5000);
 	function stop() {
+		clearInterval(connectivity);
 		quitting = true;
 		background?.stop();
 		detach();

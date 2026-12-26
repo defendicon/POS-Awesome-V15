@@ -370,6 +370,10 @@ test("standalone restores its own protected session in the tray without unlockin
  await page.getByLabel("Local PIN").fill("617253");
  await click("Unlock workspace");
  await click("ERPNext");
+ await page.getByText("Background sync history",{exact:true}).waitFor();
+ await click("Sync now");
+ for(let i=0;i<50&&(await app.evaluate(()=>globalThis.pulls))<2;i++)await new Promise(resolve=>setTimeout(resolve,200));
+ assert.ok(await app.evaluate(()=>globalThis.pulls>=2));
  await click("Stop background sync and forget its session");
  await page.getByText(/Background sync ·/).waitFor({state:"hidden"});
  assert.equal(fs.existsSync(path.join(dir,"standalone-session.bin")),false);

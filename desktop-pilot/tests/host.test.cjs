@@ -640,3 +640,15 @@ test("background survives network loss, guards account and scope, and cancels la
  await bg.disable();assert.equal(bg.status().state,"off");
  bg.stop();await bg.run();assert.equal(writes,1);
 });
+
+test("standalone sync history is bounded and survives restart without customer or credential data",t=>{
+ const path=fresh(t);
+ const first=localHost(path,{});
+ for(let i=1;i<=102;i++)first.logSync({state:i%2?"synced":"retrying",checked:i,uploaded:i,downloaded:2,secret:"sensitive"});
+ const rows=localHost(path,{}).syncHistory();
+ assert.equal(rows.length,100);
+ assert.equal(rows.at(-1).checked,3);
+ assert.equal(rows[0].state,"retrying");
+ assert.equal(rows[1].uploaded,101);
+ assert.ok(!fs.readFileSync(path).includes("sensitive"));
+});

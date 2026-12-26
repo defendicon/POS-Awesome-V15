@@ -20,7 +20,17 @@ export function erpBackground({
 		rerun = false;
 	let state = "waiting",
 		lastSuccess = 0;
+	let uploaded = 0,
+		downloaded = 0;
 	const status = () => ({ enabled: enabled(), state: enabled() ? state : "off", lastSuccess });
+	function report() {
+		const history = store.syncHistory?.() || [];
+		return {
+			...status(),
+			lastSuccess: lastSuccess || history.find((x) => x.state === "synced")?.checked || 0,
+			history,
+		};
+	}
 	function mark(value) {
 		state = value;
 		notify(status());
@@ -81,13 +91,16 @@ export function erpBackground({
 		check();
 		const bridge = erpLink(async () => {
 			const session = await restore(saved.site, saved.user, signal);
-			if (!session) throw Error("Session unavailable");
+			if (!session) throw Error("Standalone: Session expired.");
 			try {
 				check();
-				if ((await session.call("user")) !== saved.user) throw Error("Account changed");
+				if ((await session.call("user")) !== saved.user)
+					throw Error("Standalone: Session expired.");
 				return session;
 			} catch (error) {
 				await session.clear();
+				if (/Invalid ERPNext session|Access denied/.test(error.message))
+					throw Error("Standalone: Session expired.");
 				throw error;
 			}
 		});
@@ -119,9 +132,12 @@ export function erpBackground({
 			)
 				await store.save(row.revision, local, check);
 			check();
+			uploaded = local.erp.accepted;
+			downloaded = local.erp.pulled || 0;
 			lastSuccess = now();
 			return "synced";
 		} catch (error) {
+			if (error.message === "Standalone: Session expired.") return "expired";
 			if (local.erp?.error && !signal.aborted) {
 				await store.save(row.revision, local, check);
 				return "review";
@@ -140,6 +156,7 @@ export function erpBackground({
 		cancel(timer);
 		const task = new AbortController();
 		flight = task;
+		uploaded = downloaded = 0;
 		mark("syncing");
 		let result = "retrying";
 		try {
@@ -149,6 +166,13 @@ export function erpBackground({
 		} finally {
 			flight = undefined;
 			if (!stopped && enabled()) {
+				if (result !== "waiting") {
+					try {
+						store.logSync?.({ checked: now(), state: result, uploaded, downloaded });
+					} catch (e) {
+						console.warn("Background history unavailable", e.name);
+					}
+				}
 				mark(result);
 				failures = result === "retrying" ? Math.min(5, failures + 1) : 0;
 				const delay = rerun
@@ -168,5 +192,5 @@ export function erpBackground({
 		cancel(timer);
 		flight?.abort();
 	}
-	return { run, wake, pause, resume, disable, status, stop, enabled };
+	return { run, wake, pause, resume, disable, status, report, stop, enabled };
 }

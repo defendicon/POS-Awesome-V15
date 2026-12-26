@@ -280,13 +280,18 @@ export function standalone({
 				await background.disable();
 				return background.status();
 			}
+			if (op === "erpRetry") {
+				requireLocal(background?.enabled(), "Enable background sync first.");
+				background.wake(0);
+				return { queued: true };
+			}
 			if (op === "erpStatus") {
 				const book = await readBook(state.id);
 				check();
 				return {
 					saved: state.erp || null,
 					revision: book.revision,
-					background: background?.status(),
+					background: background?.report(),
 				};
 			}
 			if (op === "erpInspect") return await link.inspect(data, state, check);

@@ -50,6 +50,10 @@ async function run(op: string) {
 		});
 		if (!result.value || result.error) throw Error(result.error || "ERPNext unavailable.");
 		const data = result.value as any;
+		if (op === "erpRetry") {
+			worker.value.state = "queued";
+			return;
+		}
 		if (op === "erpDisable") {
 			background.value = false;
 			worker.value = data;
@@ -104,9 +108,20 @@ onUnmounted(() => clearInterval(timer));
 					· {{ new Date(worker.lastSuccess).toLocaleString() }}</span
 				>
 			</p>
+			<p v-if="worker.state === 'expired'">Session expired. Sign in again and run sync.</p>
+			<p v-if="worker.state === 'review'">Check the saved mapping and pending ERPNext records.</p>
+			<p v-if="worker.state === 'retrying'">Connection or sync failed. Retrying automatically.</p>
+			<button @click="run('erpRetry')">Sync now</button>
 			<button @click="run('erpRefresh')">Refresh status</button>
 			<button @click="run('erpDisable')">Stop background sync and forget its session</button>
 		</div>
+		<details v-if="worker?.history?.length">
+			<summary>Background sync history</summary>
+			<p v-for="(row, i) in worker.history" :key="i">
+				{{ new Date(row.checked).toLocaleString() }} · {{ row.state }} ·
+				{{ row.uploaded }} uploaded · {{ row.downloaded }} downloaded
+			</p>
+		</details>
 		<p>Records go to POS Standalone Record. Leave posting off for staging only.</p>
 		<p v-if="saved">
 			{{ saved.complete ? "Last upload" : "Incomplete" }} · {{ saved.accepted }} /

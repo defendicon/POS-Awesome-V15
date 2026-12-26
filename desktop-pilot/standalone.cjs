@@ -17,9 +17,36 @@ function localHost(file, safeStorage, picker) {
 			db.close();
 		}
 	}
+	function syncLog(fn) {
+		return database((db) => {
+			db.exec(
+				"CREATE TABLE IF NOT EXISTS standalone_sync_log(id INTEGER PRIMARY KEY, checked INTEGER NOT NULL, state TEXT NOT NULL, uploaded INTEGER NOT NULL, downloaded INTEGER NOT NULL) STRICT",
+			);
+			return fn(db);
+		});
+	}
 	const key = (pin, salt) => derive(pin, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 67108864 });
 	return {
 		generate: randomUUID,
+		syncHistory() {
+			return syncLog((db) =>
+				db
+					.prepare(
+						"SELECT checked,state,uploaded,downloaded FROM standalone_sync_log ORDER BY id DESC LIMIT 100",
+					)
+					.all(),
+			);
+		},
+		logSync({ checked, state, uploaded, downloaded }) {
+			syncLog((db) => {
+				db.prepare(
+					"INSERT INTO standalone_sync_log(checked,state,uploaded,downloaded) VALUES (?,?,?,?)",
+				).run(checked, state, uploaded, downloaded);
+				db.exec(
+					"DELETE FROM standalone_sync_log WHERE id <= (SELECT MAX(id)-100 FROM standalone_sync_log)",
+				);
+			});
+		},
 		...(picker ? require("./portable.cjs").portable(picker) : {}),
 		async restoreEmpty(workspace, book, check) {
 			if (!(await safeStorage.isAsyncEncryptionAvailable()))
