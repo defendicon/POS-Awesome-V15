@@ -2,6 +2,7 @@
 import { ref, onMounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
+const automatic = ref(false);
 const site = ref(""),
 	profile = ref(""),
 	target = ref<any>(),
@@ -19,6 +20,7 @@ async function run(op: string) {
 	try {
 		const result = await props.host.standalone!({
 			op,
+			automatic: automatic.value,
 			site: site.value,
 			profile: profile.value,
 			cash: cash.value,
@@ -53,10 +55,7 @@ onMounted(() => run("erpStatus"));
 <template>
 	<fieldset :disabled="busy">
 		<h2>ERPNext connection</h2>
-		<p>
-			Optional one-way copy to POS Standalone Record. This does not submit invoices or change
-			ERPNext stock or accounts.
-		</p>
+		<p>Records go to POS Standalone Record. Leave posting off for staging only.</p>
 		<p v-if="saved">
 			{{ saved.complete ? "Last upload" : "Incomplete" }} · {{ saved.accepted }} /
 			{{ saved.total }} · {{ saved.target.company }}
@@ -66,6 +65,9 @@ onMounted(() => run("erpStatus"));
 			>
 		</p>
 		<p v-if="saved?.complete && saved.revision !== revision">Register changes pending</p>
+		<p v-if="saved?.posted">
+			{{ Object.keys(saved.posted).length }} submitted · {{ saved.error || "No posting errors" }}
+		</p>
 		<p v-if="error" role="alert">{{ error }}</p>
 		<form @submit.prevent="run('erpInspect')">
 			<label
@@ -103,7 +105,15 @@ onMounted(() => run("erpStatus"));
 				Send all saved business records and staff names and roles. PINs and login credentials stay
 				local. The first upload binds this store to this site and profile.
 			</p>
-			<button>Sync standalone records</button>
+			<label
+				><input type="checkbox" v-model="automatic" /> Submit all unposted invoices, stock and
+				expenses, including historical entries</label
+			>
+			<p v-if="automatic">
+				This changes ERPNext stock and accounts. Link masters and check existing history first.
+				Expense accounts must use their full ERPNext names.
+			</p>
+			<button>{{ automatic ? "Sync and submit" : "Sync standalone records" }}</button>
 		</form>
 		<p v-if="busy" role="status">Working…</p>
 	</fieldset>

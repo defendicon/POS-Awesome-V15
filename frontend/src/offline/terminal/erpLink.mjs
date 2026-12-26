@@ -104,7 +104,28 @@ export function erpLink(connect) {
 				mapping.customer,
 			"Check payment and customer mappings.",
 		);
-		const rows = recordsForERP(book, state.users);
+		const all = recordsForERP(book, state.users);
+		const previous = state.erp;
+		const keys = await Promise.all(
+			all.map(async (row) => {
+				const bytes = await globalThis.crypto.subtle.digest(
+					"SHA-256",
+					new TextEncoder().encode(JSON.stringify(row)),
+				);
+				return Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, "0")).join("");
+			}),
+		);
+		check();
+		const known = new Set(previous?.uploaded || []);
+		const rows = all.filter((r, i) => !known.has(keys[i]));
+		const posted = { ...previous?.posted };
+		const automatic = data.automatic === true;
+		if (previous?.posted && Object.keys(posted).length)
+			ensure(
+				JSON.stringify(previous.mapping) === JSON.stringify(mapping) &&
+					JSON.stringify(previous.target) === JSON.stringify(target),
+				"Posting mapping changed. Review the register.",
+			);
 		const counts = { created: 0, updated: 0, unchanged: 0 };
 		state.erp = {
 			site: session.site,
@@ -112,10 +133,13 @@ export function erpLink(connect) {
 			mapping,
 			complete: false,
 			total: rows.length,
+			automatic,
+			posted,
+			uploaded: previous?.uploaded || [],
 			accepted: 0,
 		};
 		await persist();
-		for (let i = 0; i < rows.length; i += 100) {
+		for (let i = 0; i < Math.max(1, rows.length); i += 100) {
 			check();
 			const batch = rows.slice(i, i + 100);
 			let result;
@@ -145,6 +169,44 @@ export function erpLink(connect) {
 			);
 			for (const k of Object.keys(counts)) counts[k] += result.counts[k];
 			state.erp.accepted += batch.length;
+		}
+		state.erp.uploaded = keys;
+		if (automatic) {
+			await persist();
+			for (const [i, record] of all.entries()) {
+				if (
+					!["Sale", "Return", "Purchases", "Opening", "Adjustments", "Expenses"].includes(
+						record.kind,
+					) ||
+					posted[keys[i]]
+				)
+					continue;
+				check();
+				let result;
+				try {
+					result = await session.call(
+						"standalonePost",
+						{ source: state.id, target, record },
+						csrf,
+					);
+				} catch {
+					state.erp.error = record.kind + " " + record.reference;
+					await persist();
+					throw Error(
+						"Standalone: Posting paused at " +
+							state.erp.error +
+							". Check ERPNext mappings, ledger and permissions. Retry after correction.",
+					);
+				}
+				check();
+				ensure(
+					result?.source === state.id &&
+						result.reference === record.reference &&
+						result.document,
+					"Invalid posting response.",
+				);
+				posted[keys[i]] = result.document;
+			}
 		}
 		state.erp = { ...state.erp, complete: true, counts, revision: book.revision, at: Date.now() };
 		await persist();

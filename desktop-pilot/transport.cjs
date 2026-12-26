@@ -4,6 +4,7 @@ const paths = new Map(
 	Object.entries({
 		user: "frappe.auth.get_logged_user",
  standaloneProfile:api+"standalone_sync.inspect_profile",
+ standalonePost:api+"standalone_sync.post_record",
  standaloneBatch:api+"standalone_sync.ingest",
 		handover: api + "terminal_cutover.status",
 		checkpoint: sync + "terminal_changes.checkpoint",
@@ -58,7 +59,7 @@ function transport(origin, fetch) {
 		if (!paths.has(operation)) throw Error("Unsupported request");
 		const url = new URL("/api/method/" + paths.get(operation), site);
 		const posting =
- operation==="standaloneBatch"||
+ operation==="standaloneBatch"||operation==="standalonePost"||
 			operation === "syncClose" ||
 			operation === "openShift" ||
 			operation === "previewClose" ||

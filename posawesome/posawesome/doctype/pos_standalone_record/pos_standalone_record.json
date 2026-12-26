@@ -16,7 +16,8 @@
     "payload",
     "linked_name",
     "linked_by",
-    "linked_at"
+    "linked_at",
+    "payment_entry"
   ],
   "fields": [
     {
@@ -109,6 +110,13 @@
       "fieldtype": "Datetime",
       "read_only": 1,
       "in_list_view": 0
+    },
+    {
+      "fieldname": "payment_entry",
+      "label": "Payment Entry",
+      "fieldtype": "Link",
+      "options": "Payment Entry",
+      "read_only": 1
     }
   ],
   "permissions": [

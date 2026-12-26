@@ -526,3 +526,35 @@ test("optional ERPNext bridge keeps PINs local and reconciles retry after lost r
  await run({op:"lock"});
  await assert.rejects(run(push),/Administrator/);
 });
+
+test("incremental sync stages only edits and retries uncertain posting once",async()=>{
+ const {erpLink}=require("../../frontend/src/offline/terminal/erpLink.mjs");
+ const target={profile:"Retail",company:"A",currency:"pkr",payments:["Cash","Bank"]};
+ const staged=[],docs=new Map();
+ let lost=true,attempts=0;
+ const link=erpLink(async()=>({site:"https://example.test",clear:async()=>{},call:async(op,a)=>{
+ if(op==="standaloneProfile")return {target,token:"csrf"};
+ if(op==="standaloneBatch"){
+ staged.push(a.rows.length);
+ return {accepted:a.rows.length,source:a.source,version:a.version,counts:{created:a.rows.length,updated:0,unchanged:0}};
+ }
+ assert.equal(op,"standalonePost"); attempts++;
+ if(!docs.has(a.record.reference))docs.set(a.record.reference,"INV-1");
+ if(lost){lost=false;throw Error("timeout")}
+ return {source:a.source,document:docs.get(a.record.reference),reference:a.record.reference};
+ }}));
+ const state={settings:config,users:[],id:"one"};
+ const book={entries:[{kind:"Sale",reference:"S-1"},{kind:"Items",name:"Tea",code:"A"}],revision:1};
+ const data={profile:"Retail",cash:"Cash",bank:"Bank",customer:"Guest"};
+ await link.inspect(data,state,()=>{});
+ const sync=()=>link.push(data,state,book,3,()=>{},async()=>{});
+ await sync();assert.equal(attempts,0);
+ data.automatic=true;
+ await assert.rejects(sync(),/paused/);
+ await sync();
+ book.entries[1].name="Milk";
+ await sync();
+ assert.deepEqual(staged,[2,0,0,1]);
+ assert.equal(docs.size,1);
+ assert.equal(attempts,2);
+});

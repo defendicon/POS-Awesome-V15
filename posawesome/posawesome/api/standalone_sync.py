@@ -61,6 +61,10 @@ def receive(source, target, version, row):
     if old:
         if old.company != target["company"] or old.pos_profile != target["profile"]:
             frappe.throw("Source already linked elsewhere.")
+        if kind == "Settings":
+            prior = json.loads(old.payload)
+            if prior.get("target", {}).get("warehouse") != row["target"].get("warehouse"):
+                frappe.throw("Warehouse changed. Reconcile the source before changing warehouse.")
         if kind == "Settings" and version < int(old.source_version):
             frappe.throw("This backup predates the latest synced version.")
         if old.payload == payload:
@@ -314,3 +318,155 @@ def invoice_draft(name):
                 or Decimal(str(doc.paid_amount or 0)) != sign * Decimal(str(data["total"]))):
             frappe.throw("Taxes, discount or payment differ. Check POS Profile.")
     return store_link(row, doc)
+
+
+def payment_account(row, header, method):
+    mapping = header["mapping"]
+    key = next((k for k in ("cash", "bank") if method and mapping["local"].get(k) == method), None)
+    if not key or mapping.get(key) not in header["target"]["payments"]:
+        frappe.throw("Unknown payment method.")
+    account = frappe.db.get_value("Mode of Payment Account",
+        {"parent": mapping[key], "company": row.company}, "default_account")
+    if not account:
+        frappe.throw("Configure payment account.")
+    return account
+
+
+def movement_fields(row, data, header):
+    from decimal import Decimal
+    marker = "Standalone " + row.source_key
+    values = dict(doctype=TARGETS[row.record_kind], company=row.company, posting_date=data["date"])
+    company = frappe.get_doc("Company", row.company)
+    if company.default_currency != header["target"]["currency"]:
+        frappe.throw("Local stock and cash movements require company currency.")
+    if row.record_kind == "Expenses":
+        account = frappe.get_doc("Account", data["account"])
+        account.check_permission("read")
+        if (account.company != row.company or account.root_type != "Expense" or account.is_group
+                or account.disabled or account.account_currency != company.default_currency):
+            frappe.throw("Choose an enabled company expense account.")
+        amount = Decimal(str(data["amount"]))
+        if not amount.is_finite() or amount <= 0 or amount > 1000000000:
+            frappe.throw("Invalid expense amount.")
+        paid_from = payment_account(row, header, data["method"])
+        if frappe.db.get_value("Account", paid_from, "account_currency") != company.default_currency:
+            frappe.throw("Payment account currency mismatch.")
+        return dict(**values, voucher_type="Journal Entry", user_remark=marker, accounts=[
+            dict(account=account.name, debit_in_account_currency=float(amount), cost_center=company.cost_center),
+            dict(account=paid_from, credit_in_account_currency=float(amount))])
+    warehouse = header["target"]["warehouse"]
+    item = mapped(row, "Items", code=data["item"])
+    product = frappe.get_doc("Item", item)
+    product.check_permission("read")
+    qty = Decimal(str(data["received"]))
+    if not qty.is_finite() or qty <= 0 or not product.is_stock_item or product.has_batch_no or product.has_serial_no:
+        frappe.throw("Review stock quantity or item tracking.")
+    opening = row.record_kind == "Opening"
+    direction = "In" if opening else data["direction"]
+    if direction not in ("In", "Out"):
+        frappe.throw("Invalid stock direction.")
+    filters = dict(item_code=item, warehouse=warehouse)
+    rate = frappe.db.get_value("Bin", filters, "valuation_rate") or product.valuation_rate
+    if direction == "In" and (not rate or float(rate) <= 0):
+        frappe.throw("Set an ERPNext valuation rate before receiving stock.")
+    if opening:
+        if frappe.db.exists("Stock Ledger Entry", dict(**filters, is_cancelled=0)):
+            frappe.throw("Existing ledger. Reconcile opening stock before sync.")
+        return dict(**values, purpose="Opening Stock", set_posting_time=1,
+                    items=[dict(**filters, qty=float(qty), valuation_rate=rate)])
+    purpose = "Material Receipt" if direction == "In" else "Material Issue"
+    line = dict(item_code=item, qty=float(qty), uom=product.stock_uom, conversion_factor=1)
+    if direction == "In":
+        line.update(t_warehouse=warehouse, basic_rate=rate)
+    else:
+        line.update(s_warehouse=warehouse)
+    return dict(**values, purpose=purpose, stock_entry_type=purpose, remarks=marker,
+                set_posting_time=1, items=[line])
+
+
+POSTABLE = {"Sale", "Return", "Purchases", "Expenses", "Opening", "Adjustments"}
+
+
+def submit_record(row, data, header):
+    from decimal import Decimal
+    kind = row.record_kind
+    invoice = kind in ("Sale", "Return", "Purchases")
+    if row.linked_name:
+        doc = frappe.get_doc(TARGETS[kind], row.linked_name)
+        doc.check_permission("read")
+        if doc.docstatus == 1:
+            if doc.company != row.company:
+                frappe.throw("Linked company mismatch.")
+            if kind == "Purchases" and row.get("payment_entry") and frappe.db.get_value(
+                    "Payment Entry", row.payment_entry, "docstatus") != 1:
+                frappe.throw("Linked payment cancelled. Reconcile manually.")
+            return doc.name
+        if doc.docstatus == 2 or not invoice:
+            frappe.throw("Linked document cancelled or changed. Manual reconciliation required.")
+    elif invoice:
+        doc = frappe.get_doc(TARGETS[kind], invoice_draft(row.name))
+    else:
+        fields = movement_fields(row, data, header)
+        doc = frappe.get_doc(fields)
+        doc.insert()
+    doc.check_permission("submit")
+    if invoice:
+        expected = invoice_fields(row, data, header)
+        validate_link(row, data, doc)
+        for k in ("customer", "supplier", "bill_no", "return_against", "pos_profile", "currency", "update_stock"):
+            if k in expected and doc.get(k) != expected[k]:
+                frappe.throw("Changed invoice. Review before submission.")
+        if len(doc.items) != len(expected["items"]):
+            frappe.throw("Changed invoice lines.")
+        for actual, wanted in zip(doc.items, expected["items"]):
+            for field in ("item_code", "warehouse", "uom", "qty", "conversion_factor", "rate"):
+                if actual.get(field) != wanted[field]:
+                    frappe.throw("Invoice item or UOM changed.")
+        if kind != "Purchases":
+            tenders = lambda lines: sorted((x.get("mode_of_payment"), x.get("account"),
+                                           Decimal(str(x.get("amount")))) for x in lines if x.get("amount"))
+            if (tenders(doc.payments) != tenders(expected["payments"])
+                    or Decimal(str(doc.discount_amount or 0)) != Decimal(str(expected["discount_amount"]))
+                    or Decimal(str(doc.total_taxes_and_charges or 0)) != Decimal(str(data["tax"])) * (-1 if doc.is_return else 1)):
+                frappe.throw("Tender or tax mismatch.")
+        elif doc.is_paid:
+            frappe.throw("Check purchase payment before submission.")
+    doc.submit()
+    if doc.docstatus != 1:
+        frappe.throw("Submission incomplete.")
+    if kind == "Purchases" and Decimal(str(data["paid"])) > 0:
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+        amount = Decimal(str(data["paid"]))
+        if amount > Decimal(str(doc.outstanding_amount)) or doc.conversion_rate != 1:
+            frappe.throw("Check purchase outstanding or currency.")
+        bank = payment_account(row, header, data["method"])
+        payment = get_payment_entry("Purchase Invoice", doc.name, party_amount=float(amount),
+                                    bank_account=bank, bank_amount=float(amount))
+        payment.posting_date = data["date"]
+        payment.reference_no = row.source_key[:32]
+        payment.reference_date = data["date"]
+        if (payment.paid_from != bank or Decimal(str(payment.paid_amount)) != amount
+                or len(payment.references) != 1 or payment.references[0].reference_name != doc.name
+                or Decimal(str(payment.references[0].allocated_amount)) != amount):
+            frappe.throw("Payment allocation mismatch.")
+        payment.insert()
+        payment.submit()
+        frappe.db.set_value(DOCTYPE, row.name, "payment_entry", payment.name)
+    return store_link(row, doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def post_record(source, target, record):
+    frappe.only_for("System Manager")
+    kind = record.get("kind")
+    if kind not in POSTABLE:
+        frappe.throw("Unsupported posting.")
+    source = str(UUID(source))
+    key = identity(source, kind, record)
+    name = frappe.db.get_value(DOCTYPE, {"source_key": key}, "name")
+    row, data = locked_record(name)
+    header = json.loads(related(row, "Settings").payload)
+    if (header["target"] != target or target != profile_info(row.pos_profile)
+            or encode(data) != encode(record) or row.source_id != source):
+        frappe.throw("Staged record or mapping changed.")
+    return {"source": source, "document": submit_record(row, data, header), "reference": data["reference"]}

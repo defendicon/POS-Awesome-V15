@@ -107,3 +107,11 @@ In Desk open a POS Standalone Record for Items, Customers, Suppliers or Staff. U
 After linking the customer or supplier and items, open a Sale, Return or Purchases record and use **Create invoice draft**. This action inserts a real draft under normal ERPNext permissions. It never submits the draft. A retry reuses the stored link. Reconcile older ERPNext documents before creating drafts. Records created outside the connector may lack a matching source identifier.
 
 Check company, warehouse, stock cutoff, tender, original returns, taxes and supplier payments before submission. Receipts use net cash after change. The original Sales Invoice must be linked and submitted before drafting a return. Use the mapped profile's tax rules. The server rejects detected differences instead of silently changing the source. Supplier payments need separate reconciliation. Opening stock, adjustments, shifts, price rows, alternate UOMs and expenses are staged only.
+
+## Optional submission in 0.45.0
+
+Update the server code and migrate before connecting. Test in a disposable company first. An ordinary sync stages only changed records, using a local content fingerprint and an acknowledged upload checkpoint. To post, review the cutoff and maps, link the masters in Desk, then explicitly select **Submit all unposted invoices, stock and expenses**. This includes earlier history, including records staged before this version. Do not enable it if the same transactions were entered manually without links.
+
+The server locks one source record at a time. A linked submitted document is reused on retry. Cancelled documents require review. Sales and returns update stock on the invoice itself. Supplier payments use a separate Payment Entry for the paid amount. Company currency, the correct payment accounts, ERPNext UOMs and matching invoice totals are required. Expenses need the exact company expense account name. Stock movements require untracked items. Incoming stock needs a positive ERPNext valuation rate. Opening stock requires an empty item ledger for that warehouse.
+
+A posting failure pauses the run. Check the displayed reference, reconcile the server data and retry. Already committed documents remain posted. Source keys protect retries of the same store, not independently created records in other systems.

@@ -109,5 +109,46 @@ class MirrorTest(unittest.TestCase):
         self.api.locked_record = lambda name: (SimpleNamespace(record_kind="Sale", linked_name="INV-22"), {})
         self.assertEqual(self.api.invoice_draft("source"), "INV-22")
 
+    def test_posted_link_replay_and_cancelled_document(self):
+        row = SimpleNamespace(record_kind="Sale", linked_name="INV-1", company="A")
+        doc = SimpleNamespace(docstatus=1, company="A", name="INV-1", check_permission=lambda p: None)
+        self.api.frappe.get_doc = lambda *args: doc
+        self.assertEqual(self.api.submit_record(row, {}, {}), "INV-1")
+        doc.docstatus = 2
+        with self.assertRaisesRegex(ValueError, "cancelled"):
+            self.api.submit_record(row, {}, {})
+
+    def test_stock_directions_and_opening_guard(self):
+        row = SimpleNamespace(record_kind="Adjustments", company="A", source_key="key")
+        self.api.mapped = lambda *args, **kwargs: "A"
+        product = SimpleNamespace(check_permission=lambda p: None, stock_uom="Each",
+            is_stock_item=True, has_batch_no=False, has_serial_no=False, valuation_rate=7)
+        self.api.frappe.get_doc = lambda t,n: product if t=="Item" else SimpleNamespace(default_currency="PKR")
+        self.api.frappe.db.get_value = lambda *args: 7
+        data = dict(item="A", received=3, date="2026-01-01", direction="Out")
+        header = dict(target=dict(currency="PKR", warehouse="Shop"))
+        fields = self.api.movement_fields(row, data, header)
+        self.assertEqual(fields["items"][0]["s_warehouse"], "Shop")
+        fields = self.api.movement_fields(row, dict(data, direction="In"), header)
+        self.assertEqual(fields["items"][0]["basic_rate"], 7)
+        row.record_kind = "Opening"
+        with self.assertRaisesRegex(ValueError, "Existing ledger"):
+            self.api.movement_fields(row, data, header)
+
+    def test_expense_balances_and_company_guard(self):
+        row = SimpleNamespace(record_kind="Expenses", company="A", source_key="key")
+        account = SimpleNamespace(name="Rent", company="A", disabled=0, root_type="Expense",
+            is_group=0, account_currency="PKR", check_permission=lambda p: None)
+        self.api.frappe.get_doc = lambda t,n: account if t=="Account" else SimpleNamespace(default_currency="PKR",cost_center="Main")
+        self.api.frappe.db.get_value = lambda t,*args: "Till" if t=="Mode of Payment Account" else "PKR"
+        data = dict(amount="20.25", account="Rent", date="2026-01-01", method="Cash")
+        header = dict(target=self.target,mapping=dict(local={"cash":"Cash"},cash="Cash"))
+        debit, credit = self.api.movement_fields(row, data, header)["accounts"]
+        self.assertEqual(debit["debit_in_account_currency"], credit["credit_in_account_currency"])
+        self.assertEqual(credit["account"], "Till")
+        account.company="Other"
+        with self.assertRaisesRegex(ValueError, "expense account"):
+            self.api.movement_fields(row, data, header)
+
 if __name__ == "__main__":
     unittest.main()
