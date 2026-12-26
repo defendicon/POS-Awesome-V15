@@ -290,8 +290,15 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								if (!url.searchParams.get("register")) return Response.json({message:{
 									profiles:[{name:"Shop",company:"Store",currency:"PKR",modes:["Cash"]}],csrf_token:"fixture"
 								}});
-								if (url.searchParams.get("register") !== globalThis.testMarker)
-									throw Error("Wrong device register");
+								const marker = url.searchParams.get("register");
+								if (marker !== globalThis.testMarker) {
+									const retired = marker === globalThis.retiredMarker;
+									return Response.json({message:{
+										profiles:[{name:"Shop",company:"Store",warehouse:"Warehouse",currency:"PKR",modes:["Cash"]}],
+										csrf_token:"fixture",
+										recovery:{marker,user,state:retired ? "Retired" : "Missing",opening:retired ? "S1" : null},
+									}});
+								}
 								return Response.json({message:{...data.check_opening_shift,register:globalThis.testMarker}});
 							}
 							if (dedicated && method === "open_shift") {
@@ -303,6 +310,11 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 										throw Error("Missing previous closing");
 									data.check_opening_shift.pos_opening_shift.name = "POSA-OFF-"+args.marker;
 								}
+								if (globalThis.replacing) {
+									if (args.device !== globalThis.previousDevice) throw Error("Changed device");
+									data.check_opening_shift.pos_opening_shift.name = "S2";
+								}
+								globalThis.previousDevice = args.device;
 								globalThis.testMarker=args.marker;
 								return Response.json({message:{...data.check_opening_shift,register:args.marker}});
 							}
@@ -425,7 +437,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 								globalThis.testMarker = req.marker;
 								return Response.json({
 									message: {
-										opening: "S1",
+										opening: data.check_opening_shift.pos_opening_shift.name,
 										marker: req.marker,
 										state:
 											req.action === "finish"
@@ -702,6 +714,7 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					await page.getByText("Lock terminal").click();
 					await page.getByLabel("Cashier PIN").waitFor();
 					await app.evaluate((_, retired) => {
+						globalThis.replacing = true;
 						if (retired) globalThis.retiredMarker = globalThis.testMarker;
 						globalThis.testMarker = "";
 					}, process.env.POS_RECOVERY === "retired");
@@ -709,6 +722,13 @@ test("packaged login, restart, receipt, lost response and one submission on reco
 					const popup = app.waitForEvent("window");
 					await page.getByRole("button", {name:"Sign in to ERPNext"}).click();
 					await (await popup).getByText("Fixture login").click();
+					if (dedicated) {
+						await page.getByText(/Previous register backed up/).waitFor();
+						await page.getByLabel("Cash", {exact:true}).fill("10");
+						await page.getByRole("button", {name:"Open device shift"}).click();
+						await page.getByText(/Independent device shift/).waitFor();
+						await page.getByRole("button", {name:"Prepare this profile"}).click();
+					}
 					await page.getByText(/Profile saved/).waitFor();
 					await page.getByLabel("Cashier PIN").waitFor();
 					const replacement = await app.evaluate(() => globalThis.testMarker);

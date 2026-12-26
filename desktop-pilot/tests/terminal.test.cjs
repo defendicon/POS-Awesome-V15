@@ -628,6 +628,39 @@ test("a mobile host retries a lost opening and a lost closing without reassignin
 	assert.equal(inv.assignment.terminal, "");
 });
 
+test("dedicated recovery requires server evidence, original scope and an empty backed-up register", async () => {
+	const { discoverShift } = require("../../frontend/src/offline/terminal/deviceShifts.mjs");
+	const { scopeOf } = require("../../frontend/src/offline/terminal/handover.mjs");
+	const meta = { ...context(), register: "old" };
+	const assignment = { state: "native", marker: "old", device: "pc", dedicated: true,
+		site: meta.site, user: meta.user, independent: true, scope: scopeOf(meta) };
+	const inv = { revision: 5, assignment, pending: 0, drafts: 0, reports: 0, activeShifts: 0, openCarts: 0 };
+	const proof = { user: meta.user, marker: "old", state: "Missing", opening: null };
+	const reply = { recovery: proof, csrf_token: "token", profiles: [meta.profile] };
+	let mark, backups = 0;
+	const discover = (extra = {}, response = {}, customers = []) => discoverShift({
+		customers: { list: () => customers },
+		inventory: () => ({ ...inv, ...extra }), active: () => ({meta}),
+		backup: () => ++backups, mark: (rev, next) => { assert.equal(rev, 5); mark = next; },
+	}, { site: meta.site, call: () => ({ ...reply, ...response }) }, meta.user, () => {});
+	for (const key of ["pending", "drafts", "reports", "activeShifts", "openCarts"])
+		await assert.rejects(discover({[key]:1}), /Reconcile/);
+	for (const patch of [{local:true}, {cashPending:true}, {queue:[{}]}, {start:{}}, {cashQueue:[{}]}, {scope:"other"}])
+		await assert.rejects(discover({assignment:{...assignment, ...patch}}));
+	for (const recovery of [null, {...proof,marker:"other"}, {...proof,user:"other"}, {...proof,opening:"other"}, {...proof,state:"Active"}])
+		await assert.rejects(discover({}, {recovery}));
+	await assert.rejects(discover({}, {}, [{}]), /customers/);
+	await assert.rejects(discover({}, {profiles:[{...meta.profile, warehouse:"other"}]}), /Profile/);
+	assert.equal(backups, 0);
+	assert.equal(mark, undefined);
+	assert.equal((await discover()).setup.recovered, true);
+	assert.equal(backups, 1);
+	assert.equal(mark.state, "web");
+	assert.equal(mark.device, "pc");
+	assert.equal(mark.terminal, "");
+	assert.equal(mark.rewardsReleased, true);
+});
+
 test("offline register chain survives restart, review and lost opening and closing replies", async () => {
 	const {scopeOf} = require("../../frontend/src/offline/terminal/handover.mjs");
 	const {localMeta, countSheet, commitShift, replayShifts, shiftStatus} =

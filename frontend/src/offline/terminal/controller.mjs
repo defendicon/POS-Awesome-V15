@@ -986,7 +986,7 @@ export function terminal({
 						if (discovery.setup) {
 							session = next;
 							setup = discovery.setup;
-							return { profiles: setup.profiles };
+							return { profiles: setup.profiles, recovered: setup.recovered };
 						}
 						target = discovery.target;
 						if (target.user !== user)

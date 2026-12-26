@@ -76,6 +76,20 @@ export function recoveryCandidate(context, old) {
 			(old.state === "arming" && old.recovering === true))
 	);
 }
+export function requireEmptyRegister(inventory) {
+	const old = inventory.assignment;
+	if (
+		["pending", "drafts", "reports", "activeShifts", "openCarts"].some(
+			(key) => inventory[key] !== 0,
+		) ||
+		old.start ||
+		old.cashPending ||
+		old.cashQueue?.length ||
+		old.queue?.length
+	)
+		fail("Reconcile pending work, carts and cashier shifts before register recovery.");
+}
+
 export function needsRecovery(context, inventory, remote) {
 	const old = inventory.assignment;
 	if (!recoveryCandidate(context, old)) return false;
@@ -100,17 +114,7 @@ export function needsRecovery(context, inventory, remote) {
 		)
 	)
 		fail("Check the existing register owner before reconnecting.");
-	if (
-		["pending", "drafts", "reports", "activeShifts", "openCarts"].some(
-			(key) => inventory[key] !== 0,
-		) ||
-		old.start ||
-		old.cashQueue?.length ||
-		old.queue?.length
-	)
-		fail(
-			"Reconcile pending work, carts and cashier shifts before register recovery.",
-		);
+	requireEmptyRegister(inventory);
 	return true;
 }
 

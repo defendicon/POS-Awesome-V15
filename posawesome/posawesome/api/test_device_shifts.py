@@ -40,6 +40,41 @@ class DeviceShiftTests(unittest.TestCase):
                          pos_profile="Profile", company="Co", posa_register_session=self.marker,
                          as_dict=lambda: {"name":"A"})
 
+    def test_recovery_requires_a_missing_or_reconciled_opening(self):
+        lookup = self.frappe.db.get_value
+        lookup.return_value = self.shift
+        self.assertIsNone(self.api._recovery_status("U", self.marker, None))
+        with self.assertRaises(PermissionError):
+            self.api._recovery_status("other", self.marker, None)
+        retired = Row(state="Retired", opening="A", pos_profile="Profile")
+        self.assertIsNone(self.api._recovery_status("U", self.marker, retired))
+        self.shift.status = "Closed"
+        self.shift.pos_closing_shift = "C"
+        proof = self.api._recovery_status("U", self.marker, retired)
+        self.assertEqual(proof, {"marker": self.marker, "user": "U", "opening": "A", "state": "Retired"})
+        lookup.return_value = None
+        self.assertIsNone(self.api._recovery_status("U", self.marker, retired))
+        self.assertEqual(self.api._recovery_status("U", self.marker, None)["state"], "Missing")
+
+    def test_interactive_discovery_proves_missing_register_and_checks_retired_owner(self):
+        self.profile.warehouse = "Stores"
+        modules = {
+            "frappe.sessions": Row(get_csrf_token=lambda: "csrf"),
+            API+"shifts": Row(get_opening_dialog_data=lambda: {
+                "pos_profiles_data": [Row(name="Profile", company="Co")]}),
+        }
+        self.frappe.get_cached_value = Mock(return_value="PKR")
+        self.frappe.db.get_value.return_value = None
+        with patch.dict(sys.modules, modules), patch.object(self.api, "_register", return_value=None) as register:
+            result = self.api.native_context("U", self.marker)
+            self.assertEqual(result["profiles"][0]["warehouse"], "Stores")
+            self.assertEqual(result["recovery"]["state"], "Missing")
+            register.return_value = Row(terminal_user="U", state="Retired", opening="A", pos_profile="Profile")
+            self.frappe.db.get_value.return_value = self.shift
+            self.assertIsNone(self.api.native_context("U", self.marker)["recovery"])
+            with self.assertRaises(PermissionError):
+                self.api.native_context("other", self.marker)
+
     def test_web_and_terminal_queries_are_isolated(self):
         self.frappe._ = lambda message: message
         self.frappe.db.get_all.return_value = []

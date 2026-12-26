@@ -42,6 +42,23 @@ def _response(shift, marker):
     return data
 
 
+def _recovery_status(user, marker, device):
+    # Missing registry data is not evidence that the underlying shift ended.
+    # Never silently re-enable a retired writer or create a second live opening.
+    shift = frappe.db.get_value("POS Opening Shift", {"posa_register_session": marker},
+        ["name", "user", "pos_profile", "status", "docstatus", "pos_closing_shift"], as_dict=True)
+    if shift:
+        require(shift.user == user)
+        if device:
+            require(device.opening == shift.name and device.pos_profile == shift.pos_profile)
+        if not (shift.docstatus == 2 or (shift.status == "Closed" and shift.pos_closing_shift)):
+            return None
+    elif device:
+        return None
+    return {"marker": marker, "user": user, "opening": shift.name if shift else None,
+            "state": device.state if device else "Missing"}
+
+
 def native_context(user, register=None):
     from frappe.sessions import get_csrf_token
     from posawesome.posawesome.api.shifts import get_opening_dialog_data
@@ -51,13 +68,18 @@ def native_context(user, register=None):
         require(device.terminal_user == user)
         if device.state == "Active":
             return _response(_context(device.opening), register)
-        require(device.state == "Finished")
+        require(device.state in ("Finished", "Retired"))
     choices = []
     for row in get_opening_dialog_data()["pos_profiles_data"]:
         profile = get_authorized_pos_profile(row.name, company=row.company)
-        choices.append({"name": row.name, "company": row.company, "modes": _profile_modes(profile),
+        choices.append({"name": row.name, "company": row.company, "warehouse": profile.warehouse,
+                        "modes": _profile_modes(profile),
                         "currency": frappe.get_cached_value("Company", row.company, "default_currency")})
-    return {"profiles": choices, "csrf_token": get_csrf_token(), "finished": register if device else None}
+    result = {"profiles": choices, "csrf_token": get_csrf_token(),
+              "finished": register if device and device.state == "Finished" else None}
+    if register:
+        result["recovery"] = _recovery_status(user, register, device)
+    return result
 
 
 @frappe.whitelist(methods=["POST"])

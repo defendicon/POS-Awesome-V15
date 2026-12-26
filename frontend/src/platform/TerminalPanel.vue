@@ -73,7 +73,7 @@ async function run(action: TerminalAction) {
 			cashier.value = result.cashiers[0]?.user || "";
 		} else if (action === "login" || action === "openRegister") {
 			activate.value = releaseConfirmed.value = false;
-			const result = await request<TerminalSummary | { profiles: RegisterProfile[] }>(
+			const result = await request<TerminalSummary | { profiles: RegisterProfile[]; recovered?: boolean }>(
 				action,
 				action === "login"
 					? site.value.trim()
@@ -81,6 +81,8 @@ async function run(action: TerminalAction) {
 			);
 			if (ticket !== epoch) return;
 			if ("profiles" in result) {
+				if (result.recovered)
+					notice.value = "Previous register backed up. Enter opening balances for a new shift.";
 				choices.value = result.profiles;
 				selected.value = result.profiles[0]?.name || "";
 				resetBalances();

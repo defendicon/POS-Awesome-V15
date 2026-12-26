@@ -1,5 +1,5 @@
 import { openingContext } from "./prepare.mjs";
-import { scopeOf } from "./handover.mjs";
+import { requireEmptyRegister, scopeOf } from "./handover.mjs";
 
 // Persist the request identity before creating a server opening. A retry after
 // a crashed host or lost response must discover the same opening.
@@ -19,6 +19,41 @@ export async function discoverShift(store, source, user, check) {
 	if (Array.isArray(reply?.profiles)) {
 		if (!inv || !reply.csrf_token)
 			throw Error("Invalid shift setup response.");
+		if (!reply.profiles.length)
+			throw Error("Check the user's POS Profile assignments.");
+		if (scoped && old.state === "native") {
+			const proof = reply.recovery;
+			const meta = (await store.active())?.meta;
+			check();
+			if (
+				!old.independent || old.local || !old.device || !old.marker ||
+				!meta || old.scope !== scopeOf(meta) || meta.register !== old.marker ||
+				meta.site !== source.site || meta.user !== user ||
+				proof?.marker !== old.marker || proof.user !== user ||
+				!["Missing", "Finished", "Retired"].includes(proof.state) ||
+				(proof.opening !== meta.opening &&
+					!(proof.state === "Missing" && proof.opening === null))
+			)
+				throw Error("Check the original register and reconcile its opening before recovery.");
+			requireEmptyRegister(inv);
+			if (store.customers && (await store.customers.list()).length)
+				throw Error("Sync pending customers before register recovery.");
+			check();
+			const profiles = reply.profiles.filter((p) =>
+				p.name === meta.profile.name && p.company === meta.profile.company &&
+				p.warehouse === meta.profile.warehouse && p.currency === meta.profile.currency);
+			if (!profiles.length) throw Error("Check the original POS Profile assignment.");
+			const backup = await store.backup();
+			check();
+			// Invalidate the old writer before offering a fresh opening. The
+			// normal opening intent handles retries and generates new credentials.
+			await store.mark(inv.revision, {
+				state: "web", device: old.device, terminal: "", backup,
+				rewardsReleased: true,
+			});
+			check();
+			return { setup: { profiles, csrf: reply.csrf_token, user, recovered: true } };
+		}
 		if (scoped && old.state !== "opening") {
 			if (
 				reply.finished !== old.marker ||
@@ -36,8 +71,6 @@ export async function discoverShift(store, source, user, check) {
 			});
 			check();
 		}
-		if (!reply.profiles.length)
-			throw Error("Check the user's POS Profile assignments.");
 		return {
 			setup: { profiles: reply.profiles, csrf: reply.csrf_token, user },
 		};
