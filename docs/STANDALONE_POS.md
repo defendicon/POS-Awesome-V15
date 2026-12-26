@@ -33,6 +33,17 @@ Import a UTF-8 comma-separated CSV or the first sheet of an Excel .xlsx workbook
 | Purchases | reference,date,supplier,item,unit,quantity,rate,paid,method |
 | Expenses | reference,date,account,amount,method,remarks |
 
-Category, phone, barcode and remarks may be blank. A blank list uses the company default. Use item and supplier codes. Add alternate units before their prices or purchases. Each barcode is unique. Use the payment method names configured in Settings. Enter zero paid for a credit purchase. Purchases record one item per supplier reference, showing total, outstanding and quantity received in base units. Expenses require a unique reference. Both registers are append-only. Use sample data while testing.
+Category, phone, barcode and remarks may be blank. A blank list uses the company default. Use item and supplier codes. Add alternate units before their prices or purchases. Each barcode is unique. Use the payment method names configured in Settings. Enter zero paid for a credit purchase. In 0.36 purchases record one item per supplier reference, showing total, outstanding and quantity received in base units. Expenses require a unique reference. Both registers are append-only. Use sample data while testing.
 
 These are standalone records. They do not update ERPNext, shift balances, stock ledgers or accounting reports. Purchase orders, multi-line invoices, taxes, reversals and later settlement are outside this pilot. The Windows host stores the encrypted register in a separate SQLite table and rewrites the register on save. Large datasets need further performance testing. Mobile hosts must implement readBook and writeBook with atomic revision checks.
+
+## Inventory and receipts in 0.37.0
+
+Open **Records** as administrator. Inventory is local to the company warehouse. No ERPNext migration or re-import is required. Existing 0.36 purchase quantities count automatically. Do not include those receipts a second time in opening stock.
+
+- **Opening** accepts one positive opening per item on or before the first movement. Skip items starting at zero. Import headers are `reference,date,item,unit,quantity`.
+- **Purchases** accepts multiple lines with **Add purchase line**. Enter paid once. Imports use the previous headers and repeat supplier, reference, date, payment method and invoice-level paid amount on every line. Combine identical item/unit pairs before saving. Each line total rounds at company precision. Invoice total, payment and outstanding appear on the first saved line. A failed line rejects the entire batch.
+- **Adjustments** accepts a unique reference, positive quantity, direction In or Out and reason. Import headers are `reference,date,item,unit,direction,quantity,reason`. Use compensating entries to correct stock. This does not reverse a purchase or its payment.
+- **Inventory** includes zero balances. **Ledger** shows changes and per-item running balances, newest first. Both use base units, including fractional quantities to six decimal places. Each entry freezes the converted quantity. Opening precedes same-day movements, then posting order applies. All entered dates count immediately, including future dates. A backdated issue cannot cause a negative running balance unless negative stock is enabled.
+
+These quantity reports derive from the encrypted local register. No separate balance migration is needed. This pilot does not provide stock valuation, transfers between warehouses, sales deductions or ERPNext posting.

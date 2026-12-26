@@ -5,9 +5,64 @@ export const columns = {
 	Units: "item unit factor barcode",
 	Prices: "list item unit rate",
 	Purchases: "reference date supplier item unit quantity rate paid method",
+	Opening: "reference date item unit quantity",
+	Adjustments: "reference date item unit direction quantity reason",
 	Expenses: "reference date account amount method remarks",
 };
 const key = (...parts) => JSON.stringify(parts.map((x) => x.toLowerCase()));
+// Replay immutable movement snapshots, including receipts from 0.36.
+export function inventory(entries, allowNegative = true, previousCount = 0) {
+	const items = new Map(),
+		ledger = [],
+		movements = [];
+	for (const r of entries) {
+		if (r.kind === "Items")
+			items.set(key(r.code), {
+				item: r.code,
+				name: r.name,
+				unit: r.unit,
+				barcode: r.barcode,
+				quantity: 0,
+			});
+		if (["Opening", "Purchases", "Adjustments"].includes(r.kind)) movements.push(r);
+	}
+	movements.sort(
+		(a, b) =>
+			a.date.localeCompare(b.date) || Number(b.kind === "Opening") - Number(a.kind === "Opening"),
+	);
+	const balances = new Map();
+	// A later policy change must still allow restocking after historical shortages.
+	const added = new Set(entries.slice(previousCount));
+	const affected = new Set();
+	for (const r of movements) {
+		const token = key(r.item),
+			item = items.get(token);
+		if (!item) throw Error("Standalone: Unknown stock item.");
+		if (r.kind === "Opening" && balances.has(token))
+			throw Error("Standalone: Opening must be the first movement for " + r.item);
+		const delta = Math.round(r.received * 1e6) * (r.direction === "Out" ? -1 : 1);
+		const balance = (balances.get(token) ?? 0) + delta;
+		if (!Number.isSafeInteger(balance)) throw Error("Standalone: Stock quantity exceeds precision.");
+		if (added.has(r) && delta < 0) affected.add(token);
+		if (balance < 0 && !allowNegative && affected.has(token))
+			throw Error("Standalone: Negative stock for " + r.item + " on " + r.date);
+		balances.set(token, balance);
+		item.quantity = balance / 1e6;
+		ledger.push({
+			date: r.date,
+			item: item.item,
+			unit: item.unit,
+			type: r.kind,
+			reference: r.reference,
+			supplier: r.supplier,
+			change: delta / 1e6,
+			balance: item.quantity,
+			reason: r.reason,
+			by: r.by,
+		});
+	}
+	return { Inventory: Array.from(items.values()), Ledger: ledger };
+}
 export function applyRows(book, data, state, admin, now) {
 	const { kind, rows } = data;
 	const fail = (msg) => {
@@ -22,6 +77,7 @@ export function applyRows(book, data, state, admin, now) {
 	const cfg = state.settings,
 		scale = 10 ** cfg.precision;
 	function id(k, r) {
+		if (k === "Opening") return key(k, r.item);
 		if (k === "Prices") return key(k, r.list, r.item, r.unit);
 		if (k === "Units") return key(k, r.item, r.unit);
 		if (k === "Purchases") return key(k, r.supplier, r.reference);
@@ -35,7 +91,8 @@ export function applyRows(book, data, state, admin, now) {
 		}
 	}
 	entries.forEach(register);
-	const seen = new Set();
+	const seen = new Set(),
+		invoices = new Map();
 	for (const [i, input] of rows.entries()) {
 		const check = (ok, msg) => {
 			if (!ok) fail("Row " + (i + 1) + " • " + msg);
@@ -54,11 +111,14 @@ export function applyRows(book, data, state, admin, now) {
 		if (kind === "Prices" || kind === "Customers") r.list ||= cfg.priceList;
 		const token = id(kind, r),
 			existing = index.get(token);
-		check(!seen.has(token), "Duplicate row");
-		seen.add(token);
+		const unique = kind === "Purchases" ? key(token, r.item, r.unit) : token;
+		check(!seen.has(unique), "Duplicate row");
+		seen.add(unique);
 		const old = entries[existing];
 		check(
-			!old || (data.update === true && !["Purchases", "Expenses"].includes(kind)),
+			!old ||
+				(data.update === true &&
+					!["Purchases", "Expenses", "Opening", "Adjustments"].includes(kind)),
 			"Already recorded",
 		);
 		if (old && kind === "Items") check(old.unit === r.unit, "Base unit cannot change");
@@ -83,25 +143,43 @@ export function applyRows(book, data, state, admin, now) {
 				decimal("factor", 6, true);
 			} else {
 				check(factor, "Unknown unit");
-				const rate = decimal("rate", cfg.precision);
-				if (kind === "Purchases") {
-					check(index.has(key("Suppliers", r.supplier)), "Unknown supplier");
+				if (kind === "Prices") decimal("rate", cfg.precision);
+				else {
 					const qty = decimal("quantity", 6, true);
-					const product = BigInt(Math.round(qty * 1e6)) * BigInt(Math.round(rate * scale));
-					const total = Number((product + 500000n) / 1000000n);
-					const paid = Math.round(decimal("paid", cfg.precision) * scale);
-					check(Number.isSafeInteger(total) && total >= paid, "Check total and paid amount");
-					r.total = total / scale;
-					r.outstanding = (total - paid) / scale;
-					const stock = (Math.round(qty * 1e6) * Math.round(factor * 1e6)) / 1e6;
-					check(Number.isSafeInteger(stock) && stock > 0, "Check base quantity (6 decimals)");
-					r.received = stock / 1e6;
+					const micro = BigInt(Math.round(qty * 1e6)) * BigInt(Math.round(factor * 1e6));
+					check(
+						micro % 1000000n === 0n && Number.isSafeInteger(Number(micro / 1000000n)),
+						"Check base quantity (6 decimals)",
+					);
+					r.received = Number(micro / 1000000n) / 1e6;
+					if (kind === "Adjustments")
+						check(["In", "Out"].includes(r.direction), "Choose In or Out");
+					if (kind === "Purchases") {
+						check(index.has(key("Suppliers", r.supplier)), "Unknown supplier");
+						const rate = decimal("rate", cfg.precision);
+						const product = BigInt(Math.round(qty * 1e6)) * BigInt(Math.round(rate * scale));
+						const total = Number((product + 500000n) / 1000000n);
+						const paid = Math.round(decimal("paid", cfg.precision) * scale);
+						r.total = total / scale;
+						const invoice = invoices.get(token);
+						if (!invoice) invoices.set(token, { first: r, total, paid });
+						else {
+							check(
+								invoice.first.date === r.date &&
+									invoice.first.method === r.method &&
+									invoice.paid === paid,
+								"Repeat the same invoice date, method and paid amount",
+							);
+							invoice.total += total;
+							r.paid = "";
+						}
+					}
 				}
 			}
 		}
 		if (kind === "Expenses") decimal("amount", cfg.precision, true);
-		if ("method" in r) {
-			check([cfg.cash, cfg.bank].includes(r.method), "Unknown payment method");
+		if ("date" in r) {
+			if ("method" in r) check([cfg.cash, cfg.bank].includes(r.method), "Unknown payment method");
 			check(
 				/^\d{4}-\d\d-\d\d$/.test(r.date) &&
 					Number.isFinite(Date.parse(r.date)) &&
@@ -111,7 +189,15 @@ export function applyRows(book, data, state, admin, now) {
 		}
 		const pos = existing ?? entries.length;
 		entries[pos] = r;
-		register(r, pos);
+		if (kind !== "Purchases") register(r, pos);
 	}
+	for (const { first, total, paid } of invoices.values()) {
+		if (!Number.isSafeInteger(total) || paid > total)
+			fail("Check total and paid amount for " + first.reference);
+		first.invoiceTotal = total / scale;
+		first.outstanding = (total - paid) / scale;
+	}
+	if (["Opening", "Adjustments", "Purchases"].includes(kind))
+		inventory(entries, cfg.allowNegativeStock === true, book.entries.length);
 	return { company: state.id, revision: book.revision + 1, entries };
 }

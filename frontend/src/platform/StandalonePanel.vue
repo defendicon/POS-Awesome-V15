@@ -331,7 +331,7 @@ onMounted(() => void send("status"));
 						</div>
 					</div>
 					<p role="status">
-						Local workspace ready. Standalone inventory and billing are not available in
+						Local workspace ready. Standalone sales billing is not available in
 						this build.
 					</p>
 				</template>

@@ -1,11 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
-import { columns } from "../offline/terminal/records.mjs";
+import { columns, inventory } from "../offline/terminal/records.mjs";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
 type Row = Record<string, string>;
-const kind = ref<keyof typeof columns>("Items"),
-	fields = computed(() => columns[kind.value].split(" "));
+const views = {
+	...columns,
+	Inventory: "item name unit barcode quantity",
+	Ledger: "date item unit type reference supplier change balance reason by",
+};
+const kind = ref<keyof typeof views>("Items"),
+	fields = computed(() => views[kind.value].split(" "));
+const report = computed(() => kind.value === "Inventory" || kind.value === "Ledger");
+const lines = ref<Row[]>([]);
+const limit = ref(100);
+const purchaseRows = computed(() => [
+	form.value,
+	...lines.value.map((line) => ({ ...form.value, ...line })),
+]);
+
 const entries = ref<Row[]>([]),
 	revision = ref(-1),
 	form = ref<Row>({}),
@@ -14,20 +27,33 @@ const entries = ref<Row[]>([]),
 	message = ref(""),
 	busy = ref(false),
 	editing = ref(false);
+const stock = computed(() => inventory(entries.value));
+const source = computed<Row[]>(() => {
+	const k = kind.value;
+	if (k === "Ledger" || k === "Inventory") return stock.value[k] as Row[];
+	return entries.value
+		.filter((r) => r.kind === k)
+		.map((r) =>
+			k === "Purchases" && r.outstanding != null
+				? { ...r, invoiceTotal: r.invoiceTotal ?? r.total! }
+				: r,
+		);
+});
 const history = computed(() =>
-	entries.value
-		.filter(
-			(r) =>
-				r.kind === kind.value &&
-				Object.values(r).join(" ").toLowerCase().includes(query.value.toLowerCase()),
-		)
+	source.value
+		.filter((r) => Object.values(r).join(" ").toLowerCase().includes(query.value.toLowerCase()))
 		.reverse(),
 );
 const headers = computed(() =>
-	kind.value === "Purchases" ? [...fields.value, "total", "outstanding", "received"] : fields.value,
+	kind.value === "Purchases"
+		? [...fields.value, "total", "invoiceTotal", "outstanding", "received"]
+		: fields.value,
 );
-const transaction = computed(() => ["Purchases", "Expenses"].includes(kind.value));
+const transaction = computed(
+	() => report.value || ["Purchases", "Expenses", "Opening", "Adjustments"].includes(kind.value),
+);
 const choices = computed<Record<string, string[]>>(() => ({
+	direction: ["In", "Out"],
 	method: [props.settings.cash, props.settings.bank].filter(Boolean),
 	supplier: entries.value.filter((r) => r.kind === "Suppliers").map((r) => r.code!),
 	item: entries.value.filter((r) => r.kind === "Items").map((r) => r.code!),
@@ -47,6 +73,8 @@ function clear() {
 		new Date(),
 	);
 	form.value = { method: props.settings.cash, date, list: props.settings.priceList, paid: "0" };
+	lines.value = [];
+	limit.value = 100;
 	pending.value = [];
 	editing.value = false;
 	message.value = "";
@@ -121,14 +149,25 @@ onMounted(() => act(() => request()));
 		<fieldset :disabled="busy">
 			<div class="tools">
 				<select aria-label="Record type" v-model="kind" @change="clear">
-					<option v-for="(_, k) in columns" :key="k">{{ k }}</option></select
+					<option v-for="(_, k) in views" :key="k">{{ k }}</option></select
 				><button @click="act(() => request())">Refresh</button>
 			</div>
 			<p>{{ settings.warehouse }} · {{ settings.currency }} · Local only</p>
 			<p v-if="kind === 'Purchases'">
-				One item per supplier reference. Rate per selected unit. Received is in base units.
+				Enter payment once for the entire invoice. Total is per line. Received is in base units.
+				For imports repeat the same payment, supplier, reference and date on each line.
 			</p>
 			<p v-if="kind === 'Units'">Factor is the number of base units in one alternate unit.</p>
+			<p v-if="kind === 'Opening'">
+				One opening per item. Use a date before or on its first receipt.
+			</p>
+			<p v-if="kind === 'Adjustments'">
+				Choose In to increase or Out to decrease stock. Enter a positive quantity and a reason.
+			</p>
+			<p v-if="report">
+				Base units · all posted dates ·
+				{{ kind === "Ledger" ? "Running balance per item, newest first" : "Current quantities" }}
+			</p>
 			<p role="status">{{ busy ? "Working…" : message }}</p>
 			<template v-if="revision >= 0">
 				<template v-if="pending.length">
@@ -139,12 +178,17 @@ onMounted(() => act(() => request()));
 					<button @click="act(() => request(pending))">Confirm import</button>
 					<button @click="clear">Cancel</button>
 				</template>
-				<template v-else>
-					<form @submit.prevent="act(() => request([form]))">
+				<template v-else-if="!report">
+					<form
+						@submit.prevent="act(() => request(kind === 'Purchases' ? purchaseRows : [form]))"
+					>
 						<label v-for="field in fields" :key="field"
 							>{{ field }}
-							<select v-if="field === 'method'" v-model="form[field]">
-								<option v-for="m in choices.method" :key="m">{{ m }}</option>
+							<select
+								v-if="field === 'method' || field === 'direction'"
+								v-model="form[field]"
+							>
+								<option v-for="m in choices[field]" :key="m">{{ m }}</option>
 							</select>
 							<template v-else
 								><input
@@ -160,6 +204,25 @@ onMounted(() => act(() => request()));
 									<option v-for="x in choices[field]" :key="x" :value="x" /></datalist
 							></template>
 						</label>
+						<template v-if="kind === 'Purchases'">
+							<div v-for="(line, i) in lines" :key="i" class="extra">
+								<strong>Line {{ i + 2 }}</strong>
+								<label v-for="f in ['item', 'unit', 'quantity', 'rate']" :key="f"
+									>{{ f }}
+									<input
+										v-model="line[f]"
+										:list="f === 'item' ? 'choices-item' : undefined"
+										required
+								/></label>
+								<button type="button" @click="lines.splice(i, 1)">Remove line</button>
+							</div>
+							<button
+								type="button"
+								@click="lines.push({ item: '', unit: '', quantity: '', rate: '' })"
+							>
+								Add purchase line
+							</button>
+						</template>
 						<button>{{ editing ? "Update record" : "Save record" }}</button
 						><button type="button" @click="clear">Clear</button>
 					</form>
@@ -176,7 +239,8 @@ onMounted(() => act(() => request()));
 					</details>
 				</template>
 				<input v-model="query" placeholder="Search records" />
-				<p>{{ history.length }} matches · latest 100 shown</p>
+				<p>{{ history.length }} matches · {{ Math.min(history.length, limit) }} shown</p>
+				<button v-if="history.length > limit" @click="limit += 100">Show more</button>
 				<div class="scroll">
 					<table>
 						<thead>
@@ -186,7 +250,7 @@ onMounted(() => act(() => request()));
 							</tr>
 						</thead>
 						<tbody>
-							<tr v-for="(r, i) in history.slice(0, 100)" :key="i">
+							<tr v-for="(r, i) in history.slice(0, limit)" :key="i">
 								<td v-if="!transaction">
 									<button
 										:disabled="!!pending.length"
@@ -209,6 +273,15 @@ onMounted(() => act(() => request()));
 	</section>
 </template>
 <style scoped>
+.extra {
+	grid-column: 1/-1;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+	gap: 8px;
+	align-items: end;
+	border-top: 1px solid #8998;
+	padding-top: 12px;
+}
 section,
 fieldset,
 form,

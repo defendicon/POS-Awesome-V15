@@ -317,3 +317,35 @@ test("standalone register validates batches, purchase conversion and immutable s
  await restarted.run({op:"unlock",id:admin.account.id,pin:setup.pin});
  assert.equal((await restarted.run({op:"records"})).entries.length,7);
 });
+
+test("inventory replays old receipts once and validates whole purchase and adjustment batches", () => {
+ const {inventory,applyRows}=require("../../frontend/src/offline/terminal/records.mjs");
+ const state={id:"store",settings:{...config,allowNegativeStock:false}};
+ const legacy={kind:"Purchases",item:"A",unit:"Box",reference:"old",date:"2026-02-01",supplier:"S",received:6};
+ let book={revision:1,entries:[
+ {kind:"Items",code:"A",unit:"Each"},{kind:"Items",code:"B",unit:"Each"},
+ {kind:"Suppliers",code:"S"},{kind:"Units",item:"A",unit:"Box",factor:"12"},legacy]};
+ function post(kind,...rows){book=applyRows(book,{kind,rows},state,{id:"admin"},1)}
+ const summary=()=>inventory(book.entries).Inventory.map(r=>r.quantity);
+ const first={date:"2026-01-01",item:"A",unit:"Each",quantity:"2",reference:"start"};
+ assert.deepEqual(summary(),[6,0]);
+ post("Opening",first);
+ assert.throws(()=>post("Opening",{...first,reference:"again"}),/Already/);
+ const line={...first,reference:"bill",supplier:"S",unit:"Box",date:"2026-03-01",rate:"3",method:"Cash",paid:"9"};
+ const other={...line,item:"B",unit:"Each",rate:"4"};
+ assert.throws(()=>post("Purchases",line,{...other,paid:"1"}),/Repeat/);
+ assert.deepEqual(summary(),[8,0]);
+ post("Purchases",line,other);
+ assert.equal(book.entries.at(-2).invoiceTotal,14);
+ assert.equal(book.entries.at(-2).outstanding,5);
+ assert.equal(book.entries.at(-1).paid,"");
+ assert.throws(()=>post("Purchases",line),/Already/);
+ assert.deepEqual(summary(),[32,2]);
+ const out={...first,direction:"Out",reason:"Damage",quantity:"3",reference:"D1"};
+ assert.throws(()=>post("Adjustments",out),/Negative/);
+ post("Adjustments",{...out,date:"2026-03-02"});
+ post("Adjustments",{...out,direction:"In",reference:"D2",quantity:"0.125"});
+ assert.deepEqual(summary(),[29.125,2]);
+ assert.deepEqual(inventory(book.entries).Ledger.filter(x=>x.item==="A").map(x=>x.balance),[2,2.125,8.125,32.125,29.125]);
+ assert.throws(()=>post("Adjustments",{...out,direction:"In",reference:"early",date:"2025-12-01"}),/Opening/);
+});
