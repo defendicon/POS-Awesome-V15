@@ -196,5 +196,25 @@ class MirrorTest(unittest.TestCase):
         db.execute("UPDATE tabItem SET item_name='Tea',modified='2026-03-01' WHERE name='A1'")
         self.assertEqual([x.value for x in page(second["cursor"])["rows"]],["Tea"])
 
+    def test_accounting_review_handles_refunds_cancel_and_partial_payment(self):
+        check = self.api.accounting_difference
+        data = dict(date="2026-02-01", total=15, tax=1, discount=2, due=10, bank=5)
+        doc = SimpleNamespace(docstatus=1, posting_date=data["date"], is_return=1, grand_total=-15,
+                              discount_amount=-2, total_taxes_and_charges=-1, paid_amount=-15)
+        self.assertEqual(check("Return", data, doc), "Matched")
+        doc.paid_amount = -10
+        self.assertEqual(check("Return", data, doc), "Payment differs")
+        doc.docstatus = 2
+        self.assertEqual(check("Return", data, doc), "Cancelled")
+        doc = SimpleNamespace(docstatus=1, posting_date=data["date"], is_return=0, grand_total=15,
+                              company="A", name="P1", outstanding_amount=5)
+        data.update(paid=10, outstanding=5)
+        self.assertEqual(check("Purchases", data, doc), "Supplier payment differs")
+        payment = SimpleNamespace(company="A", docstatus=1, paid_amount=10, references=[
+            SimpleNamespace(reference_doctype="Purchase Invoice", reference_name="P1", allocated_amount=10)])
+        self.assertEqual(check("Purchases", data, doc, payment), "Matched")
+        doc.outstanding_amount = 0
+        self.assertEqual(check("Purchases", data, doc, payment), "Outstanding changed")
+
 if __name__ == "__main__":
     unittest.main()

@@ -137,3 +137,7 @@ Review status in ERPNext. Reauthorize after session expiry or a mapping change. 
 ## Background recovery and history in 0.48.0
 
 The tray checks the Windows network indication every five seconds and wakes both sync workers after an offline-to-online change. A reachable network does not guarantee that the ERPNext server is available, so failed requests also retry on a timer. Use **ERPNext → Sync now** for the saved background options or **Refresh status** to review the latest result. The previous 100 background attempts are stored locally with time, status and record counts. The log excludes transaction payloads and session credentials. It stays on the device when transferring a portable business backup. Session expiry requires a new sign-in. Verify the posting and download checkboxes before authorizing a new session.
+
+## Accounting review in 0.49.0
+
+Sign in to the linked profile and choose **Reconcile accounting**. The read-only comparison uses the saved local documents and checks their ERPNext copies and linked vouchers in groups of 50. It reports missing, draft, cancelled or changed documents and compares invoice totals, discount, tax, payments, supplier allocations, outstanding and expense account amounts. Later supplier payments may explain a changed outstanding. Review differences before taking action. This is a document comparison, not a complete general ledger audit or a scan for unrelated ERPNext transactions.

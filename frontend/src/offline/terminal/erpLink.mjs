@@ -266,5 +266,50 @@ export function erpLink(connect) {
 		check();
 		await handle.remember(user, scope, check);
 	}
-	return { inspect, push, disconnect, remember };
+	async function audit(state, book, check) {
+		const session = handle,
+			target = profile,
+			csrf = token;
+		ensure(
+			session && state.erp?.site === session.site && target.profile === state.erp?.target.profile,
+			"Connect to the mapped profile first.",
+		);
+		const records = recordsForERP(book, []).filter((r) =>
+			["Sale", "Return", "Purchases", "Expenses"].includes(r.kind),
+		);
+		const issues = [];
+		for (let i = 0; i < records.length; i += 50) {
+			check();
+			const rows = records.slice(i, i + 50);
+			let reply;
+			try {
+				reply = await session.call("standaloneAudit", { source: state.id, target, rows }, csrf);
+			} catch {
+				throw Error(
+					"Standalone: Reconciliation interrupted. Check the server version and sign in again.",
+				);
+			}
+			check();
+			ensure(
+				reply?.source === state.id &&
+					Array.isArray(reply.results) &&
+					reply.results.length === rows.length,
+				"Incomplete reconciliation.",
+			);
+			for (const [j, r] of reply.results.entries()) {
+				ensure(
+					r.reference === rows[j].reference && r.kind === rows[j].kind && r.status,
+					"Invalid reconciliation result.",
+				);
+				if (r.status !== "Matched") issues.push({ ...r, supplier: rows[j].supplier });
+			}
+		}
+		return {
+			checked: records.length,
+			matched: records.length - issues.length,
+			issues,
+			at: Date.now(),
+		};
+	}
+	return { inspect, push, disconnect, remember, audit };
 }

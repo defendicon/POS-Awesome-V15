@@ -294,6 +294,7 @@ export function standalone({
 					background: background?.report(),
 				};
 			}
+			if (op === "erpAudit") return await link.audit(state, await readBook(state.id), check);
 			if (op === "erpInspect") return await link.inspect(data, state, check);
 			if (op === "erpPush") {
 				const book = await readBook(state.id);

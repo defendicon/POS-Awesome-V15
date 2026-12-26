@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
+const audit = ref<any>();
 const background = ref(false),
 	worker = ref<any>();
 const automatic = ref(false),
@@ -34,6 +35,7 @@ const site = ref(""),
 	revision = ref(0);
 async function run(op: string) {
 	if (busy.value) return;
+	if (["erpPush", "erpAudit", "erpInspect"].includes(op)) audit.value = null;
 	error.value = "";
 	busy.value = true;
 	try {
@@ -50,6 +52,10 @@ async function run(op: string) {
 		});
 		if (!result.value || result.error) throw Error(result.error || "ERPNext unavailable.");
 		const data = result.value as any;
+		if (op === "erpAudit") {
+			audit.value = data;
+			return;
+		}
 		if (op === "erpRetry") {
 			worker.value.state = "queued";
 			return;
@@ -151,6 +157,19 @@ onUnmounted(() => clearInterval(timer));
 			/></label>
 			<button>Sign in and check profile</button>
 		</form>
+		<section v-if="target && saved">
+			<button @click="run('erpAudit')">Reconcile accounting</button>
+			<template v-if="audit">
+				<p>
+					{{ new Date(audit.at).toLocaleString() }} · {{ audit.matched }} /
+					{{ audit.checked }} local documents matched
+				</p>
+				<p v-for="(issue, i) in audit.issues" :key="i">
+					{{ issue.kind }} · {{ issue.supplier }} {{ issue.reference }} · {{ issue.document }} ·
+					{{ issue.status }}
+				</p>
+			</template>
+		</section>
 		<form v-if="target" @submit.prevent="run('erpPush')">
 			<h3>{{ site }} · {{ target.profile }}</h3>
 			<p v-for="key in ['company', 'warehouse', 'priceList', 'currency']" :key="key">

@@ -652,3 +652,19 @@ test("standalone sync history is bounded and survives restart without customer o
  assert.equal(rows[1].uploaded,101);
  assert.ok(!fs.readFileSync(path).includes("sensitive"));
 });
+
+test("accounting reconciliation is read-only and reports mismatches across pages",async()=>{
+ const {erpLink}=require("../../frontend/src/offline/terminal/erpLink.mjs");
+ const target={profile:"Shop",currency:"PKR",company:"A",payments:["Cash"]};
+ const state={id:"one",settings:{currency:"PKR"},erp:{site:"https://example.test",target}};
+ const link=erpLink(async site=>({site,clear:async()=>{},call:async(op,data)=>{
+ if(op==="standaloneProfile")return {target,token:"fixture"};
+ assert.equal(op,"standaloneAudit");
+ assert.ok(data.rows.length<=50);
+ return {source:"one",results:data.rows.map(({kind,reference})=>({kind,reference,status:reference==="50"?"Draft":"Matched"}))};
+ }}));
+ await link.inspect({site:state.erp.site,profile:"Shop"},state,()=>{});
+ const report=await link.audit(state,{entries:Array.from({length:51},(_,i)=>({kind:"Sale",reference:String(i)}))},()=>{});
+ assert.equal(report.matched,50);
+ assert.equal(report.issues[0].reference,"50");
+});

@@ -3,6 +3,7 @@ const sync = api + "offline_sync.";
 const paths = new Map(
 	Object.entries({
 		user: "frappe.auth.get_logged_user",
+ standaloneAudit:api+"standalone_sync.reconcile",
  standaloneProfile:api+"standalone_sync.inspect_profile",
  standaloneChanges:api+"standalone_sync.changes",
  standalonePost:api+"standalone_sync.post_record",
@@ -60,7 +61,7 @@ function transport(origin, fetch) {
 		if (!paths.has(operation)) throw Error("Unsupported request");
 		const url = new URL("/api/method/" + paths.get(operation), site);
 		const posting =
- operation==="standaloneBatch"||operation==="standalonePost"||operation==="standaloneChanges"||
+ operation==="standaloneAudit"||operation==="standaloneBatch"||operation==="standalonePost"||operation==="standaloneChanges"||
 			operation === "syncClose" ||
 			operation === "openShift" ||
 			operation === "previewClose" ||

@@ -531,3 +531,78 @@ def changes(source, target, cursor=None, stock=False):
         r.stamp = str(r.stamp)
     return {"source": source, "rows": page, "more": len(rows)>100,
             "cursor": {"time": page[-1].stamp, "key": page[-1].sort_key} if page else cursor}
+
+
+def accounting_difference(kind, data, doc, payment=None):
+    from decimal import Decimal
+    def amount(n):
+        return Decimal(str(n or 0))
+    if doc.docstatus != 1:
+        return "Cancelled" if doc.docstatus == 2 else "Draft"
+    if str(doc.posting_date) != data["date"]:
+        return "Posting date differs"
+    if kind == "Expenses":
+        expected = amount(data["amount"])
+        if amount(doc.total_debit) != expected or amount(doc.total_credit) != expected:
+            return "Journal amount differs"
+        if not any(x.account == data["account"] and amount(x.debit) == expected for x in doc.accounts):
+            return "Expense account differs"
+        return "Matched"
+    sign = -1 if kind == "Return" else 1
+    if bool(doc.is_return) != (kind == "Return") or amount(doc.grand_total) != sign * amount(data["total"]):
+        return "Invoice total differs"
+    if kind == "Purchases":
+        paid = amount(data["paid"])
+        if paid and (not payment or payment.docstatus != 1 or payment.company != doc.company
+                     or amount(payment.paid_amount) != paid
+                     or not any(x.reference_doctype == "Purchase Invoice" and x.reference_name == doc.name
+                                and amount(x.allocated_amount) == paid for x in payment.references)):
+            return "Supplier payment differs"
+        if amount(doc.outstanding_amount) != amount(data["outstanding"]):
+            return "Outstanding changed"
+    else:
+        if amount(doc.total_taxes_and_charges) != sign * amount(data["tax"]):
+            return "Tax differs"
+        if amount(doc.discount_amount) != sign * amount(data["discount"]):
+            return "Discount differs"
+        if amount(doc.paid_amount) != sign * (amount(data["due"]) + amount(data["bank"])):
+            return "Payment differs"
+    return "Matched"
+
+
+@frappe.whitelist(methods=["POST"])
+def reconcile(source, target, rows):
+    frappe.only_for("System Manager")
+    source = str(UUID(source))
+    if not isinstance(rows, list) or len(rows) > 50 or target != profile_info(target["profile"]):
+        frappe.throw("Invalid reconciliation request.")
+    results = []
+    for data in rows:
+        kind = data["kind"]
+        if kind not in ("Sale", "Return", "Purchases", "Expenses"):
+            frappe.throw("Invalid document type.")
+        key = identity(source, kind, data)
+        row = frappe.db.get_value(DOCTYPE, {"source_key": key, "company": target["company"],
+            "pos_profile": target["profile"]}, ["linked_name", "payment_entry", "payload"], as_dict=True)
+        status = "Not uploaded"
+        if row:
+            status = "Awaiting posting"
+            if row.payload != encode(data):
+                status = "Source conflict"
+            elif row.linked_name:
+                try:
+                    doc = frappe.get_doc(TARGETS[kind], row.linked_name)
+                    doc.check_permission("read")
+                    payment = None
+                    if row.payment_entry:
+                        payment = frappe.get_doc("Payment Entry", row.payment_entry)
+                        payment.check_permission("read")
+                    if doc.company != target["company"] or (doc.get("currency") or target["currency"]) != target["currency"]:
+                        status = "Company or currency differs"
+                    else:
+                        status = accounting_difference(kind, data, doc, payment)
+                except frappe.DoesNotExistError:
+                    status = "Missing linked document"
+        results.append(dict(reference=data["reference"], kind=kind, status=status,
+                            document=row.linked_name if row else None))
+    return dict(source=source, results=results)
