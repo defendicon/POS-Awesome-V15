@@ -10,17 +10,67 @@ function attachTerminal(win) {
 	const wc = win.webContents;
 	const { standalone } = require("./terminal/standalone.mjs");
 	const { localHost } = require("./standalone.cjs");
-	const local = standalone({connectERP:(site)=>login(win,site,undefined,undefined,true),...localHost(join(app.getPath("userData"), "standalone.sqlite"), safeStorage, require("./portable.cjs").windowsPicker(win))});
+	const storage = localHost(
+		join(app.getPath("userData"), "standalone.sqlite"),
+		safeStorage,
+		require("./portable.cjs").windowsPicker(win),
+	);
+	const auth = require("./auth.cjs");
+	const { erpBackground } = require("./terminal/erpBackground.mjs");
+	const background = erpBackground({
+		store: storage,
+		enabled: auth.hasLocalSession,
+		read: () => auth.readSession(true),
+		forget: auth.forgetLocal,
+		restore: (site, user, signal) => login(null, site, user, signal, true),
+		notify: () => notify(),
+	});
+	const local = standalone({
+		background,
+		connectERP: (site) => login(win, site, undefined, undefined, true),
+		...storage,
+	});
 	ipcMain.handle("terminal:standalone", async (event, data, ...extra) => {
-		if (!authorize(wc, event, extra) || !data || JSON.stringify(data).length > (["billing","records"].includes(data.op) ? 4000000 : 4096))
+		if (
+			!authorize(wc, event, extra) ||
+			!data ||
+			JSON.stringify(data).length > (["billing", "records"].includes(data.op) ? 4000000 : 4096)
+		)
 			throw Error("Invalid standalone request");
+		const exclusive = [
+			"erpPush",
+			"erpDisable",
+			"erp",
+			"local",
+			"setup",
+			"unlock",
+			"settings",
+			"add",
+			"enable",
+			"reset",
+			"importPortable",
+			"exportPortable",
+			"backup",
+		].includes(data.op);
+		if (exclusive) background.pause();
 		try {
-			return { value: await local.run(data) };
+			const value = await local.run(data);
+			if (
+				(data.op === "billing" && !data.preview && (data.sale || data.refund)) ||
+				(data.op === "records" && data.rows && !data.preview) ||
+				(data.op === "drawer" && data.action)
+			)
+				background.wake(2500);
+			return { value };
 		} catch (error) {
 			console.warn("Standalone operation failed", error.name);
-			return { error: error.message.startsWith("Standalone:")
-				? error.message.slice(12)
-				: "Local storage unavailable. Preserve the database and restart." };
+			return {
+				error: error.message.startsWith("Standalone:")
+					? error.message.slice(12)
+					: "Local storage unavailable. Preserve the database and restart.",
+			};
+		} finally {
+			if (exclusive) background.resume();
 		}
 	});
 	win.on("hide", local.lock);
@@ -34,15 +84,12 @@ function attachTerminal(win) {
 		}, 120);
 	}
 	let monitor;
-	const store = vault(
-		join(app.getPath("userData"), "terminal.sqlite"),
-		safeStorage,
-		(state) => monitor.delivery(state),
+	const store = vault(join(app.getPath("userData"), "terminal.sqlite"), safeStorage, (state) =>
+		monitor.delivery(state),
 	);
 	monitor = syncMonitor(notify, Date.now, store.history);
 	ipcMain.handle("terminal:syncStatus", (event, ...args) => {
-		if (!authorize(wc, event, args))
-			throw Error("Unauthorized sync status");
+		if (!authorize(wc, event, args)) throw Error("Unauthorized sync status");
 		return monitor.snapshot(store);
 	});
 	const controller = terminal({
@@ -50,15 +97,14 @@ function attachTerminal(win) {
 		...require("./generated/checkout.cjs"),
 		login: (site) => login(win, site),
 		restore: (site, user) => login(win, site, user),
-		restoreBackground: (site, user, signal) =>
-			login(null, site, user, signal),
+		restoreBackground: (site, user, signal) => login(null, site, user, signal),
 		forget,
 		progress: (event) => {
 			if (!wc.isDestroyed()) wc.send("terminal:progress", event);
 		},
 	});
 	const { watch } = require("./tray.cjs");
-	const wake = watch(win, controller, monitor);
+	const wake = watch(win, controller, monitor, background);
 	const lock = () =>
 		controller
 			.lock()
@@ -74,80 +120,61 @@ function attachTerminal(win) {
 		void lock();
 		void store.close();
 	});
-	ipcMain.handle(
-		"terminal:request",
-		async (event, action, data, ...extra) => {
+	ipcMain.handle("terminal:request", async (event, action, data, ...extra) => {
+		if (
+			!authorize(wc, event, extra) ||
+			![
+				"login",
+				"release",
+				"openRegister",
+				"previewClose",
+				"localShift",
+				"status",
+				"lock",
+				"prepare",
+				"unlock",
+				"search",
+				"checkout",
+				"resumeSession",
+				"forgetSession",
+				"connect",
+				"sync",
+				"refresh",
+				"lookup",
+				"customerDesk",
+				"registerCash",
+				"official",
+			].includes(action)
+		)
+			throw Error("Unauthorized terminal operation");
+		if (data !== undefined && JSON.stringify(data).length > 2048)
+			throw Error("Invalid terminal request");
+		try {
+			const value = await monitor.track(action, () => controller.run(action, data));
 			if (
-				!authorize(wc, event, extra) ||
-				![
-					"login",
-					"release",
-					"openRegister",
-					"previewClose",
-					"localShift",
-					"status",
-					"lock",
-					"prepare",
-					"unlock",
-					"search",
-					"checkout",
-					"resumeSession",
-					"forgetSession",
-					"connect",
-					"sync",
-					"refresh",
-					"lookup",
-					"customerDesk",
-					"registerCash",
-					"official",
-				].includes(action)
+				["localShift", "release", "forgetSession"].includes(action) ||
+				(action === "checkout" &&
+					["pay", "return", "cancel", "finishExchange", "closeShift"].includes(data?.op))
 			)
-				throw Error("Unauthorized terminal operation");
-			if (data !== undefined && JSON.stringify(data).length > 2048)
-				throw Error("Invalid terminal request");
-			try {
-				const value = await monitor.track(action, () =>
-					controller.run(action, data),
-				);
-				if (
-					["localShift", "release", "forgetSession"].includes(
-						action,
-					) ||
-					(action === "checkout" &&
-						[
-							"pay",
-							"return",
-							"cancel",
-							"finishExchange",
-							"closeShift",
-						].includes(data?.op))
+				notify();
+			if (
+				["lock", "forgetSession", "release", "prepare", "unlock", "login", "connect"].includes(
+					action,
 				)
-					notify();
-				if (
-					[
-						"lock",
-						"forgetSession",
-						"release",
-						"prepare",
-						"unlock",
-						"login",
-						"connect",
-					].includes(action)
+			)
+				wake();
+			return { value };
+		} catch (error) {
+			console.warn("Terminal operation failed", action, error.name);
+			const message = error.message;
+			return {
+				error: /^(Handover:|SQLite unavailable|Checkout:|SQLite operation failed|Access denied|Invalid |Your opening|Open a POS|Profile,|Sign in|Check the|Enter |Use an HTTPS|Login |Cannot open|ERPNext |Price |POS configuration|Repeated |Missing |Unsupported |Pagination |User, |The profile|Access expired|Too many|Authorization |Terminal locked|Windows protected|Another terminal|Unlock |Prepare )/.test(
+					message,
 				)
-					wake();
-				return { value };
-			} catch (error) {
-				console.warn("Terminal operation failed", action, error.name);
-				const message = error.message;
-				return {
-					error: /^(Handover:|SQLite unavailable|Checkout:|SQLite operation failed|Access denied|Invalid |Your opening|Open a POS|Profile,|Sign in|Check the|Enter |Use an HTTPS|Login |Cannot open|ERPNext |Price |POS configuration|Repeated |Missing |Unsupported |Pagination |User, |The profile|Access expired|Too many|Authorization |Terminal locked|Windows protected|Another terminal|Unlock |Prepare )/.test(
-						message,
-					)
-						? message.slice(0, 200)
-						: "Unable to complete this operation. Check your connection and local storage.",
-				};
-			}
-		},
-	);
+					? message.slice(0, 200)
+					: "Unable to complete this operation. Check your connection and local storage.",
+			};
+		}
+	});
 }
 module.exports = { attachTerminal };

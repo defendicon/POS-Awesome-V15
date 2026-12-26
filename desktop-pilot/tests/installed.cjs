@@ -309,3 +309,71 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 	for (const secret of ["Sample Local Store","728461","193567","Manager"])
 		assert.equal(bytes.includes(secret),false);
 });
+
+test("standalone restores its own protected session in the tray without unlocking",async t=>{
+ const executablePath=process.env.POS_PILOT_EXE||path.resolve(__dirname,"../out/win-unpacked/POS Offline Pilot.exe");
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"posa-tray-"));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}));
+ const site="https://standalone.test.invalid";
+ const id=require("node:crypto").createHash("sha256").update(site).digest("hex");
+ for(const restart of [false,true]){
+ const app=await _electron.launch({executablePath,args:["--user-data-dir="+dir,"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",...(restart?["--pos-tray"]:[])]});
+ try{
+ const page=await app.firstWindow();
+ page.setDefaultTimeout(11000);
+ await app.evaluate(({session},id)=>{
+ globalThis.pulls=0;
+ for(const mode of ["login","sync"]){
+ const s=session.fromPartition("standalone-"+mode+"-"+id,{cache:false});
+ s.protocol.handle("https",async request=>{
+ const url=new URL(request.url);
+ if(url.pathname==="/login")return new Response("<button onclick=\"document.cookie='sid=privateFixture;Secure;path=/'\">Fixture login</button>",{headers:{"content-type":"text/html"}});
+ const message=value=>Response.json({message:value});
+ if(url.pathname.endsWith("get_logged_user"))return message("owner@test.invalid");
+ if(url.pathname.endsWith("inspect_profile"))return message({token:"fixture",target:{company:"Company",profile:"Shop",warehouse:"W",currency:"PKR",priceList:"Retail",customer:"Walk-In",payments:["Cash"]}});
+ const a=await request.json();
+ if(url.pathname.endsWith("ingest"))return message({source:a.source,version:a.version,accepted:a.rows.length,counts:{created:a.rows.length,updated:0,unchanged:0}});
+ if(url.pathname.endsWith("changes")){
+ if(mode==="sync")globalThis.pulls++;
+ return message({source:a.source,more:false,cursor:{},rows:[]});
+ }
+ return new Response("",{status:404});
+ });
+ }
+ },id);
+ const click=name=>page.getByRole("button",{name,exact:true}).click();
+ if(!restart){
+ await click("Use standalone POS");
+ for(const [field,value] of Object.entries({"Company name":"Sample","Admin name":"Admin","Admin PIN":"617253","Confirm PIN":"617253"}))await page.getByLabel(field).fill(value);
+ await click("Create local company");
+ await click("ERPNext");
+ await page.getByLabel("ERPNext site").fill(site);
+ await page.getByLabel("POS Profile").fill("Shop");
+ const modal=app.waitForEvent("window",{timeout:8000});
+ await click("Sign in and check profile");
+ await (await modal).getByText("Fixture login").click();
+ await page.getByLabel(/Apply ERPNext changes/).check();
+ await page.getByLabel(/Keep syncing/).check();
+ await click("Sync standalone records");
+ await page.getByText(/Background sync ·/).waitFor();
+ assert.equal(fs.existsSync(path.join(dir,"pos-session.bin")),false);
+ assert.equal(fs.readFileSync(path.join(dir,"standalone-session.bin")).includes("privateFixture"),false);
+ await click("Lock workspace");
+ await page.getByLabel("Local PIN").waitFor();
+ await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close());
+ }
+ for(let i=0;i<65&&!await app.evaluate(()=>globalThis.pulls);i++)await new Promise(resolve=>setTimeout(resolve,200));
+ assert.ok(await app.evaluate(()=>globalThis.pulls>0));
+ assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible()),false);
+ if(restart){
+ await app.evaluate(({BrowserWindow})=>{BrowserWindow.getAllWindows()[0].show()});
+ await page.getByLabel("Local PIN").fill("617253");
+ await click("Unlock workspace");
+ await click("ERPNext");
+ await click("Stop background sync and forget its session");
+ await page.getByText(/Background sync ·/).waitFor({state:"hidden"});
+ assert.equal(fs.existsSync(path.join(dir,"standalone-session.bin")),false);
+ }
+ }finally{await app.close()}
+ }
+});

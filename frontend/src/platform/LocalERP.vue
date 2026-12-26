@@ -2,6 +2,8 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
+const background = ref(false),
+	worker = ref<any>();
 const automatic = ref(false),
 	pull = ref(false),
 	repeat = ref(false);
@@ -17,6 +19,7 @@ const signature = () =>
 		automatic.value,
 		pull.value,
 		repeat.value,
+		background.value,
 	]);
 
 const site = ref(""),
@@ -35,8 +38,9 @@ async function run(op: string) {
 	busy.value = true;
 	try {
 		const result = await props.host.standalone!({
-			op,
+			op: op === "erpRefresh" ? "erpStatus" : op,
 			automatic: automatic.value,
+			background: background.value,
 			pull: pull.value,
 			site: site.value,
 			profile: profile.value,
@@ -46,9 +50,19 @@ async function run(op: string) {
 		});
 		if (!result.value || result.error) throw Error(result.error || "ERPNext unavailable.");
 		const data = result.value as any;
-		if (op === "erpStatus") {
+		if (op === "erpDisable") {
+			background.value = false;
+			worker.value = data;
+			approved = "";
+			return;
+		}
+		if (op === "erpStatus" || op === "erpRefresh") {
+			worker.value = data.background;
+			if (op === "erpStatus") background.value = !!data.background?.enabled;
+
 			saved.value = data.saved;
 			revision.value = data.revision;
+			if (op === "erpRefresh") return;
 			site.value = data.saved?.site || "";
 			profile.value = data.saved?.target.profile || "";
 		} else if (op === "erpInspect") {
@@ -58,6 +72,7 @@ async function run(op: string) {
 			bank.value = data.previous?.bank || props.settings.bank;
 			customer.value = data.previous?.customer || data.target.customer || props.settings.customer;
 		} else {
+			worker.value = { enabled: background.value, state: background.value ? "waiting" : "off" };
 			approved = signature();
 			saved.value = data;
 			revision.value = data.revision;
@@ -72,7 +87,8 @@ async function run(op: string) {
 onMounted(() => {
 	void run("erpStatus");
 	timer = setInterval(() => {
-		if (repeat.value && approved === signature() && !busy.value && navigator.onLine)
+		if (worker.value?.enabled && !busy.value && !error.value) void run("erpRefresh");
+		else if (repeat.value && approved === signature() && !busy.value && navigator.onLine)
 			void run("erpPush");
 	}, 60000);
 });
@@ -81,6 +97,16 @@ onUnmounted(() => clearInterval(timer));
 <template>
 	<fieldset :disabled="busy">
 		<h2>ERPNext connection</h2>
+		<div v-if="worker?.enabled">
+			<p>
+				Background sync · {{ worker.state }}
+				<span v-if="worker.lastSuccess">
+					· {{ new Date(worker.lastSuccess).toLocaleString() }}</span
+				>
+			</p>
+			<button @click="run('erpRefresh')">Refresh status</button>
+			<button @click="run('erpDisable')">Stop background sync and forget its session</button>
+		</div>
 		<p>Records go to POS Standalone Record. Leave posting off for staging only.</p>
 		<p v-if="saved">
 			{{ saved.complete ? "Last upload" : "Incomplete" }} · {{ saved.accepted }} /
@@ -146,9 +172,18 @@ onUnmounted(() => clearInterval(timer));
 				after posting.</label
 			>
 			<label
-				><input type="checkbox" v-model="repeat" /> Repeat every minute while this panel is open
-				after a successful sync</label
+				><input type="checkbox" v-model="repeat" :disabled="background" /> Repeat every minute
+				while this panel is open after a successful sync</label
 			>
+			<label
+				><input type="checkbox" v-model="background" @change="repeat = false" /> Keep syncing in
+				the Windows tray after locking or closing the window</label
+			>
+			<p v-if="background">
+				After a successful sync, Windows saves this ERPNext session and keeps applying the
+				selected upload, posting and download options until you stop it or the login expires. Exit
+				POS stops work until restart.
+			</p>
 			<button>{{ automatic ? "Sync and submit" : "Sync standalone records" }}</button>
 		</form>
 		<p v-if="busy" role="status">Working…</p>

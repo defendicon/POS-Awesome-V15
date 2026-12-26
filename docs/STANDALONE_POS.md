@@ -125,3 +125,11 @@ Stock downloads require both download and submission switches. All pending local
 Select **Repeat every minute** and run once to start polling while the panel stays open and signed in. Leaving the panel or an error stops repetition. Reconnect and retry after resolving errors. The desktop still computes local fingerprints across saved records. The network carries changes, not the entire catalog, after the first checkpoint.
 
 Scope is linked records only. Hard deletes, expiring offers, customer-specific prices, unknown units, unlinked ERPNext masters and external invoice history are outside this download. The change query targets MariaDB. Validate the integration in a disposable company before production, including the stock cutoff and account balances.
+
+## Standalone background sync in 0.47.0
+
+In **Standalone → ERPNext**, sign in, check the site and POS Profile and choose the posting and download options. Select **Keep syncing in the Windows tray** and run sync. Enabling the worker alone does not enable posting. A successful initial sync stores a separate Windows-protected ERPNext session. Background access is limited to this store, user, site, mapping and selected operations. It never unlocks the cashier.
+
+Closing the ERPNext panel, locking the workspace or using the window X keeps the worker running. The installer starts the tray at Windows sign-in. Local saves trigger an early attempt. The idle interval is one minute. Connection errors retry with backoff. Use the tray's Sync now command to request an immediate check. An explicit **Exit POS and stop sync**, shutdown or forced termination stops work until next launch.
+
+Review status in ERPNext. Reauthorize after session expiry or a mapping change. **Stop background sync and forget its session** removes only the standalone credential. Manual sync replaces the prior background authorization. Recheck the background option before syncing. Portable backups do not transfer this authorization to a different PC.

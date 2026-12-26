@@ -45,6 +45,7 @@ function checkPin(pin) {
 const identity = ({ id, name, role, enabled }) => ({ id, name, role, enabled });
 
 export function standalone({
+	background,
 	connectERP,
 	load,
 	save,
@@ -275,17 +276,27 @@ export function standalone({
 				return { receipt: result.entries.at(-1), revision: result.revision };
 			}
 			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
+			if (op === "erpDisable") {
+				await background.disable();
+				return background.status();
+			}
 			if (op === "erpStatus") {
 				const book = await readBook(state.id);
 				check();
-				return { saved: state.erp || null, revision: book.revision };
+				return {
+					saved: state.erp || null,
+					revision: book.revision,
+					background: background?.status(),
+				};
 			}
 			if (op === "erpInspect") return await link.inspect(data, state, check);
 			if (op === "erpPush") {
 				const book = await readBook(state.id);
 				check();
 				let revision = row.revision;
-				return await link.push(
+				if (background?.enabled()) await background.disable();
+				check();
+				const synced = await link.push(
 					data,
 					state,
 					book,
@@ -298,6 +309,27 @@ export function standalone({
 					},
 					writeBook,
 				);
+				if (data.background === true) {
+					requireLocal(background, "Background sync unavailable.");
+					try {
+						await link.remember(
+							{
+								company: state.id,
+								target: synced.target,
+								mapping: synced.mapping,
+								automatic: synced.automatic,
+								pull: data.pull === true,
+							},
+							check,
+						);
+					} catch {
+						throw Error(
+							"Standalone: Sync finished but background login could not be saved. Sign in again.",
+						);
+					}
+					background.wake();
+				}
+				return synced;
 			}
 			if (op === "backup") {
 				requireLocal(backup, "Backup unavailable on this host.");

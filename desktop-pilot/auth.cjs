@@ -4,19 +4,18 @@ const { siteOrigin, transport } = require("./transport.cjs");
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const savedFile = () => path.join(app.getPath("userData"), "pos-session.bin");
+const savedFile = (isolated = false) =>
+	path.join(app.getPath("userData"), isolated ? "standalone-session.bin" : "pos-session.bin");
 async function forget() {
 	await fs.rm(savedFile(), { force: true });
 	await fs.rm(savedFile() + ".tmp", { force: true });
 }
 
-async function readSession() {
+async function readSession(isolated = false) {
 	let saved;
 	try {
-		const bytes = await fs.readFile(savedFile());
-		saved = JSON.parse(
-			(await safeStorage.decryptStringAsync(bytes)).result,
-		);
+		const bytes = await fs.readFile(savedFile(isolated));
+		saved = JSON.parse((await safeStorage.decryptStringAsync(bytes)).result);
 	} catch (error) {
 		if (error.code === "ENOENT") return null;
 		throw Error("Windows protected session unavailable. Sign in again.");
@@ -24,37 +23,30 @@ async function readSession() {
 	return saved;
 }
 
-async function login(parent, input, resumeUser, signal, isolated=false) {
+async function login(parent, input, resumeUser, signal, isolated = false) {
 	const site = siteOrigin(input);
 	const id = createHash("sha256").update(site).digest("hex");
 	// Silent delivery uses an in-memory cookie jar, separate from login and print.
 	if (signal && !resumeUser) throw Error("Invalid background account.");
 	const partition = session.fromPartition(
-		isolated ? "standalone-"+require("node:crypto").randomUUID() : (signal ? "pos-sync-" : "persist:pos-erp-") + id,
+		isolated
+			? (signal ? "standalone-sync-" : "standalone-login-") + id
+			: (signal ? "pos-sync-" : "persist:pos-erp-") + id,
 		{
 			cache: false,
 		},
 	);
 	await partition.clearStorageData();
-	partition.setPermissionRequestHandler((_wc, _permission, callback) =>
-		callback(false),
-	);
+	partition.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
 	partition.setPermissionCheckHandler(() => false);
 	partition.webRequest.onBeforeRequest((request, callback) => {
 		const url = new URL(request.url);
 		callback({
-			cancel:
-				url.origin !== site &&
-				!["data:", "blob:"].includes(url.protocol),
+			cancel: url.origin !== site && !["data:", "blob:"].includes(url.protocol),
 		});
 	});
 	const request = transport(site, (url, opts) =>
-		partition.fetch(
-			url,
-			signal
-				? { ...opts, signal: AbortSignal.any([opts.signal, signal]) }
-				: opts,
-		),
+		partition.fetch(url, signal ? { ...opts, signal: AbortSignal.any([opts.signal, signal]) } : opts),
 	);
 	let namespace;
 	async function call(op, ...args) {
@@ -67,8 +59,7 @@ async function login(parent, input, resumeUser, signal, isolated=false) {
 	async function official({ erp, printFormat, letterHead, invoice }) {
 		const url = new URL("/printview", site);
 		const doctype = invoice.doctype;
-		if (!["Sales Invoice", "POS Invoice"].includes(doctype))
-			throw Error("Invalid invoice type.");
+		if (!["Sales Invoice", "POS Invoice"].includes(doctype)) throw Error("Invalid invoice type.");
 		url.searchParams.set("doctype", doctype);
 		url.searchParams.set("name", erp);
 		if (printFormat) url.searchParams.set("format", printFormat);
@@ -112,14 +103,10 @@ async function login(parent, input, resumeUser, signal, isolated=false) {
 		await partition.clearCache();
 		await partition.closeAllConnections();
 	};
-	async function remember(user) {
+	async function remember(user, scope, check = () => {}) {
 		const [sid] = await partition.cookies.get({ url: site, name: "sid" });
-		if (!sid?.value || sid.value === "Guest")
-			throw Error("Invalid ERPNext session.");
-		const expires = Math.min(
-			(sid.expirationDate || Infinity) * 1000,
-			Date.now() + 30 * 86400000,
-		);
+		if (!sid?.value || sid.value === "Guest") throw Error("Invalid ERPNext session.");
+		const expires = Math.min((sid.expirationDate || Infinity) * 1000, Date.now() + 30 * 86400000);
 		const cipher = await safeStorage.encryptStringAsync(
 			JSON.stringify({
 				site,
@@ -127,16 +114,18 @@ async function login(parent, input, resumeUser, signal, isolated=false) {
 				expires,
 				namespace,
 				value: sid.value,
+				...(isolated ? { scope } : {}),
 			}),
 		);
-		const file = savedFile();
+		const file = savedFile(isolated);
 		await fs.writeFile(file + ".tmp", cipher);
-		await fs.rename(file + ".tmp", file);
+		check();
+		require("node:fs").renameSync(file + ".tmp", file);
 	}
 	const handle = { site, call, clear, official, remember };
 	try {
 		if (resumeUser) {
-			const saved = await readSession();
+			const saved = await readSession(isolated);
 			if (!saved) return null;
 			if (
 				saved.site !== site ||
@@ -194,10 +183,7 @@ async function login(parent, input, resumeUser, signal, isolated=false) {
 						url: site,
 						name: "sid",
 					});
-					if (
-						cookies.some((c) => c.value && c.value !== "Guest") &&
-						(await call("user"))
-					)
+					if (cookies.some((c) => c.value && c.value !== "Guest") && (await call("user")))
 						end();
 				} catch (error) {
 					if (!finished) end(error);
@@ -205,10 +191,7 @@ async function login(parent, input, resumeUser, signal, isolated=false) {
 					checking = false;
 				}
 			}, 1250);
-			const timeout = setTimeout(
-				() => end(Error("Login timed out.")),
-				300000,
-			);
+			const timeout = setTimeout(() => end(Error("Login timed out.")), 300000);
 			win.once("closed", () => end(Error("Login cancelled.")));
 			win.loadURL(site + "/login").catch((error) => {
 				if (error.code !== "ERR_ABORTED")
@@ -226,6 +209,11 @@ async function login(parent, input, resumeUser, signal, isolated=false) {
 	}
 }
 module.exports = {
+	hasLocalSession: () => require("node:fs").existsSync(savedFile(true)),
+	async forgetLocal() {
+		await fs.rm(savedFile(true), { force: true });
+		await fs.rm(savedFile(true) + ".tmp", { force: true });
+	},
 	readSession,
 	login,
 	forget,

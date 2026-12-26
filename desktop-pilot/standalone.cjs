@@ -134,13 +134,14 @@ function localHost(file, safeStorage, picker) {
 				throw Error("Invalid standalone storage");
 			return payload;
 		},
-		async save(expected, value) {
+		async save(expected, value, check = () => {}) {
 			if (!(await safeStorage.isAsyncEncryptionAvailable()))
 				throw Error("Protected storage unavailable");
 			const revision = expected + 1;
 			const cipher = await safeStorage.encryptStringAsync(
 				JSON.stringify({ tag: "standalone-v1", revision, value }),
 			);
+			check();
 			const result = database((db) =>
 				expected === 0
 					? db.prepare("INSERT INTO workspace VALUES(1,?,?)").run(revision, cipher)

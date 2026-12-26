@@ -10,25 +10,14 @@ function icon() {
 	for (let y = 0; y < 32; y++)
 		for (let x = 0; x < 32; x++) {
 			const white =
-				(y >= 6 &&
-					y < 16 &&
-					x >= 9 &&
-					x < 23 &&
-					(x < 12 || x >= 20 || y < 9 || y >= 13)) ||
-				(y >= 17 &&
-					y < 26 &&
-					x >= 5 &&
-					x < 27 &&
-					!(y >= 20 && y < 23 && x >= 17 && x < 24));
-			pixels.writeUInt32LE(
-				white ? 0xffffffff : 0xff007568,
-				(y * 32 + x) * 4,
-			);
+				(y >= 6 && y < 16 && x >= 9 && x < 23 && (x < 12 || x >= 20 || y < 9 || y >= 13)) ||
+				(y >= 17 && y < 26 && x >= 5 && x < 27 && !(y >= 20 && y < 23 && x >= 17 && x < 24));
+			pixels.writeUInt32LE(white ? 0xffffffff : 0xff007568, (y * 32 + x) * 4);
 		}
 	return nativeImage.createFromBitmap(pixels, { width: 32, height: 32 });
 }
 
-function watch(win, controller, monitor) {
+function watch(win, controller, monitor, background) {
 	let tray,
 		timer,
 		running = false,
@@ -49,12 +38,7 @@ function watch(win, controller, monitor) {
 		if (!hasSession()) return detach();
 		const saved = await readSession();
 		if (ticket !== serial || quitting) return;
-		if (
-			!saved ||
-			!Number.isFinite(saved.expires) ||
-			saved.expires <= Date.now() ||
-			!saved.value
-		)
+		if (!saved || !Number.isFinite(saved.expires) || saved.expires <= Date.now() || !saved.value)
 			return detach(saved ? "expired" : "disabled");
 		if (
 			subscription?.saved.value === saved.value &&
@@ -66,8 +50,7 @@ function watch(win, controller, monitor) {
 		detach();
 		const origin = siteOrigin(saved.site);
 		const name = saved.namespace || new URL(origin).hostname;
-		if (!/^[a-z0-9_][a-z0-9_.-]*$/i.test(name))
-			throw Error("Invalid site namespace");
+		if (!/^[a-z0-9_][a-z0-9_.-]*$/i.test(name)) throw Error("Invalid site namespace");
 		const { io } = require("./generated/socket.cjs");
 		const socket = io(origin + "/" + name, {
 			forceNew: true,
@@ -80,10 +63,7 @@ function watch(win, controller, monitor) {
 		function expire() {
 			const remaining = saved.expires - Date.now();
 			if (remaining <= 0) return detach("expired");
-			subscription.expiry = setTimeout(
-				expire,
-				Math.min(remaining, 86400000),
-			);
+			subscription.expiry = setTimeout(expire, Math.min(remaining, 86400000));
 		}
 		monitor.connection("connecting");
 		socket.on("connect", () => monitor.connection("live"));
@@ -91,8 +71,7 @@ function watch(win, controller, monitor) {
 		socket.on("disconnect", fallback);
 		socket.on("connect_error", fallback);
 		const stop = listenCatalog(socket, () => {
-			if (quitting || !hasSession() || Date.now() >= saved.expires)
-				return detach();
+			if (quitting || !hasSession() || Date.now() >= saved.expires) return detach();
 			monitor.catalogChanged();
 			if (!win.isDestroyed()) win.webContents.send("terminal:catalog");
 			void tick();
@@ -116,9 +95,7 @@ function watch(win, controller, monitor) {
 		running = true;
 		let state;
 		try {
-			state = await monitor.track("background", () =>
-				controller.background(),
-			);
+			state = await monitor.track("background", () => controller.background());
 		} catch (error) {
 			console.warn("Background sync deferred", error.name);
 			state = "waiting";
@@ -157,13 +134,11 @@ function watch(win, controller, monitor) {
 	}
 	function wake() {
 		if (quitting) return;
+		background?.wake(2500);
 		if (!hasSession()) clearTimeout(timer);
 		void subscribe().catch((error) => {
 			monitor.connection("fallback");
-			console.warn(
-				"Realtime unavailable. Scheduled sync remains active.",
-				error.name,
-			);
+			console.warn("Realtime unavailable. Scheduled sync remains active.", error.name);
 		});
 		if (!tray) {
 			try {
@@ -172,7 +147,13 @@ function watch(win, controller, monitor) {
 				tray.setContextMenu(
 					Menu.buildFromTemplate([
 						{ label: "Open POS", click: show },
-						{ label: "Sync now", click: () => void tick() },
+						{
+							label: "Sync now",
+							click: () => {
+								void tick();
+								void background?.run();
+							},
+						},
 						{ type: "separator" },
 						{
 							label: "Exit POS and stop sync",
@@ -181,7 +162,7 @@ function watch(win, controller, monitor) {
 					]),
 				);
 				describe(
-					hasSession()
+					hasSession() || background?.enabled()
 						? "Automatic sync · Close to tray"
 						: "Open POS to sign in",
 				);
@@ -192,7 +173,8 @@ function watch(win, controller, monitor) {
 				show();
 			}
 		}
-		if (!hasSession()) describe("Open POS to sign in");
+		if (!hasSession())
+			describe(background?.enabled() ? "Standalone sync · Close to tray" : "Open POS to sign in");
 		failures = 0;
 		schedule(2500);
 	}
@@ -223,6 +205,7 @@ function watch(win, controller, monitor) {
 	}
 	function stop() {
 		quitting = true;
+		background?.stop();
 		detach();
 		clearTimeout(timer);
 		controller.interruptBackground();
@@ -233,7 +216,7 @@ function watch(win, controller, monitor) {
 	win.once("closed", stop);
 	win.on("query-session-end", stop);
 	win.on("close", (event) => {
-		if (quitting || !hasSession()) return;
+		if (quitting || (!hasSession() && !background?.enabled())) return;
 		if (!tray) wake();
 		if (!tray) return;
 		event.preventDefault();

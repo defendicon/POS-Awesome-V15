@@ -609,3 +609,34 @@ test("download cursor waits for all pages and SQLite persistence",async()=>{
  assert.equal(saves,1);
  assert.equal(state.erp.cursors.masters.key,"b");
 });
+
+test("background survives network loss, guards account and scope, and cancels late work",async()=>{
+ const {erpBackground}=require("../../frontend/src/offline/terminal/erpBackground.mjs");
+ const target={company:"Store",profile:"Retail",currency:"pkr",payments:["Cash","Card"]};
+ const mapping={local:config,cash:"Cash",bank:"Card",customer:"Guest"};
+ const saved={expires:9999,site:"https://example.test",user:"admin",scope:{target,mapping,automatic:false,pull:true,company:"one"}};
+ const value={id:"one",users:[],settings:config,erp:{target,mapping,site:saved.site,automatic:false}};
+ let enabled=true,offline=true,writes=0,delay=0,closed=0,account="admin",pause=false;
+ const bg=erpBackground({enabled:()=>enabled,now:()=>100,read:async()=>saved,
+ schedule:(_,ms)=>{delay=ms},cancel:()=>{},forget:async()=>{enabled=false},
+ store:{load:async()=>({revision:1,value:structuredClone(value)}),readBook:async()=>({entries:[],revision:1}),
+ save:async()=>{writes++},writeBook:async()=>assert.fail("unexpected write")},
+ restore:async()=>({site:saved.site,clear:async()=>closed++,call:async(op,a)=>{
+ if(offline)throw Error("offline");
+ if(op==="user")return account;
+ if(op==="standaloneProfile")return {target,token:"csrf"};
+ if(op==="standaloneBatch")return {source:a.source,version:a.version,accepted:0,counts:{created:0,updated:0,unchanged:0}};
+ assert.equal(op,"standaloneChanges");
+ if(pause)bg.pause();
+ return {source:a.source,more:false,cursor:{},rows:[]}
+ }})});
+ await bg.run();assert.equal(bg.status().state,"retrying");assert.equal(delay,10000);
+ offline=false;await bg.run();assert.equal(writes,1);assert.equal(delay,60000);
+ pause=true;await bg.run();assert.equal(writes,1);bg.resume();pause=false;
+ account="other";await bg.run();assert.equal(writes,1);
+ assert.equal(closed,4);
+ saved.scope.company="other";await bg.run();assert.equal(bg.status().state,"review");
+ saved.expires=90;await bg.run();assert.equal(bg.status().state,"expired");
+ await bg.disable();assert.equal(bg.status().state,"off");
+ bg.stop();await bg.run();assert.equal(writes,1);
+});

@@ -87,7 +87,7 @@ export function erpLink(connect) {
 			);
 		}
 	}
-	async function push(data, state, book, version, check, persist, writeBook) {
+	async function push(data, state, book, version, check, persist, writeBook, silent = false) {
 		const session = handle,
 			target = profile,
 			csrf = token;
@@ -138,11 +138,12 @@ export function erpLink(connect) {
 			automatic,
 			posted,
 			uploaded: previous?.uploaded || [],
-			cursors: previous?.cursors || {},
+			cursors: { ...previous?.cursors },
 			accepted: 0,
 		};
 		await persist();
-		for (let i = 0; i < Math.max(1, rows.length); i += 100) {
+		const heartbeat = silent && !rows.length && previous?.complete;
+		for (let i = 0; i < (heartbeat ? 0 : Math.max(1, rows.length)); i += 100) {
 			check();
 			const batch = rows.slice(i, i + 100);
 			let result;
@@ -259,5 +260,11 @@ export function erpLink(connect) {
 		await persist();
 		return state.erp;
 	}
-	return { inspect, push, disconnect };
+	async function remember(scope, check) {
+		ensure(handle?.remember, "Sign in again to enable background sync.");
+		const user = await handle.call("user");
+		check();
+		await handle.remember(user, scope, check);
+	}
+	return { inspect, push, disconnect, remember };
 }
