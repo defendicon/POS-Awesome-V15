@@ -247,6 +247,8 @@ async function refreshCatalog(force = false) {
 	if (
 		closingDevice.value ||
 		payment.value ||
+		returnId.value ||
+		exchangeId.value ||
 		state.value.lines.length ||
 		state.value.drafts?.length ||
 		state.value.pending.length ||
@@ -665,8 +667,12 @@ async function send(action: any, printAfterSave = false) {
 	}
 	busy.value = true;
 	message.value = "";
-	exchangeId.value = "";
-	returnId.value = "";
+	// An in-flight catalog refresh may finish while the cashier is reviewing
+	// a return. A read must not dismiss the review. Checkout revalidates the refund.
+	if (action.op !== "read") {
+		exchangeId.value = "";
+		returnId.value = "";
+	}
 	confirm.value = "";
 	clearRequested.value = false;
 	try {

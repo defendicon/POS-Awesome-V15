@@ -1,5 +1,15 @@
 # Windows hybrid POS rollout and recovery
 
+## Independent register recovery in 0.34.1
+
+Use the matching server and Windows build on a test site first. No new DocType is required. Restart the server workers after updating and keep the original Windows user and SQLite data. A healthy device resumes normally.
+
+- Sign in interactively with the original site and user. The server must confirm the old marker is missing without a linked opening, or that its linked opening was cancelled or closed with a closing document. A retired register with an open shift requires reconciliation. An active register cannot use this path.
+- The client verifies its saved scope and the authorized profile, company, warehouse and currency. It blocks recovery on pending transactions, customer requests, counts, local cashier shifts, drafts or active exchanges. Missing evidence, offline successors and network failures do not authorize replacement.
+- A verified backup precedes the change. The app keeps the device ID and SQLite history. Enter actual opening balances and prepare the new shift. The old secret and balance permissions are not reused. If a previous opening remains active, reconcile it first. Never delete the database to force recovery.
+- Run `$env:POS_RECOVERY='1'; node scripts/test-installed-pos.mjs reconnect` in a fresh PowerShell session and repeat with `POS_RECOVERY=retired`. Test legacy recovery separately with `POS_LEGACY_SHIFT=1`. Use a disposable site for server-side register loss scenarios.
+- Catalog refresh defers during return or exchange review. A refresh already in progress must not dismiss the confirmation. Checkout still validates the original invoice, quantity and refund amount.
+
 ## Shared Web and Windows reward reservations (Windows 0.34.0)
 
 Before rollout, drain web drafts with reward payments, browser queues and all device queues on the existing release. Finish native registers online. Follow the migration steps below and rebuild web assets with `bench build --app posawesome`. Restart the bench and reload all browser clients before taking payments. Existing Windows 0.34.0 installations can stay installed.
