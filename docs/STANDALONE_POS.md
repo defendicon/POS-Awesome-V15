@@ -165,3 +165,9 @@ Invoice stock verification aggregates the local base quantities by mapped stock 
 After interactive sign-in, a local administrator can verify a company date range. This read-only action requires System Manager, Accounts Manager, GL read access and no ERPNext User Permission restrictions. It uses the profile company and company currency. All finance books and closing vouchers are included. Opening is the net before the first date per account. Entries within the inclusive period count as activity even when tagged opening. Cancelled entries are excluded. The same request flags vouchers with nonzero net through the cutoff, including prior periods, and shows up to 50. An empty ledger never passes. A balanced result cannot detect omitted or misclassified balanced transactions. Compare against the same date scope on staging before rollout.
 
 Run npm run windows:preflight with Python 3 and frontend dependencies available. The signed release command runs these isolated accounting, mobile host and POS regression tests before building and signing. Desktop and packaged tests remain mandatory after signing. The isolated suite does not require ERPNext credentials.
+
+### Fresh Windows profile protection
+
+Setup and portable restore wait for Chromium to persist the protected Windows key in Local State before committing the first encrypted company. A fresh profile may take about 10 seconds. If protection stays unavailable the operation fails without committing the company. Preserve the whole profile and portable backups. This check does not reconstruct a previously lost key.
+
+Run npm run test:installed-pos -- day against an isolated build. It creates a temporary company, imports 5,000 products and prices, posts local documents, terminates the test process immediately after a confirmed sale, restarts, rejects a stale retry and over-refund, then checks stock, drawer, backup and SQLite integrity. The temporary profile is removed afterwards.

@@ -145,7 +145,7 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 		});
 		try {
 			const page = await app.firstWindow();
-			page.setDefaultTimeout(6500);
+			page.setDefaultTimeout(26000);
 			await page.context().setOffline(true);
 			const click = name => page.getByRole("button",{name,exact:true}).click();
 			const fill = (field, val) => page.getByLabel(field).fill(val);
@@ -286,7 +286,7 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
     });
     try{
         const page=await app.firstWindow();
-        page.setDefaultTimeout(9000);
+        page.setDefaultTimeout(26000);
         await page.context().setOffline(true);
         await app.evaluate(({dialog},file)=>{
           dialog.showOpenDialog=async()=>({filePaths:[file]});
@@ -320,7 +320,7 @@ test("standalone restores its own protected session in the tray without unlockin
  const app=await _electron.launch({executablePath,args:["--user-data-dir="+dir,"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",...(restart?["--pos-tray"]:[])]});
  try{
  const page=await app.firstWindow();
- page.setDefaultTimeout(11000);
+ page.setDefaultTimeout(26000);
  await app.evaluate(({session},id)=>{
  globalThis.pulls=0;
  for(const mode of ["login","sync"]){

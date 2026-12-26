@@ -4,7 +4,7 @@ const derive = require("node:util").promisify(scrypt);
 
 // Only the host can read credentials. Keep this database separate from the
 // ERPNext cache, so refresh, handover and delivery cannot touch local records.
-function localHost(file, safeStorage, picker) {
+function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
 	function database(fn) {
 		const db = new DatabaseSync(file);
 		try {
@@ -60,6 +60,7 @@ function localHost(file, safeStorage, picker) {
 			};
 			const config = await encrypt(workspace);
 			const records = await encrypt(book);
+			await beforeCreate(check);
 			check();
 			database((db) => {
 				db.exec("BEGIN IMMEDIATE");
@@ -168,6 +169,7 @@ function localHost(file, safeStorage, picker) {
 			const cipher = await safeStorage.encryptStringAsync(
 				JSON.stringify({ tag: "standalone-v1", revision, value }),
 			);
+			if (expected === 0) await beforeCreate(check);
 			check();
 			const result = database((db) =>
 				expected === 0

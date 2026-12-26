@@ -723,3 +723,15 @@ test("company trial balance rejects a foreign company and invalid dates",async()
  company="A";
  assert.equal((await link.trial(state,period,()=>{})).balanced,false);
 });
+
+test("new Windows workspaces and portable restores stay empty until protection is durable", async t=>{
+ const storage=localHost(fresh(t),{
+ isAsyncEncryptionAvailable:async()=>true,
+ encryptStringAsync:async text=>Buffer.from(text),
+ decryptStringAsync:async cipher=>({result:cipher.toString()})
+ },null,async()=>{throw Error("not ready")});
+ await assert.rejects(storage.save(0,{id:"new"}),/not ready/);
+ assert.ok(!(await storage.load()));
+ await assert.rejects(storage.restoreEmpty({revision:1},{company:"new",revision:0},()=>{}),/not ready/);
+ assert.ok(!(await storage.load()));
+});

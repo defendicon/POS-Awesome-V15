@@ -1,6 +1,6 @@
 {
   "name": "pos-offline-pilot",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "private": true,
   "description": "Offline POS startup and SQLite pilot",
   "author": "POS Awesome",
@@ -9,7 +9,7 @@
     "signed": "electron-builder --win --x64 --publish never --config.forceCodeSigning=true --config.win.signAndEditExecutable=true",
     "build": "electron-builder --win --x64 --publish never",
     "test": "node --test tests/host.test.cjs tests/terminal.test.cjs tests/sales.test.cjs tests/cutover.test.cjs",
-    "installed": "node --test --test-concurrency=1 tests/installed.cjs tests/prepared.cjs"
+    "installed": "node --test --test-concurrency=1 tests/installed.cjs tests/prepared.cjs tests/standalone-day.cjs"
   },
   "build": {
     "appId": "com.posawesome.offlinepilot",

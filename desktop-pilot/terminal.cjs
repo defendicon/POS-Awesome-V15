@@ -6,6 +6,27 @@ const { authorize } = require("./boundary.cjs");
 const { syncMonitor } = require("./terminal/syncStatus.mjs");
 const { terminal } = require("./terminal/controller.mjs");
 
+// On first Windows launch Chromium can acknowledge encryption several seconds
+// before persisting the wrapped key. Never commit a new book during that gap.
+async function waitForWindowsKey(check) {
+	if (process.platform !== "win32") return;
+	const { readFile } = require("node:fs/promises");
+	const { setTimeout: delay } = require("node:timers/promises");
+	const state = join(app.getPath("userData"), "Local State");
+	for (let attempt = 0; attempt <= 100; attempt++) {
+		check();
+		try {
+			const parsed = JSON.parse(await readFile(state, "utf8"));
+			if (typeof parsed.os_crypt?.encrypted_key === "string" && parsed.os_crypt.encrypted_key)
+				return;
+		} catch (error) {
+			if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+		}
+		await delay(200);
+	}
+	throw Error("Standalone: Windows storage protection is not ready. Restart and retry setup or restore.");
+}
+
 function attachTerminal(win) {
 	const wc = win.webContents;
 	const { standalone } = require("./terminal/standalone.mjs");
@@ -14,6 +35,7 @@ function attachTerminal(win) {
 		join(app.getPath("userData"), "standalone.sqlite"),
 		safeStorage,
 		require("./portable.cjs").windowsPicker(win),
+		waitForWindowsKey,
 	);
 	const auth = require("./auth.cjs");
 	const { erpBackground } = require("./terminal/erpBackground.mjs");
