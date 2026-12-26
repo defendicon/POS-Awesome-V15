@@ -735,3 +735,154 @@ test("new Windows workspaces and portable restores stay empty until protection i
  await assert.rejects(storage.restoreEmpty({revision:1},{company:"new",revision:0},()=>{}),/not ready/);
  assert.ok(!(await storage.load()));
 });
+
+test("large checkout uses customer prices, mixed case UOM and complete stock validation",()=>{
+ const {bill}=require("../../frontend/src/offline/terminal/billing.mjs");
+ const entries=Array.from({length:10000},(_,i)=>({kind:"Items",code:"A"+i,unit:"Each",name:"Tea"}));
+ entries.push({kind:"Customers",code:"C",name:"Buyer",list:"Trade"},
+ {kind:"Units",item:"A9999",unit:"Box",factor:"2"},
+ {kind:"Prices",item:"A9999",unit:"Box",list:"Retail",rate:"100"},
+ {kind:"Prices",item:"A9999",unit:"Box",list:"Trade",rate:"7"},
+ {kind:"Opening",date:"2025-01-01",item:"A9999",received:2});
+ const sale={lines:[{item:"a9999",unit:"BOX",quantity:"1",rate:"1"}],customer:"C",discount:"0",tax:"0",bank:"0",cash:""};
+ const post=(book)=>bill(book,{revision:book.revision,sale},{id:"qa",settings:config},{id:"qa"},Date.UTC(2026,2,1));
+ const first=post({entries,revision:1});
+ assert.equal(first.entries.at(-1).total,7);
+ assert.throws(()=>post(first),/Negative stock/);
+ entries[9999].erpDisabled=true;
+ assert.throws(()=>post({entries,revision:1}),/Check item/);
+});
+
+test("large SQLite books append bounded receipts, verify backups and reject stale writes and lost snapshots", async t=>{
+ const file=fresh(t);
+ const open=path=>localHost(path,{
+  isAsyncEncryptionAvailable:async()=>true,
+  encryptStringAsync:async text=>Buffer.from(text),
+  decryptStringAsync:async cipher=>({result:cipher.toString()})
+ });
+ const host=open(file), company="test", check=()=>{};
+ await host.save(0,{id:company});
+ await host.readBook(company);
+ await host.writeBook({company,revision:1,entries:[{kind:"Items",name:"x".repeat(300000)}]},check);
+ const append=async book=>host.writeBook({company,revision:book.revision+1,
+ entries:[...book.entries,{kind:"Sale",reference:"S"+book.revision}]},check,book);
+ const stale=await host.readBook(company);
+ await append(stale);
+ await assert.rejects(append(stale),/Reload/);
+ await assert.rejects(host.writeBook({...stale,revision:2},check),/Reload/);
+ const copy=host.backup(company,1,2);
+ assert.equal((await open(copy.path).readBook(company)).entries[1].reference,"S1");
+ const db=new DatabaseSync(file);
+ try {
+ const size=()=>db.prepare("SELECT length(cipher) AS size FROM local_book WHERE company=?").get(company).size;
+ assert.ok(size()<1024);
+ for(let i=0;i<128;i++)await append(await host.readBook(company));
+ assert.ok(size()>300000);
+ const book=await host.readBook(company);
+ assert.equal(book.entries.length,130);
+ assert.equal(book.entries.at(-1).reference,"S129");
+ await append(book);
+ const pending=await host.readBook(company);
+ db.exec("DELETE FROM local_book WHERE company='snapshot:test'");
+ await assert.rejects(host.readBook(company),/chain/);
+ await assert.rejects(append(pending),/Reload/);
+ } finally {db.close();}
+});
+
+test("large active register moves to a new profile via portable backup with receipt tail",async t=>{
+ const file=fresh(t),dest=fresh(t);
+ const protect=prefix=>({
+ isAsyncEncryptionAvailable:async()=>true,
+ encryptStringAsync:async text=>Buffer.from(prefix+text),
+ decryptStringAsync:async cipher=>{
+ const data=cipher.toString();assert.ok(data.startsWith(prefix));
+ return {result:data.slice(prefix.length)};
+ }});
+ let portable;
+ const picker={directory:async()=>path.dirname(file),file:async()=>portable,confirm:async()=>true};
+ const source=standalone(localHost(file,protect("source:"),picker));
+ const admin=await source.run(setup);
+ const add=(revision,kind,rows)=>source.run({op:"records",revision,kind,rows});
+ await add(0,"Items",Array.from({length:4000},(_,i)=>({code:"A"+i,name:"Dummy Product "+i,unit:"Each"})));
+ await add(1,"Prices",[{list:"Retail",item:"A0",unit:"Each",rate:"12.50"}]);
+ await add(2,"Opening",[{reference:"START",date:"2025-01-01",item:"A0",unit:"Each",quantity:"3"}]);
+ await source.run({op:"drawer",action:"Open",amount:"100",revision:3});
+ const sale={lines:[{item:"A0",unit:"Each",quantity:"2"}],customer:"",tax:"0",discount:"0",cash:"",bank:"5"};
+ const {receipt}=await source.run({op:"billing",revision:4,sale});
+ const password="portable QA recovery";
+ portable=(await source.run({op:"exportPortable",password})).path;
+ const target=standalone(localHost(dest,protect("replacement:"),picker));
+ await target.run({op:"importPortable",password});
+ await target.run({op:"unlock",id:admin.account.id,pin:setup.pin});
+ const history=await target.run({op:"billing"});
+ assert.deepEqual(history.history,[receipt]);
+ assert.equal(history.balances.find(r=>r.item==="A0").quantity,1);
+ assert.equal((await target.run({op:"drawer"})).expected,120);
+ await target.run({op:"billing",revision:5,refund:{original:receipt.reference,reason:"QA",quantities:["2"]}});
+ assert.equal((await target.run({op:"drawer"})).expected,100);
+});
+
+test("interrupted snapshot rotation rolls back and concurrent checkouts have one winner",async t=>{
+ const file=fresh(t);
+ const protect={
+ isAsyncEncryptionAvailable:async()=>true,
+ encryptStringAsync:async text=>Buffer.from(text),
+ decryptStringAsync:async cipher=>({result:cipher.toString()})
+ };
+ const writer=localHost(file,protect), competitor=localHost(file,protect), check=()=>{};
+ await writer.readBook("QA");
+ const initial={company:"QA",revision:1,entries:[{kind:"Items",name:"T".repeat(270000)}]};
+ await writer.writeBook(initial,check);
+ const first=await writer.readBook("QA"), other=await competitor.readBook("QA");
+ const append=(host,book,id)=>host.writeBook({company:"QA",revision:2,
+ entries:[...book.entries,{kind:"Sale",reference:id}]},check,book);
+ const db=new DatabaseSync(file);
+ try{
+ db.exec("CREATE TRIGGER fail_book BEFORE UPDATE ON local_book BEGIN SELECT RAISE(ABORT,'simulated write failure'); END");
+ await assert.rejects(append(writer,first,"failed"),/simulated/);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM local_book").get().n,1);
+ assert.deepEqual(await competitor.readBook("QA"),initial);
+ db.exec("DROP TRIGGER fail_book");
+ const results=await Promise.allSettled([append(writer,first,"A"),append(competitor,other,"B")]);
+ assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
+ assert.match(results.find(x=>x.status==="rejected").reason.message,/Reload/);
+ const recovered=await writer.readBook("QA");
+ assert.equal(recovered.revision,2);
+ assert.equal(recovered.entries.length,2);
+ assert.ok(["A","B"].includes(recovered.entries[1].reference));
+ db.exec("CREATE TRIGGER fail_merge BEFORE UPDATE ON local_book BEGIN SELECT RAISE(ABORT,'simulated merge failure'); END");
+ await assert.rejects(writer.writeBook({...recovered,revision:3},check),/simulated/);
+ assert.deepEqual(await competitor.readBook("QA"),recovered);
+ assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok");
+ }finally{db.close();}
+});
+
+test("500 line checkout and two refunds reconcile fractional stock, tax and split payment",()=>{
+ const {bill,summary}=require("../../frontend/src/offline/terminal/billing.mjs");
+ const {inventory}=require("../../frontend/src/offline/terminal/records.mjs");
+ const user={id:"qa",name:"Manager",role:"admin"}, state={settings:config,id:"QA"};
+ const entries=[],lines=[];
+ for(let i=0;i<500;i++){
+ const item="QA"+i;
+ entries.push({kind:"Items",code:item,unit:"Kg",name:item},
+ {kind:"Prices",item,unit:"Kg",list:"Retail",rate:"10.125"},
+ {kind:"Opening",date:"2026-01-01",received:1,item});
+ lines.push({item,unit:"Kg",quantity:"0.75"});
+ }
+ const sale={lines,customer:"",discount:"7.5",percent:true,tax:"18",cash:"",bank:"300"};
+ let book={revision:1,entries};
+ const post=data=>bill(book,{revision:book.revision,...data},state,user,Date.UTC(2026,2,1));
+ assert.throws(()=>post({sale:{...sale,lines:[...lines,lines[0]]}}),/500/);
+ book=post({sale});
+ const receipt=book.entries.at(-1);
+ assert.ok(inventory(book.entries).Inventory.every(r=>r.quantity===0.25));
+ for(const qty of ["0.25","0.5"]){
+ book=post({refund:{original:receipt.reference,reason:"QA",quantities:lines.map(()=>qty)}});
+ }
+ assert.ok(inventory(book.entries).Inventory.every(r=>r.quantity===1));
+ const report=summary(book.entries,3);
+ assert.equal(report.totals["Net payments"],0);
+ assert.equal(report.totals["Net tax"],0);
+ assert.equal(report.totals["Net discount"],0);
+ assert.ok(report.methods.every(m=>m.amount===0));
+});

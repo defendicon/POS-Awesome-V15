@@ -5,6 +5,12 @@ const derive = require("node:util").promisify(scrypt);
 // Only the host can read credentials. Keep this database separate from the
 // ERPNext cache, so refresh, handover and delivery cannot touch local records.
 function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
+	// Retain only metadata while a caller holds its snapshot. No decrypted host cache.
+	const snapshots = new WeakMap();
+	const baseKey = (company) => "snapshot:" + company;
+	async function decode(cipher) {
+		return JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(cipher))).result);
+	}
 	function database(fn) {
 		const db = new DatabaseSync(file);
 		try {
@@ -112,6 +118,12 @@ function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
 								"Standalone: Backup verification failed. Preserve the original database.",
 							);
 					}
+					const sql = "SELECT revision,cipher FROM local_book WHERE company=?";
+					const base = db.prepare(sql).get(baseKey(company));
+					const savedBase = copy.prepare(sql).get(baseKey(company));
+					if (base?.revision !== savedBase?.revision ||
+						(base && !Buffer.from(base.cipher).equals(savedBase.cipher)))
+						throw Error("Standalone: Backup snapshot mismatch.");
 					return { ...result, path };
 				} finally {
 					copy.close();
@@ -119,30 +131,73 @@ function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
 			});
 		},
 		async readBook(company) {
-			const row = database((db) => {
+			const rows = database((db) => {
 				db.exec(
 					"CREATE TABLE IF NOT EXISTS local_book(company TEXT PRIMARY KEY, revision INTEGER NOT NULL, cipher BLOB NOT NULL) STRICT",
 				);
-				return db.prepare("SELECT revision,cipher FROM local_book WHERE company=?").get(company);
+				return db.prepare("SELECT * FROM local_book WHERE company IN (?,?)").all(company, baseKey(company));
 			});
-			if (!row) return { revision: 0, entries: [] };
-			const book = JSON.parse(
-				(await safeStorage.decryptStringAsync(Buffer.from(row.cipher))).result,
-			);
-			if (book.company !== company || book.revision !== row.revision) throw Error("Invalid book");
+			if (!rows.length) return { revision: 0, entries: [] };
+			const row = rows.find(r => r.company === company);
+			const base = rows.find(r => r.company === baseKey(company));
+			if (!row) throw Error("Missing book head");
+			const head = await decode(row.cipher);
+			let book = head;
+			if (head.tag === "receipt-tail-v1") {
+				if (!base || head.owner !== company || head.revision !== row.revision ||
+					head.base !== base.revision || !Array.isArray(head.tail) ||
+					!head.tail.length || head.tail.length > 128 || head.base + head.tail.length !== row.revision)
+					throw Error("Invalid receipt chain");
+				book = await decode(base.cipher);
+				if (book.company !== company || book.revision !== base.revision || !Array.isArray(book.entries))
+					throw Error("Invalid receipt snapshot");
+				book.entries.push(...head.tail);
+				book.revision = head.revision;
+				snapshots.set(book, { base: head.base, tail: head.tail });
+			} else if (base || book.company !== company || book.revision !== row.revision || !Array.isArray(book.entries)) {
+				throw Error("Invalid book");
+			} else if (row.cipher.length >= 256 * 1024) {
+				snapshots.set(book, { base: row.revision, tail: [] });
+			}
 			return book;
 		},
-		async writeBook(book, check) {
-			const cipher = await safeStorage.encryptStringAsync(JSON.stringify(book));
+		async writeBook(book, check, previous) {
+			const snapshot = snapshots.get(previous);
+			const append = snapshot && snapshot.tail.length < 128 &&
+				previous.company === book.company && previous.revision + 1 === book.revision &&
+				previous.entries.length + 1 === book.entries.length &&
+				previous.entries.every((entry, i) => entry === book.entries[i]) &&
+				["Sale", "Return", "Open", "Close"].includes(book.entries.at(-1).kind);
+			const payload = append ? {
+				tag: "receipt-tail-v1", owner: book.company, revision: book.revision,
+				base: snapshot.base, tail: [...snapshot.tail, book.entries.at(-1)],
+			} : book;
+			const cipher = await safeStorage.encryptStringAsync(JSON.stringify(payload));
 			check();
-			const result = database((db) =>
-				db
-					.prepare(
-						"INSERT INTO local_book VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET revision=excluded.revision,cipher=excluded.cipher WHERE local_book.revision=excluded.revision-1",
-					)
-					.run(book.company, book.revision, cipher),
-			);
-			if (result.changes !== 1) throw Error("Standalone: Reload records and retry.");
+			database((db) => {
+				db.exec("BEGIN IMMEDIATE");
+				try {
+					const key = baseKey(book.company);
+					if (append && !snapshot.tail.length) {
+						const moved = db.prepare("INSERT OR IGNORE INTO local_book SELECT ?,revision,cipher FROM local_book WHERE company=? AND revision=?")
+							.run(key, book.company, snapshot.base);
+						if (!moved.changes) throw Error("Standalone: Reload records and retry.");
+					}
+					if (append && snapshot.tail.length &&
+						!db.prepare("SELECT 1 FROM local_book WHERE company=? AND revision=?").get(key, snapshot.base))
+						throw Error("Standalone: Reload records and retry.");
+					if (!append) db.prepare("DELETE FROM local_book WHERE company=?").run(key);
+					const result = book.revision === 1
+						? db.prepare("INSERT OR IGNORE INTO local_book VALUES(?,?,?)").run(book.company, book.revision, cipher)
+						: db.prepare("UPDATE local_book SET revision=?, cipher=? WHERE company=? AND revision=?")
+							.run(book.revision, cipher, book.company, book.revision - 1);
+					if (result.changes !== 1) throw Error("Standalone: Reload records and retry.");
+					db.exec("COMMIT");
+				} catch (error) {
+					db.exec("ROLLBACK");
+					throw error;
+				}
+			});
 		},
 		async createPin(pin) {
 			const salt = randomBytes(24).toString("hex");

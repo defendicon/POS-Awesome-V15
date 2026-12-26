@@ -171,3 +171,11 @@ Run npm run windows:preflight with Python 3 and frontend dependencies available.
 Setup and portable restore wait for Chromium to persist the protected Windows key in Local State before committing the first encrypted company. A fresh profile may take about 10 seconds. If protection stays unavailable the operation fails without committing the company. Preserve the whole profile and portable backups. This check does not reconstruct a previously lost key.
 
 Run npm run test:installed-pos -- day against an isolated build. It creates a temporary company, imports 5,000 products and prices, posts local documents, terminates the test process immediately after a confirmed sale, restarts, rejects a stale retry and over-refund, then checks stock, drawer, backup and SQLite integrity. The temporary profile is removed afterwards.
+
+### Large standalone stores (0.57)
+
+Before upgrading, export a portable backup and keep its password separately. The Windows host still reads existing single-row encrypted books. For books at least 256 KiB it can separate the encrypted snapshot and the latest batch of up to 128 receipts or shift events. Both rows commit in one SQLite transaction and are checked during local backup. Catalog edits, remote merges and compaction write a complete book. An older executable cannot read an active split book. For downgrade, use a verified portable export with a compatible version on an empty profile. Never remove snapshot rows manually.
+
+Billing only resolves the requested items at checkout and continues validating the entire stock ledger. The customer list and receipt history are paged in groups of 50. Search customers by code, name or phone without silently switching the selected account.
+
+Set POS_SOAK_SECONDS=300 and run npm run test:installed-pos -- day for a five-minute offline load test in a disposable profile. Set POS_PILOT_EXE to a QA executable if testing an installation. It uses 10,000 products, 10,000 retail prices and 10,000 extra customers. The timer measures the sustained sale/refund loop. Samples report sale IPC round trips, including validation and persistence, and main-process resident memory. Setup and recovery run outside that interval. Use 28800 for an eight-hour run on a dedicated device with sufficient free disk space. No external postings or physical printing occur.

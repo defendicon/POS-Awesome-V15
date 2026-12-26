@@ -271,7 +271,7 @@ export function standalone({
 				const result = bill(book, data, state, admin, now());
 				if (!data.sale && !data.refund) return result;
 				if (data.preview) return { receipt: result.entries.at(-1) };
-				await writeBook(result, check);
+				await writeBook(result, check, book);
 				check();
 				return { receipt: result.entries.at(-1), revision: result.revision };
 			}
@@ -351,7 +351,7 @@ export function standalone({
 				check();
 				if (!data.action) return drawer(book, state.settings);
 				const next = postDrawer(book, data, state, admin, now());
-				await writeBook(next, check);
+				await writeBook(next, check, book);
 				check();
 				return drawer(next, state.settings);
 			}

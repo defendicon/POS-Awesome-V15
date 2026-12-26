@@ -74,7 +74,12 @@ test("isolated standalone trading day survives abrupt exit and reconciles split 
 	const date = new Intl.DateTimeFormat("sv-SE", {
 		timeZone: settings.timezone,
 	}).format(new Date());
-	const items = Array.from({ length: 5000 }, (_, i) => ({
+	const seconds = Number(process.env.POS_SOAK_SECONDS || 0);
+	assert.ok(
+		Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 86400,
+	);
+	const size = seconds ? 10000 : 5000;
+	const items = Array.from({ length: size }, (_, i) => ({
 		code: "QA" + i,
 		unit: "Each",
 		barcode: "8800" + i,
@@ -92,7 +97,8 @@ test("isolated standalone trading day survives abrupt exit and reconciles split 
 		})),
 	);
 	t.diagnostic(
-		"5000 products + prices imported in " +
+		size +
+			" products + prices imported in " +
 			Math.round(performance.now() - start) +
 			" ms",
 	);
@@ -131,11 +137,69 @@ test("isolated standalone trading day survives abrupt exit and reconciles split 
 		cash: "20",
 		bank: "8",
 	};
+	let cycles = 0;
+	if (seconds) {
+		await add(
+			"Customers",
+			items.map(({ code }) => ({
+				code,
+				name: "Buyer " + code,
+				list: "Retail",
+			})),
+		);
+		const samples = [];
+		const refs = new Set();
+		const began = performance.now();
+		let next = 0;
+		while (performance.now() - began < seconds * 1000) {
+			const cmd = { op: "billing", sale, revision };
+			const start = performance.now();
+			const posted = await call(cmd);
+			samples.push(Math.round(performance.now() - start));
+			assert.equal(posted.receipt.total, 18.9);
+			assert.ok(!refs.has(posted.receipt.reference));
+			refs.add(posted.receipt.reference);
+			const reversed = await call({
+				op: "billing",
+				revision: posted.revision,
+				refund: {
+					original: posted.receipt.reference,
+					quantities: ["2"],
+					reason: "QA cycle",
+				},
+			});
+			assert.equal(reversed.receipt.total, 18.9);
+			revision = reversed.revision;
+			cycles++;
+			if (performance.now() - began >= next) {
+				assert.equal((await call({ op: "drawer" })).expected, 85);
+				await assert.rejects(call(cmd), /changed/);
+				const memory = await app.evaluate(() =>
+					Math.round(process.memoryUsage().rss / 1048576),
+				);
+				const times = [...samples].sort((a, b) => a - b);
+				console.log(
+					JSON.stringify({
+						cycles,
+						elapsed: Math.round((performance.now() - began) / 1000),
+						mainMB: memory,
+						medianMs: times[Math.floor(times.length / 2)],
+						p95Ms: times[Math.ceil(times.length * 0.95) - 1],
+						maxMs: times.at(-1),
+					}),
+				);
+				next += 30000;
+			}
+		}
+		t.diagnostic("Completed " + cycles + " full sale/return cycles");
+	}
 	const cmd = { op: "billing", sale, revision };
 	const before = performance.now();
 	const { receipt } = await call(cmd);
 	t.diagnostic(
-		"Sale with 5000 products in " +
+		"Sale with " +
+			size +
+			" products in " +
 			Math.round(performance.now() - before) +
 			" ms",
 	);
@@ -148,10 +212,32 @@ test("isolated standalone trading day survives abrupt exit and reconciles split 
 	app = null;
 	await boot();
 
-	await call({ op: "unlock", id: admin.account.id, pin });
+	if (seconds) {
+		page.setDefaultTimeout(15000);
+		await page.getByLabel("Local PIN").fill(pin);
+		await page.getByRole("button", { name: "Unlock workspace" }).click();
+		await page
+			.getByRole("button", { name: "Billing", exact: true })
+			.click();
+		const lookup = page.getByLabel("Search customers");
+		await lookup.waitFor({ timeout: 15000 });
+		const customer = page.getByRole("combobox", { name: /Customer/ });
+		assert.equal(await customer.locator("option").count(), 51);
+		await lookup.fill("QA9999");
+		await customer.selectOption("QA9999");
+		await lookup.fill("Sample buyer");
+		assert.equal(await customer.inputValue(), "QA9999");
+		await customer.selectOption("C");
+		await page.getByText(/Trade · QA Warehouse/).waitFor();
+		await page.getByText(/Receipts ·/).click();
+		if (cycles >= 25) {
+			await page.getByRole("button", { name: "Older receipts" }).click();
+			await page.getByRole("button", { name: "Newer receipts" }).click();
+		}
+	} else await call({ op: "unlock", id: admin.account.id, pin });
 	await assert.rejects(call(cmd), /changed/);
 	const b = await call({ op: "billing" });
-	assert.equal(b.history.length, 1);
+	assert.equal(b.history.length, 2 * cycles + 1);
 	assert.equal(b.balances.find((r) => r.item === item).quantity, 0);
 	await assert.rejects(call({ ...cmd, revision: b.revision }), /Negative/);
 	revision = b.revision;

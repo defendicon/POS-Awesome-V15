@@ -21,6 +21,35 @@ const sale = ref(blank()),
 	search = ref(""),
 	printer = ref(""),
 	printers = ref<string[]>([]);
+const customerQuery = ref("");
+const customerPage = ref(0);
+const receiptPage = ref(0);
+const pageSize = 50;
+const customers = computed(() =>
+	book.value.entries.filter((r: any) => r.kind === "Customers" && !r.erpDisabled),
+);
+const filtered = computed(() => {
+	const term = customerQuery.value.trim().toLowerCase();
+	return term
+		? customers.value.filter((c: any) =>
+				[c.name, c.code, c.phone].some((x) => x?.toLowerCase().includes(term)),
+			)
+		: customers.value;
+});
+const customerChoices = computed(() => {
+	const start = customerPage.value * pageSize;
+	const rows = filtered.value.slice(start, start + pageSize);
+	const selected = sale.value.customer;
+	if (selected && !rows.some((r: any) => r.code === selected)) {
+		const current = customers.value.find((c: any) => c.code === selected);
+		if (current) rows.unshift(current);
+	}
+	return rows;
+});
+const recent = computed(() => {
+	const end = book.value.history.length - receiptPage.value * pageSize;
+	return book.value.history.slice(Math.max(0, end - pageSize), end).reverse();
+});
 const catalog = computed(() =>
 	catalogue(book.value.entries, props.settings, sale.value.customer, book.value.balances),
 );
@@ -28,10 +57,7 @@ const matches = computed(() => {
 	const query = search.value.trim().toLowerCase();
 	const hits: typeof catalog.value.options = [];
 	for (const row of catalog.value.options) {
-		if (
-			!query ||
-			[row.item, row.name, row.barcode].some((value) => value?.toLowerCase().includes(query))
-		)
+		if (!query || [row.item, row.name, row.barcode].some((value) => value?.toLowerCase().includes(query)))
 			hits.push(row);
 		if (hits.length === 30) break;
 	}
@@ -83,6 +109,8 @@ async function load(post = false) {
 			receipt.value = null;
 		}
 		sale.value = blank();
+		customerQuery.value = "";
+		customerPage.value = receiptPage.value = 0;
 		search.value = "";
 	});
 }
@@ -102,9 +130,7 @@ async function processRefund(confirm = false) {
 			preview: !confirm,
 			refund: {
 				original: receipt.value.reference,
-				quantities: receipt.value.lines.map(
-					(_: unknown, i: number) => quantities.value[i] || "0",
-				),
+				quantities: receipt.value.lines.map((_: unknown, i: number) => quantities.value[i] || "0"),
 				reason: reason.value,
 			},
 		});
@@ -176,24 +202,43 @@ onMounted(() => load());
 		<template v-else-if="book">
 			<details>
 				<summary>Receipts · {{ book.history.length }}</summary>
-				<button v-for="r in [...book.history].reverse()" :key="r.reference" @click="receipt = r">
+				<button v-for="r in recent" :key="r.reference" @click="receipt = r">
 					{{ r.reference }} · {{ r.date }} · {{ r.customer }} · {{ money(r.total) }}
 				</button>
+				<div v-if="book.history.length > pageSize" class="grid">
+					<button :disabled="receiptPage === 0" @click="receiptPage--">Newer receipts</button>
+					<button
+						:disabled="(receiptPage + 1) * pageSize >= book.history.length"
+						@click="receiptPage++"
+					>
+						Older receipts
+					</button>
+				</div>
 			</details>
+			<input
+				v-if="customers.length > pageSize"
+				type="search"
+				aria-label="Search customers"
+				placeholder="Customer name, code or phone"
+				v-model="customerQuery"
+				:disabled="!!sale.lines.length"
+				@input="customerPage = 0"
+			/>
 			<label
 				>Customer<select v-model="sale.customer" :disabled="!!sale.lines.length">
 					<option value="">{{ settings.customer }}</option>
-					<option
-						v-for="c in book.entries.filter(
-							(r: any) => r.kind === 'Customers' && !r.erpDisabled,
-						)"
-						:key="c.code"
-						:value="c.code"
-					>
+					<option v-for="c in customerChoices" :key="c.code" :value="c.code">
 						{{ c.name }} · {{ c.code }}
 					</option>
 				</select></label
 			>
+			<div v-if="customers.length > pageSize && !sale.lines.length" class="grid">
+				<button :disabled="!customerPage" @click="customerPage--">Previous customers</button>
+				<span>{{ filtered.length }} matches · Selected {{ catalog.customer }}</span>
+				<button :disabled="(customerPage + 1) * pageSize >= filtered.length" @click="customerPage++">
+					Next customers
+				</button>
+			</div>
 			<p>{{ catalog.list }} · {{ settings.warehouse }} · {{ settings.currency }}</p>
 			<input
 				type="search"
@@ -234,8 +279,8 @@ onMounted(() => load());
 				/></label>
 			</div>
 			<p v-if="totals.value">
-				Subtotal {{ money(totals.value.gross) }} · Discount {{ money(totals.value.discount) }} ·
-				Tax {{ money(totals.value.tax) }} · Change {{ money(totals.value.change) }}
+				Subtotal {{ money(totals.value.gross) }} · Discount {{ money(totals.value.discount) }} · Tax
+				{{ money(totals.value.tax) }} · Change {{ money(totals.value.change) }}
 			</p>
 			<p v-else>{{ totals.error }}</p>
 			<button :disabled="!totals.value || totals.value.change < 0" @click="load(true)">

@@ -5,19 +5,31 @@ const check = (ok, msg) => {
 function fixed(value, digits) {
 	const text = String(value ?? "");
 	check(
-		/^\d+(\.\d+)?$/.test(text) && (text.split(".")[1]?.length || 0) <= digits && Number(text) <= 1e9,
+		/^\d+(\.\d+)?$/.test(text) &&
+			(text.split(".")[1]?.length || 0) <= digits &&
+			Number(text) <= 1e9,
 		"Check amount or quantity precision.",
 	);
 	return Math.round(Number(text) * 10 ** digits);
 }
 function ratio(a, b, divisor) {
-	const n = Number((BigInt(a) * BigInt(b) + BigInt(divisor / 2)) / BigInt(divisor));
+	const n = Number(
+		(BigInt(a) * BigInt(b) + BigInt(divisor / 2)) / BigInt(divisor),
+	);
 	check(Number.isSafeInteger(n), "Amount too large.");
 	return n;
 }
-const key = (...values) => JSON.stringify(values.map((v) => String(v).toLowerCase()));
-export function catalogue(entries, cfg, customer, stock = inventory(entries).Inventory) {
-	const client = entries.find((r) => r.kind === "Customers" && !r.erpDisabled && r.code === customer);
+const key = (...values) =>
+	JSON.stringify(values.map((v) => String(v).toLowerCase()));
+export function catalogue(
+	entries,
+	cfg,
+	customer,
+	stock = inventory(entries).Inventory,
+) {
+	const client = entries.find(
+		(r) => r.kind === "Customers" && !r.erpDisabled && r.code === customer,
+	);
 	check(!customer || client, "Unknown customer.");
 	const list = client?.list || cfg.priceList;
 	const items = new Map(),
@@ -26,7 +38,8 @@ export function catalogue(entries, cfg, customer, stock = inventory(entries).Inv
 	for (const r of stock) balances.set(key(r.item), r.quantity);
 	for (const r of entries) {
 		if (r.kind === "Items") items.set(key(r.code), r);
-		if (r.kind === "Prices" && key(r.list) === key(list)) rates.set(key(r.item, r.unit), r.rate);
+		if (r.kind === "Prices" && key(r.list) === key(list))
+			rates.set(key(r.item, r.unit), r.rate);
 	}
 	const options = [];
 	for (const u of entries) {
@@ -50,7 +63,8 @@ export function catalogue(entries, cfg, customer, stock = inventory(entries).Inv
 		byBarcode = new Map();
 	for (const option of options) {
 		byUnit.set(key(option.item, option.unit), option);
-		if (option.barcode && !byBarcode.has(option.barcode)) byBarcode.set(option.barcode, option);
+		if (option.barcode && !byBarcode.has(option.barcode))
+			byBarcode.set(option.barcode, option);
 	}
 	return {
 		options,
@@ -61,14 +75,22 @@ export function catalogue(entries, cfg, customer, stock = inventory(entries).Inv
 		customerCode: client?.code || "",
 	};
 }
+function checkLines(lines) {
+	check(
+		Array.isArray(lines) &&
+			lines.length &&
+			lines.length <= 500 &&
+			lines.every((line) => typeof line?.item === "string"),
+		"Add 1–500 items.",
+	);
+}
 export function quote(catalog, cfg, input) {
 	const p = cfg.precision,
 		scale = 10 ** p;
-	check(
-		Array.isArray(input.lines) && input.lines.length && input.lines.length <= 500,
-		"Add 1–500 items.",
-	);
-	const prices = catalog.byUnit ?? new Map(catalog.options.map((r) => [key(r.item, r.unit), r]));
+	checkLines(input.lines);
+	const prices =
+		catalog.byUnit ??
+		new Map(catalog.options.map((r) => [key(r.item, r.unit), r]));
 	let gross = 0;
 	const lines = input.lines.map((row) => {
 		const option = prices.get(key(row.item, row.unit));
@@ -76,7 +98,10 @@ export function quote(catalog, cfg, input) {
 		const qty = fixed(row.quantity, 6);
 		const product = BigInt(qty) * BigInt(fixed(option.factor, 6));
 		const base = Number(product / 1000000n);
-		check(qty > 0 && product % 1000000n === 0n && Number.isSafeInteger(base), "Check base quantity.");
+		check(
+			qty > 0 && product % 1000000n === 0n && Number.isSafeInteger(base),
+			"Check base quantity.",
+		);
 		const amount = ratio(qty, fixed(option.rate, p), 1000000);
 		gross += amount;
 		check(Number.isSafeInteger(gross), "Total too large.");
@@ -95,7 +120,9 @@ export function quote(catalog, cfg, input) {
 		: fixed(input.discount, p);
 	const taxRate = fixed(input.tax, 2);
 	check(
-		discount <= gross && taxRate <= 10000 && (!input.percent || Number(input.discount) <= 100),
+		discount <= gross &&
+			taxRate <= 10000 &&
+			(!input.percent || Number(input.discount) <= 100),
 		"Check discount and tax.",
 	);
 	const tax = ratio(gross - discount, taxRate, 10000);
@@ -125,19 +152,32 @@ export function quote(catalog, cfg, input) {
 }
 export function refund(book, input, user, now, cfg) {
 	check(user.role === "admin", "Administrator access required.");
-	const original = book.entries.find((r) => r.kind === "Sale" && r.reference === input.original);
+	const original = book.entries.find(
+		(r) => r.kind === "Sale" && r.reference === input.original,
+	);
 	check(original, "Select an original sale.");
 	const reason = String(input.reason || "").trim();
-	check(reason && reason.length <= 120 && !/\p{Cc}/u.test(reason), "Enter a return reason.");
 	check(
-		Array.isArray(input.quantities) && input.quantities.length === original.lines.length,
+		reason && reason.length <= 120 && !/\p{Cc}/u.test(reason),
+		"Enter a return reason.",
+	);
+	check(
+		Array.isArray(input.quantities) &&
+			input.quantities.length === original.lines.length,
 		"Check return lines.",
 	);
-	const previous = book.entries.filter((r) => r.kind === "Return" && r.original === original.reference);
+	const previous = book.entries.filter(
+		(r) => r.kind === "Return" && r.original === original.reference,
+	);
 	const scale = 10 ** original.precision;
 	const minor = (n) => Math.round(n * scale);
 	const share = (amount, part, whole) =>
-		whole ? Number((BigInt(amount) * BigInt(part) + BigInt(whole) / 2n) / BigInt(whole)) : 0;
+		whole
+			? Number(
+					(BigInt(amount) * BigInt(part) + BigInt(whole) / 2n) /
+						BigInt(whole),
+				)
+			: 0;
 	const lines = [];
 	let gross = 0;
 	for (const [i, l] of original.lines.entries()) {
@@ -148,10 +188,18 @@ export function refund(book, input, user, now, cfg) {
 			.flatMap((r) => r.lines)
 			.filter((x) => x.index === i)
 			.reduce((n, x) => n + fixed(x.quantity, 6), 0);
-		check(before + qty <= sold, "Return exceeds remaining quantity on line " + (i + 1));
+		check(
+			before + qty <= sold,
+			"Return exceeds remaining quantity on line " + (i + 1),
+		);
 		const base = BigInt(Math.round(l.received * 1e6)) * BigInt(qty);
-		check(base % BigInt(sold) === 0n, "Return quantity exceeds base precision.");
-		const amount = share(minor(l.amount), before + qty, sold) - share(minor(l.amount), before, sold);
+		check(
+			base % BigInt(sold) === 0n,
+			"Return quantity exceeds base precision.",
+		);
+		const amount =
+			share(minor(l.amount), before + qty, sold) -
+			share(minor(l.amount), before, sold);
 		gross += amount;
 		lines.push({
 			...l,
@@ -164,11 +212,22 @@ export function refund(book, input, user, now, cfg) {
 	check(lines.length, "Enter a return quantity.");
 	const sum = (field) => previous.reduce((n, r) => n + minor(r[field]), 0);
 	const cumulative = sum("gross") + gross;
-	const discount = share(minor(original.discount), cumulative, minor(original.gross)) - sum("discount");
-	const tax = share(minor(original.tax), cumulative, minor(original.gross)) - sum("tax");
+	const discount =
+		share(minor(original.discount), cumulative, minor(original.gross)) -
+		sum("discount");
+	const tax =
+		share(minor(original.tax), cumulative, minor(original.gross)) -
+		sum("tax");
 	const total = gross - discount + tax;
-	const bank = share(minor(original.bank), sum("total") + total, minor(original.total)) - sum("bank");
-	const date = new Intl.DateTimeFormat("sv-SE", { timeZone: cfg.timezone }).format(new Date(now));
+	const bank =
+		share(
+			minor(original.bank),
+			sum("total") + total,
+			minor(original.total),
+		) - sum("bank");
+	const date = new Intl.DateTimeFormat("sv-SE", {
+		timeZone: cfg.timezone,
+	}).format(new Date(now));
 	check(date >= original.date, "Check terminal date.");
 	return {
 		...original,
@@ -193,16 +252,17 @@ export function refund(book, input, user, now, cfg) {
 }
 export function bill(book, data, state, user, now) {
 	const cfg = state.settings;
-	const history = book.entries.filter(
-		(r) => ["Sale", "Return"].includes(r.kind) && (user.role === "admin" || r.by === user.id),
-	);
 	if (!data.sale && !data.refund)
 		return {
 			entries: book.entries.filter((r) =>
 				["Items", "Units", "Customers", "Prices"].includes(r.kind),
 			),
 			balances: inventory(book.entries).Inventory,
-			history,
+			history: book.entries.filter(
+				(r) =>
+					["Sale", "Return"].includes(r.kind) &&
+					(user.role === "admin" || r.by === user.id),
+			),
 			revision: book.revision,
 		};
 	check(
@@ -212,11 +272,33 @@ export function bill(book, data, state, user, now) {
 	if (data.refund) {
 		const receipt = refund(book, data.refund, user, now, cfg);
 		const entries = [...book.entries, receipt];
-		inventory(entries, cfg.allowNegativeStock === true, book.entries.length);
+		inventory(
+			entries,
+			cfg.allowNegativeStock === true,
+			book.entries.length,
+		);
 		return { entries, company: state.id, revision: book.revision + 1 };
 	}
 	const input = data.sale;
-	const result = quote(catalogue(book.entries, cfg, input.customer), cfg, input);
+	// Resolve authoritative prices only for the requested SKUs. Stock is
+	// validated against the entire movement history below, including this sale.
+	checkLines(input.lines);
+	const requested = new Set(
+		input.lines.map((line) => String(line.item).toLowerCase()),
+	);
+	const subset = book.entries.filter((row) => {
+		if (row.kind === "Customers") return row.code === input.customer;
+		if (row.kind === "Items") return requested.has(row.code.toLowerCase());
+		return (
+			(row.kind === "Prices" || row.kind === "Units") &&
+			requested.has(row.item.toLowerCase())
+		);
+	});
+	const result = quote(
+		catalogue(subset, cfg, input.customer, []),
+		cfg,
+		input,
+	);
 	check(result.change >= 0, "Payment is short.");
 	const receipt = {
 		...result,
@@ -225,7 +307,9 @@ export function bill(book, data, state, user, now) {
 		by: user.id,
 		cashier: user.name,
 		created: now,
-		date: new Intl.DateTimeFormat("sv-SE", { timeZone: cfg.timezone }).format(new Date(now)),
+		date: new Intl.DateTimeFormat("sv-SE", {
+			timeZone: cfg.timezone,
+		}).format(new Date(now)),
 		company: cfg.company,
 		warehouse: cfg.warehouse,
 		currency: cfg.currency,
@@ -275,7 +359,10 @@ export function summary(entries, precision, from = "", to = "") {
 	const scale = 10 ** precision;
 	const units = (n) => BigInt(Math.round(Number(n) * scale));
 	const money = (n) => {
-		check(Number.isSafeInteger(Number(n)), "Report exceeds safe precision. Narrow the date range.");
+		check(
+			Number.isSafeInteger(Number(n)),
+			"Report exceeds safe precision. Narrow the date range.",
+		);
 		return Number(n) / scale;
 	};
 	const payments = new Map();
@@ -348,19 +435,31 @@ export function summary(entries, precision, from = "", to = "") {
 			Expenses: money(expenses),
 			"Net payments": money(sales - returns - paid - expenses),
 		},
-		methods: Array.from(payments, ([method, value]) => ({ method, amount: money(value) })),
+		methods: Array.from(payments, ([method, value]) => ({
+			method,
+			amount: money(value),
+		})),
 		rows: rows.reverse(),
 	};
 }
 
 // A drawer belongs to the local register. Posting order determines shift membership.
 export function drawer(book, cfg) {
-	const events = book.entries.filter((r) => ["Open", "Close"].includes(r.kind));
+	const events = book.entries.filter((r) =>
+		["Open", "Close"].includes(r.kind),
+	);
 	const last = events.at(-1);
-	const view = { revision: book.revision, history: events.filter((r) => r.kind === "Close").reverse() };
+	const view = {
+		revision: book.revision,
+		history: events.filter((r) => r.kind === "Close").reverse(),
+	};
 	if (last?.kind !== "Open") return view;
-	const report = summary(book.entries.slice(book.entries.lastIndexOf(last) + 1), cfg.precision);
-	const net = report.methods.find((m) => m.method === last.method)?.amount || 0;
+	const report = summary(
+		book.entries.slice(book.entries.lastIndexOf(last) + 1),
+		cfg.precision,
+	);
+	const net =
+		report.methods.find((m) => m.method === last.method)?.amount || 0;
 	const scale = 10 ** cfg.precision;
 	const expected = Math.round(last.opening * scale) + Math.round(net * scale);
 	check(Number.isSafeInteger(expected), "Drawer total exceeds precision.");
@@ -369,8 +468,14 @@ export function drawer(book, cfg) {
 export function postDrawer(book, data, state, user, now) {
 	const cfg = state.settings;
 	const view = drawer(book, cfg);
-	check(data.revision === book.revision, "Drawer changed. Refresh before continuing.");
-	check(data.action === (view.active ? "Close" : "Open"), "Check current shift.");
+	check(
+		data.revision === book.revision,
+		"Drawer changed. Refresh before continuing.",
+	);
+	check(
+		data.action === (view.active ? "Close" : "Open"),
+		"Check current shift.",
+	);
 	const scale = 10 ** cfg.precision;
 	const amount = fixed(data.amount, cfg.precision);
 	const notes = String(data.notes || "").trim();
@@ -381,7 +486,9 @@ export function postDrawer(book, data, state, user, now) {
 		by: user.id,
 		operator: user.name,
 		created: now,
-		date: new Intl.DateTimeFormat("sv-SE", { timeZone: cfg.timezone }).format(new Date(now)),
+		date: new Intl.DateTimeFormat("sv-SE", {
+			timeZone: cfg.timezone,
+		}).format(new Date(now)),
 		notes,
 	};
 	if (view.active) {
@@ -397,5 +504,9 @@ export function postDrawer(book, data, state, user, now) {
 			difference: difference / scale,
 		});
 	} else Object.assign(event, { method: cfg.cash, opening: amount / scale });
-	return { company: state.id, revision: book.revision + 1, entries: [...book.entries, event] };
+	return {
+		company: state.id,
+		revision: book.revision + 1,
+		entries: [...book.entries, event],
+	};
 }
