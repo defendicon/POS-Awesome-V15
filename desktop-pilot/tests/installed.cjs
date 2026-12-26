@@ -158,7 +158,24 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 				await fill("Admin PIN","728461");
 				await fill("Confirm PIN","728461");
 				await click("Create local company");
-				await click(/staff/i);
+				await click(/records/i);
+                await page.locator('input[list="choices-code"]').fill("001");
+                await page.locator('input[list="choices-name"]').fill("Local Tea");
+                await page.locator('input[list="choices-unit"]').fill("Each");
+                await click("Save record");
+                await page.getByText("Local Tea",{exact:true}).waitFor();
+                await page.getByLabel("Record type").selectOption({label:"Customers"});
+                await page.getByText("Import Excel or CSV").click();
+                await page.getByLabel("Import file").setInputFiles({name:"customers.csv",mimeType:"text/csv",buffer:Buffer.from('code,name,phone,list\n007,"Jane, Doe",01234,Retail')});
+                await click("Confirm import");
+                await page.getByText("Jane, Doe",{exact:true}).waitFor();
+                if(process.env.POS_TEST_SUPPLIERS_XLSX){
+                    await page.getByLabel("Record type").selectOption({label:"Suppliers"});
+                    await page.getByLabel("Import file").setInputFiles(process.env.POS_TEST_SUPPLIERS_XLSX);
+                    await click("Confirm import");
+                    await page.getByText("Excel Supplier",{exact:true}).waitFor();
+                }
+                await click(/staff/i);
 				await fill("Cashier name","Tester");
 				await fill("New PIN","193567");
 				await fill("Confirm PIN","193567");

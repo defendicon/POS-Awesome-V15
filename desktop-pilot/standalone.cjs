@@ -20,6 +20,32 @@ function localHost(file, safeStorage) {
 	const key = (pin, salt) => derive(pin, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 67108864 });
 	return {
 		generate: randomUUID,
+		async readBook(company) {
+			const row = database((db) => {
+				db.exec(
+					"CREATE TABLE IF NOT EXISTS local_book(company TEXT PRIMARY KEY, revision INTEGER NOT NULL, cipher BLOB NOT NULL) STRICT",
+				);
+				return db.prepare("SELECT revision,cipher FROM local_book WHERE company=?").get(company);
+			});
+			if (!row) return { revision: 0, entries: [] };
+			const book = JSON.parse(
+				(await safeStorage.decryptStringAsync(Buffer.from(row.cipher))).result,
+			);
+			if (book.company !== company || book.revision !== row.revision) throw Error("Invalid book");
+			return book;
+		},
+		async writeBook(book, check) {
+			const cipher = await safeStorage.encryptStringAsync(JSON.stringify(book));
+			check();
+			const result = database((db) =>
+				db
+					.prepare(
+						"INSERT INTO local_book VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET revision=excluded.revision,cipher=excluded.cipher WHERE local_book.revision=excluded.revision-1",
+					)
+					.run(book.company, book.revision, cipher),
+			);
+			if (result.changes !== 1) throw Error("Standalone: Reload records and retry.");
+		},
 		async createPin(pin) {
 			const salt = randomBytes(24).toString("hex");
 			return { salt, hash: (await key(pin, salt)).toString("hex") };
@@ -54,8 +80,7 @@ function localHost(file, safeStorage) {
 							)
 							.run(revision, cipher, expected),
 			);
-			if (result.changes !== 1)
-				throw Error("Standalone: Workspace changed. Restart the app.");
+			if (result.changes !== 1) throw Error("Standalone: Workspace changed. Restart the app.");
 		},
 	};
 }

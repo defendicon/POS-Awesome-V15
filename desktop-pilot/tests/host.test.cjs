@@ -262,7 +262,7 @@ test("standalone uses a separate durable store, persists throttling and never gr
 	const cashier = await run({op:"unlock",id,pin:"432198"});
 	assert.equal(cashier.settings.warehouse, "North");
 	assert.equal(cashier.companyId, admin.companyId);
-	for(const op of ["add","settings","enable","reset"]) await assert.rejects(run({op,role:"admin"}), /Administrator/);
+	for(const op of ["add","settings","enable","reset","records"]) await assert.rejects(run({op,role:"admin"}), /Administrator/);
 	await run({op:"erp"});
 	local = restart();
 	assert.equal((await run({op:"status"})).local, false);
@@ -280,4 +280,40 @@ test("mobile host can cancel an in-flight setup and fail closed on storage damag
 	await assert.rejects(local.run(setup),/locked/);
 	const damaged = standalone({load:async()=>({value:{version:99}})});
 	await assert.rejects(damaged.run(setup), /recovery/);
+});
+
+test("standalone register validates batches, purchase conversion and immutable spending",async t=>{
+ const host=localHost(fresh(t),{
+ isAsyncEncryptionAvailable:async()=>true,
+ encryptStringAsync:async value=>Buffer.from(value),
+ decryptStringAsync:async buffer=>({result:buffer.toString()})
+ });
+ const {run}=standalone(host);
+ const admin=await run(setup);
+ let revision=0;
+ async function add(kind,...rows){
+ const book=await run({op:"records",revision,kind,rows});
+ revision=book.revision;
+ return book.entries.at(-1);
+ }
+ const item={name:"Tea",code:"001",unit:"Each",barcode:"00001"};
+ await assert.rejects(add("Items",item,{...item,code:"002"}),/Duplicate barcode/);
+ assert.equal((await run({op:"records"})).entries.length,0);
+ await add("Items",item);
+ await add("Units",{item:"001",unit:"Box",factor:"12",barcode:"012"});
+ await add("Suppliers",{name:"Warehouse",code:"S"});
+ await add("Customers",{name:"Ali",code:"C",list:"Trade"});
+ await add("Prices",{list:"Trade",item:"001",unit:"Box",rate:"210"});
+ const base={date:"2026-10-01",reference:"A",method:"Cash"};
+ const purchase={...base,supplier:"S",item:"001",unit:"Box",quantity:"1.5",rate:"10.01",paid:"10"};
+ const result=await add("Purchases",purchase);
+ assert.equal(result.received,18);
+ assert.equal(result.outstanding,5.015);
+ await assert.rejects(add("Purchases",purchase),/Already/);
+ await assert.rejects(add("Expenses",{...base,account:"Rent",amount:"-5"}),/amount/);
+ await add("Expenses",{...base,account:"Rent",amount:"5"});
+ await assert.rejects(run({op:"records",revision:0,kind:"Expenses",rows:[base]}),/Refresh/);
+ const restarted=standalone(host);
+ await restarted.run({op:"unlock",id:admin.account.id,pin:setup.pin});
+ assert.equal((await restarted.run({op:"records"})).entries.length,7);
 });

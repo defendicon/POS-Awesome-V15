@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import RegisterBook from "./RegisterBook.vue";
 import type { TerminalHost } from "./terminalHost";
 
 const props = defineProps<{ host: TerminalHost }>();
@@ -36,7 +37,7 @@ const selected = ref(""),
 const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
-const page = ref<"overview" | "staff" | "settings">("overview");
+const page = ref<"overview" | "records" | "staff" | "settings">("overview");
 const reset = ref<Staff>();
 const account = computed(() => state.value?.account);
 const admin = computed(() => account.value?.role === "admin");
@@ -135,7 +136,7 @@ onMounted(() => void send("status"));
 			<template v-else>
 				<nav v-if="admin">
 					<button
-						v-for="tab in ['overview', 'settings', 'staff'] as const"
+						v-for="tab in ['overview', 'records', 'settings', 'staff'] as const"
 						:key="tab"
 						:class="{ outline: page !== tab }"
 						@click="navigate(tab)"
@@ -312,7 +313,8 @@ onMounted(() => void send("status"));
 						</div>
 					</form>
 				</template>
-				<template v-else-if="state.settings">
+				<RegisterBook v-else-if="admin && page==='records' && state.settings" :host="host" :settings="state.settings" />
+ <template v-else-if="state.settings">
 					<div class="grid">
 						<div
 							class="tile"

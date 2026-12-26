@@ -1,3 +1,4 @@
+import { applyRows } from "./records.mjs";
 // Host-independent local identity and settings. The host owns storage and PIN derivation.
 function requireLocal(condition, message) {
 	if (!condition) throw Error("Standalone: " + message);
@@ -37,14 +38,20 @@ function settings(input) {
 	};
 }
 function checkPin(pin) {
-	requireLocal(
-		typeof pin === "string" && /^\d{6,12}$/.test(pin),
-		"Enter a PIN of 6 to 12 digits.",
-	);
+	requireLocal(typeof pin === "string" && /^\d{6,12}$/.test(pin), "Enter a PIN of 6 to 12 digits.");
 }
 const identity = ({ id, name, role, enabled }) => ({ id, name, role, enabled });
 
-export function standalone({ load, save, createPin, verifyPin, generate, now = Date.now }) {
+export function standalone({
+	load,
+	save,
+	readBook,
+	writeBook,
+	createPin,
+	verifyPin,
+	generate,
+	now = Date.now,
+}) {
 	let active,
 		busy = false,
 		epoch = 0;
@@ -68,8 +75,7 @@ export function standalone({ load, save, createPin, verifyPin, generate, now = D
 			check();
 			if (row)
 				requireLocal(
-					state?.version === 1 &&
-						state.users?.some((u) => u.role === "admin" && u.enabled),
+					state?.version === 1 && state.users?.some((u) => u.role === "admin" && u.enabled),
 					"Storage needs recovery. Keep your database.",
 				);
 			const status = () => ({
@@ -152,12 +158,32 @@ export function standalone({ load, save, createPin, verifyPin, generate, now = D
 				return view(state, user);
 			}
 			const admin = find(active);
-			requireLocal(
-				admin?.enabled && admin.role === "admin",
-				"Administrator access required.",
-			);
-			if (op === "settings") state.settings = settings(data.settings);
-			else if (op === "add") {
+			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
+			if (op === "records") {
+				const book = await readBook(state.id);
+				check();
+				if (!data.rows) return book;
+				requireLocal(data.revision === book.revision, "Refresh the register before saving.");
+				const next = applyRows(book, data, state, admin, now());
+				if (!data.preview) await writeBook(next, check);
+				check();
+				return next;
+			}
+			if (op === "settings") {
+				const config = settings(data.settings);
+				if (
+					readBook &&
+					(config.currency !== state.settings.currency ||
+						config.precision !== state.settings.precision ||
+						config.warehouse !== state.settings.warehouse)
+				) {
+					requireLocal(
+						!(await readBook(state.id)).entries.length,
+						"Currency, precision and warehouse are fixed after the first record.",
+					);
+				}
+				state.settings = config;
+			} else if (op === "add") {
 				state.users.push(await account("cashier"));
 			} else if (op === "enable") {
 				const user = find(data.id);

@@ -84,6 +84,7 @@ export async function verifyOffline(signed) {
 		"syncStatus",
 		"grant",
 		"handover",
+		"records",
 		"standalone",
 		"prepare",
 	]) {
