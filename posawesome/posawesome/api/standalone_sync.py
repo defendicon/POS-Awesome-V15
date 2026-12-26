@@ -11,12 +11,13 @@ MASTERS = {"Items": "Item", "Customers": "Customer", "Suppliers": "Supplier",
 TARGETS = {**MASTERS, "Purchases": "Purchase Invoice", "Expenses": "Journal Entry",
            "Opening": "Stock Reconciliation", "Adjustments": "Stock Entry",
            "Sale": "Sales Invoice", "Return": "Sales Invoice",
-           "Open": "POS Opening Entry", "Close": "POS Closing Entry"}
+           "Open": "POS Opening Shift", "Close": "POS Closing Shift"}
 
 
 def profile_info(profile):
     frappe.only_for("System Manager")
-    p = frappe.get_doc("POS Profile", profile)
+    from .pos_access import get_authorized_pos_profile
+    p = get_authorized_pos_profile(profile)
     p.check_permission("read")
     company = frappe.get_doc("Company", p.company)
     company.check_permission("read")
@@ -103,3 +104,104 @@ def ingest(source, target, version, rows, mapping):
             frappe.throw("Reserved record.")
         counts[receive(source, target, version, row)] += 1
     return dict(source=source, version=version, accepted=len(rows), counts=counts)
+
+
+def validate_link(row, data, doc):
+    if doc.doctype != TARGETS[row.record_kind] or doc.get("disabled") or doc.docstatus == 2:
+        frappe.throw("Choose an active document of the expected type.")
+    if doc.get("company") and doc.company != row.company:
+        frappe.throw("Company mismatch.")
+    if row.record_kind == "Items" and doc.stock_uom != data["unit"]:
+        frappe.throw("Base UOM mismatch.")
+    if row.record_kind in ("Sale", "Return", "Purchases"):
+        from decimal import Decimal
+        is_return = row.record_kind == "Return"
+        if bool(doc.is_return) != is_return or str(doc.posting_date) != data["date"]:
+            frappe.throw("Invoice type or date mismatch.")
+        if data.get("currency") and data["currency"] != doc.currency:
+            frappe.throw("Currency mismatch.")
+        expected = Decimal(str(data["total"])) * (-1 if is_return else 1)
+        if Decimal(str(doc.grand_total)) != expected:
+            frappe.throw("Invoice total mismatch.")
+
+
+def locked_record(name):
+    frappe.only_for("System Manager")
+    if not isinstance(name, str):
+        frappe.throw("Invalid record.")
+    locked = frappe.db.get_value(DOCTYPE, name, ["name", "linked_name", "payload"], as_dict=True, for_update=True)
+    if not locked:
+        frappe.throw("Standalone record unavailable.")
+    row = frappe.get_doc(DOCTYPE, name)
+    row.check_permission("read")
+    row.linked_name = locked.linked_name
+    row.payload = locked.payload
+    target = profile_info(row.pos_profile)
+    if row.company != target["company"]:
+        frappe.throw("POS Profile company changed.")
+    return row, json.loads(row.payload)
+
+
+def store_link(row, doc):
+    frappe.db.set_value(DOCTYPE, row.name, dict(linked_name=doc.name, linked_by=frappe.session.user,
+                                               linked_at=frappe.utils.now_datetime()))
+    return doc.name
+
+
+@frappe.whitelist(methods=["POST"])
+def link_existing(name, target_name):
+    row, data = locked_record(name)
+    if not isinstance(target_name, str) or not target_name or row.record_kind not in ("Items", "Customers", "Suppliers", "Staff"):
+        frappe.throw("Select a master record.")
+    if row.linked_name and row.linked_name != target_name:
+        frappe.throw("This record is already mapped.")
+    doc = frappe.get_doc(TARGETS[row.record_kind], target_name)
+    doc.check_permission("read")
+    validate_link(row, data, doc)
+    return row.linked_name or store_link(row, doc)
+
+
+def master_fields(kind, data, options):
+    if kind == "Items":
+        values = dict(doctype="Item", item_code=data["code"], item_name=data["name"],
+                      stock_uom=data["unit"], item_group=options.get("item_group"), is_stock_item=1)
+        if data.get("barcode"):
+            values["barcodes"] = [{"barcode": data["barcode"], "uom": data["unit"]}]
+        return values
+    if kind == "Customers":
+        return dict(doctype="Customer", customer_name=data["name"], customer_type="Individual",
+                    customer_group=options.get("customer_group"), territory=options.get("territory"),
+                    mobile_no=data.get("phone"))
+    if kind == "Suppliers":
+        return dict(doctype="Supplier", supplier_name=data["name"], supplier_type="Company",
+                    supplier_group=options.get("supplier_group"), mobile_no=data.get("phone"))
+    frappe.throw("Choose an item, customer or supplier.")
+
+
+@frappe.whitelist(methods=["POST"])
+def create_master(name, options):
+    row, data = locked_record(name)
+    if row.linked_name:
+        return row.linked_name
+    if isinstance(options, str):
+        options = frappe.parse_json(options)
+    if not isinstance(options, dict):
+        frappe.throw("Check master settings.")
+    values = master_fields(row.record_kind, data, options)
+    doctype = values["doctype"]
+    if not frappe.has_permission(doctype, "create"):
+        frappe.throw("Create permission required.", frappe.PermissionError)
+    field = {"Item": "item_name", "Customer": "customer_name", "Supplier": "supplier_name"}[doctype]
+    checks = [{"name": data["code"]}, {field: data["name"]}]
+    if doctype == "Item":
+        checks.append({"item_code": data["code"]})
+        if data.get("barcode") and frappe.db.exists("Item Barcode", {"barcode": data["barcode"]}):
+            frappe.throw("Barcode exists. Link the existing item.")
+    elif data.get("phone") and frappe.get_meta(doctype).has_field("mobile_no"):
+        checks.append({"mobile_no": data["phone"]})
+    if any(frappe.db.exists(doctype, filters) for filters in checks):
+        frappe.throw("Possible duplicate. Review and link the existing ERPNext document.")
+    doc = frappe.get_doc(values)
+    doc.insert()
+    validate_link(row, data, doc)
+    return store_link(row, doc)

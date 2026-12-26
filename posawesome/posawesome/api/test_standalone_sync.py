@@ -63,5 +63,30 @@ class MirrorTest(unittest.TestCase):
         self.assertNotIn("SECRET", str(self.rows))
 
 
+    def test_mapping_is_idempotent_and_rejects_different_item(self):
+        row = SimpleNamespace(record_kind="Items", company="A", linked_name=None)
+        self.api.locked_record = lambda name: (row, dict(unit="Kg"))
+        doc = SimpleNamespace(doctype="Item", name="ABC", docstatus=0, stock_uom="Each",
+                              get=lambda field: None, check_permission=lambda perm: None)
+        self.api.frappe.get_doc = lambda *args: doc
+        with self.assertRaisesRegex(ValueError, "UOM"):
+            self.api.link_existing("example", "ABC")
+        doc.stock_uom = "Kg"
+        def save(current, linked):
+            current.linked_name = linked.name
+            return linked.name
+        self.api.store_link = save
+        self.assertEqual(self.api.link_existing("example", "ABC"), "ABC")
+        self.assertEqual(self.api.create_master("example", {}), "ABC")
+        with self.assertRaisesRegex(ValueError, "already mapped"):
+            self.api.link_existing("example", "XYZ")
+
+    def test_duplicate_customer_is_not_inserted(self):
+        row = SimpleNamespace(record_kind="Customers", company="A", linked_name=None)
+        self.api.locked_record = lambda name: (row, dict(code="001", name="Local"))
+        self.api.frappe.has_permission = lambda *args: True
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.api.create_master("example", {"customer_group": "Local"})
+
 if __name__ == "__main__":
     unittest.main()

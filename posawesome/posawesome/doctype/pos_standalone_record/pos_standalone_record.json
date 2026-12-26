@@ -13,7 +13,10 @@
     "reference",
     "target_type",
     "source_version",
-    "payload"
+    "payload",
+    "linked_name",
+    "linked_by",
+    "linked_at"
   ],
   "fields": [
     {
@@ -85,6 +88,27 @@
       "fieldtype": "Long Text",
       "read_only": 1,
       "reqd": 1
+    },
+    {
+      "fieldname": "linked_name",
+      "label": "Linked ERPNext document",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "linked_by",
+      "label": "Mapped by",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 0
+    },
+    {
+      "fieldname": "linked_at",
+      "label": "Mapped at",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "in_list_view": 0
     }
   ],
   "permissions": [
