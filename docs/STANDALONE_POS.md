@@ -86,3 +86,14 @@ Keep the original Windows account, app profile and protected keys. This is a loc
 The snapshot contains the standalone company workspace and entire saved local register, including staff, settings, all masters, purchases, spending, receipts, refunds, movements and shifts. Unsaved forms, ERPNext credentials, ERPNext outbox and system printer installations are outside this backup. No data is merged. Only an empty standalone store can be restored. The original .backup format still needs the original Windows profile. If Windows is already lost and there is no portable backup, this feature cannot recover the old protected file.
 
 The Windows adapter uses a versioned file with scrypt and AES-256-GCM. Limit 256 MiB per file. Restore validates the file, re-protects both records with the destination profile and writes them in one SQLite transaction. The portable file is a point-in-time copy. Create a fresh copy after further activity.
+
+## Optional ERPNext record sync in 0.44.0
+
+Update POS Awesome on the target bench, run `bench --site <site> migrate` and restart the bench. This adds the System Manager read-only **POS Standalone Record** DocType. Start against a disposable site. No ERPNext account is required for local checkout.
+
+1. In the standalone administrator workspace open **ERPNext**. Enter an HTTPS site origin and the exact POS Profile name. Sign in using a System Manager account. This connection uses an isolated session and does not require opening an ERPNext shift.
+2. Check the destination company, warehouse, price list and currency. Enter the ERPNext default customer ID and map each configured payment method. Confirm before the first upload. The store is bound to that destination on the first attempt to prevent accidental delivery to a different company.
+3. Choose **Sync standalone records**. A completed upload reports created, updated and unchanged records. For a failed upload, reconnect and retry. Locking the workspace ends the connection. Earlier acknowledged batches remain on the site.
+4. In ERPNext inspect **POS Standalone Record** by source ID and record type. This is an integration inbox. A stored row is not an ERPNext accounting or stock posting. Do not import these rows into the ledger manually as well.
+
+Each batch carries at most 100 business records plus the mapping. Master identities use source company UUID, type and local code or composite key. Transactions are immutable. A purchase carries all its lines under supplier and reference. The server enforces a unique source key, rejects conflicting transaction contents and checks profile binding. Staff include ID, name, role and enabled status, excluding PIN data. Only saved standalone data is copied. Keep only one working copy after restoring a backup.

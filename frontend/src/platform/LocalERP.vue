@@ -1,0 +1,138 @@
+<script setup lang="ts">
+import { ref, onMounted } from "vue";
+import type { TerminalHost } from "./terminalHost";
+const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
+const site = ref(""),
+	profile = ref(""),
+	target = ref<any>(),
+	saved = ref<any>(),
+	cash = ref(""),
+	bank = ref(""),
+	customer = ref(""),
+	error = ref(""),
+	busy = ref(false),
+	revision = ref(0);
+async function run(op: string) {
+	if (busy.value) return;
+	error.value = "";
+	busy.value = true;
+	try {
+		const result = await props.host.standalone!({
+			op,
+			site: site.value,
+			profile: profile.value,
+			cash: cash.value,
+			bank: bank.value,
+			customer: customer.value,
+		});
+		if (!result.value || result.error) throw Error(result.error || "ERPNext unavailable.");
+		const data = result.value as any;
+		if (op === "erpStatus") {
+			saved.value = data.saved;
+			revision.value = data.revision;
+			site.value = data.saved?.site || "";
+			profile.value = data.saved?.target.profile || "";
+		} else if (op === "erpInspect") {
+			target.value = data.target;
+			site.value = data.site;
+			cash.value = data.previous?.cash || props.settings.cash;
+			bank.value = data.previous?.bank || props.settings.bank;
+			customer.value = data.previous?.customer || data.target.customer || props.settings.customer;
+		} else {
+			saved.value = data;
+			revision.value = data.revision;
+		}
+	} catch (e) {
+		error.value = (e as Error).message;
+	} finally {
+		busy.value = false;
+	}
+}
+onMounted(() => run("erpStatus"));
+</script>
+<template>
+	<fieldset :disabled="busy">
+		<h2>ERPNext connection</h2>
+		<p>
+			Optional one-way copy to POS Standalone Record. This does not submit invoices or change
+			ERPNext stock or accounts.
+		</p>
+		<p v-if="saved">
+			{{ saved.complete ? "Last upload" : "Incomplete" }} · {{ saved.accepted }} /
+			{{ saved.total }} · {{ saved.target.company }}
+			<span v-if="saved.at"
+				>{{ new Date(saved.at).toLocaleString() }} · {{ saved.counts.created }} new ·
+				{{ saved.counts.updated }} updated · {{ saved.counts.unchanged }} unchanged</span
+			>
+		</p>
+		<p v-if="saved?.complete && saved.revision !== revision">Register changes pending</p>
+		<p v-if="error" role="alert">{{ error }}</p>
+		<form @submit.prevent="run('erpInspect')">
+			<label
+				>ERPNext site<input
+					v-model.trim="site"
+					required
+					type="url"
+					:readonly="!!target || !!saved"
+					placeholder="https://erp.example.com"
+			/></label>
+			<label
+				>POS Profile<input v-model.trim="profile" required :readonly="!!target || !!saved"
+			/></label>
+			<button>Sign in and check profile</button>
+		</form>
+		<form v-if="target" @submit.prevent="run('erpPush')">
+			<h3>{{ site }} · {{ target.profile }}</h3>
+			<p v-for="key in ['company', 'warehouse', 'priceList', 'currency']" :key="key">
+				{{ settings[key] }} → {{ target[key] }}
+			</p>
+			<label
+				>{{ settings.customer }} → ERPNext customer ID<input v-model.trim="customer" required
+			/></label>
+			<label
+				>{{ settings.cash }} → Payment method<select v-model="cash" required>
+					<option v-for="name in target.payments" :key="name">{{ name }}</option>
+				</select></label
+			>
+			<label v-if="settings.bank"
+				>{{ settings.bank }} → Payment method<select v-model="bank" required>
+					<option v-for="name in target.payments" :key="name">{{ name }}</option>
+				</select></label
+			>
+			<p>
+				Send all saved business records and staff names and roles. PINs and login credentials stay
+				local. The first upload binds this store to this site and profile.
+			</p>
+			<button>Sync standalone records</button>
+		</form>
+		<p v-if="busy" role="status">Working…</p>
+	</fieldset>
+</template>
+<style scoped>
+fieldset,
+form,
+label {
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+}
+fieldset {
+	border: 0;
+	padding: 0;
+}
+input,
+button,
+select {
+	color: white;
+	background: #183431;
+	padding: 10px;
+	border: 1px solid #779f92;
+	border-radius: 8px;
+	font: inherit;
+	min-width: 0;
+}
+button {
+	cursor: pointer;
+	background: #096a5d;
+}
+</style>

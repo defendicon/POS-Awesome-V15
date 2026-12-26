@@ -24,13 +24,13 @@ async function readSession() {
 	return saved;
 }
 
-async function login(parent, input, resumeUser, signal) {
+async function login(parent, input, resumeUser, signal, isolated=false) {
 	const site = siteOrigin(input);
 	const id = createHash("sha256").update(site).digest("hex");
 	// Silent delivery uses an in-memory cookie jar, separate from login and print.
 	if (signal && !resumeUser) throw Error("Invalid background account.");
 	const partition = session.fromPartition(
-		(signal ? "pos-sync-" : "persist:pos-erp-") + id,
+		isolated ? "standalone-"+require("node:crypto").randomUUID() : (signal ? "pos-sync-" : "persist:pos-erp-") + id,
 		{
 			cache: false,
 		},

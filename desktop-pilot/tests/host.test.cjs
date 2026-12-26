@@ -485,3 +485,44 @@ test("portable backup moves between unrelated protected profiles and rejects cor
  await restart.run({op:"unlock",id:team.users[1].id,pin:"617253"});
  await assert.rejects(restart.run({op:"exportPortable",password}),/Administrator/);
 });
+
+test("optional ERPNext bridge keeps PINs local and reconciles retry after lost response",async t=>{
+ const host=localHost(fresh(t),{
+ isAsyncEncryptionAvailable:async()=>true,
+ encryptStringAsync:async value=>Buffer.from(value),
+ decryptStringAsync:async buffer=>({result:buffer.toString()})
+ });
+ let lost=true,closed=0;
+ const received=new Map();
+ const target={profile:"Retail",company:"Company",currency:"PKR",payments:["Cash","Bank"]};
+ const {run}=standalone({...host,connectERP:async site=>({site,clear:async()=>closed++,call:async(op,args,token)=>{
+ if(op==="standaloneProfile")return {target,token:"token"};
+ assert.equal(token,"token");
+ assert.equal(op,"standaloneBatch");
+ assert.ok(!JSON.stringify(args).includes('"pin":'));
+ assert.ok(!JSON.stringify(args).includes(setup.pin));
+ const counts={created:0,unchanged:0,updated:0};
+ for(const row of args.rows){
+ const id=row.code||row.id;
+ if(received.has(id))counts.unchanged++;
+ else counts.created++;
+ received.set(id,row);
+ }
+ if(lost){lost=false;throw Error("reply lost")}
+ return {accepted:args.rows.length,source:args.source,version:args.version,counts}
+ }})});
+ await run(setup);
+ await run({op:"records",kind:"Items",revision:0,rows:Array.from({length:104},(_,i)=>({name:"Tea",code:"A"+i,unit:"Each"}))});
+ const inspect={op:"erpInspect",site:"https://example.test",profile:"Retail"};
+ await run(inspect);
+ const push={op:"erpPush",cash:"Cash",bank:"Bank",customer:"Walk-In"};
+ await assert.rejects(run(push),/Sync stopped/);
+ assert.equal(received.size,100);
+ const result=await run(push);
+ assert.equal(received.size,105);
+ assert.deepEqual(result.counts,{created:5,updated:0,unchanged:100});
+ await assert.rejects(run({...inspect,site:"https://other.test"}),/linked/);
+ assert.equal(closed,2);
+ await run({op:"lock"});
+ await assert.rejects(run(push),/Administrator/);
+});

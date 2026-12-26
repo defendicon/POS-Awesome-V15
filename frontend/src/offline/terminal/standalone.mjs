@@ -1,3 +1,4 @@
+import { erpLink } from "./erpLink.mjs";
 import { summary, bill, drawer, postDrawer } from "./billing.mjs";
 import { inventory, columns, applyRows } from "./records.mjs";
 // Host-independent local identity and settings. The host owns storage and PIN derivation.
@@ -44,6 +45,7 @@ function checkPin(pin) {
 const identity = ({ id, name, role, enabled }) => ({ id, name, role, enabled });
 
 export function standalone({
+	connectERP,
 	load,
 	save,
 	readBook,
@@ -58,11 +60,13 @@ export function standalone({
 	generate,
 	now = Date.now,
 }) {
+	const link = erpLink(connectERP);
 	let active,
 		busy = false,
 		epoch = 0;
 	function lock() {
 		epoch++;
+		void link.disconnect().catch(() => console.warn("ERPNext logout failed"));
 		active = undefined;
 	}
 	async function run(data) {
@@ -271,6 +275,22 @@ export function standalone({
 				return { receipt: result.entries.at(-1), revision: result.revision };
 			}
 			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
+			if (op === "erpStatus") {
+				const book = await readBook(state.id);
+				check();
+				return { saved: state.erp || null, revision: book.revision };
+			}
+			if (op === "erpInspect") return await link.inspect(data, state, check);
+			if (op === "erpPush") {
+				const book = await readBook(state.id);
+				check();
+				let revision = row.revision;
+				return await link.push(data, state, book, revision + book.revision, check, async () => {
+					check();
+					await save(revision++, state);
+					check();
+				});
+			}
 			if (op === "backup") {
 				requireLocal(backup, "Backup unavailable on this host.");
 				const book = await readBook(state.id);

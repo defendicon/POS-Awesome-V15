@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import LocalERP from "./LocalERP.vue";
 import LocalDrawer from "./LocalDrawer.vue";
 import LocalBilling from "./LocalBilling.vue";
 import RegisterBook from "./RegisterBook.vue";
@@ -39,7 +40,9 @@ const selected = ref(""),
 const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
-const page = ref<"overview" | "billing" | "shift" | "records" | "staff" | "settings">("overview");
+const page = ref<"overview" | "billing" | "shift" | "ERPNext" | "records" | "staff" | "settings">(
+	"overview",
+);
 const password = ref(""),
 	confirmation = ref("");
 const reset = ref<Staff>();
@@ -194,7 +197,14 @@ onMounted(() => void send("status"));
 						Billing</button
 					><template v-if="admin">
 						<button
-							v-for="tab in ['overview', 'shift', 'records', 'settings', 'staff'] as const"
+							v-for="tab in [
+								'overview',
+								'shift',
+								'records',
+								'ERPNext',
+								'settings',
+								'staff',
+							] as const"
 							:key="tab"
 							:class="{ outline: page !== tab }"
 							@click="navigate(tab)"
@@ -360,6 +370,11 @@ onMounted(() => void send("status"));
 						</div>
 					</form>
 				</template>
+				<LocalERP
+					v-else-if="admin && page === 'ERPNext' && state.settings"
+					:settings="state.settings"
+					:host="host"
+				/>
 				<LocalDrawer
 					v-else-if="admin && page === 'shift' && state.settings"
 					:settings="state.settings"

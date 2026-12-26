@@ -1,0 +1,98 @@
+{
+  "doctype": "DocType",
+  "name": "POS Standalone Record",
+  "module": "POSAwesome",
+  "autoname": "hash",
+  "engine": "InnoDB",
+  "field_order": [
+    "source_key",
+    "source_id",
+    "company",
+    "pos_profile",
+    "record_kind",
+    "reference",
+    "target_type",
+    "source_version",
+    "payload"
+  ],
+  "fields": [
+    {
+      "fieldname": "source_key",
+      "label": "Source Key",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "source_id",
+      "label": "Source Id",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "reqd": 1,
+      "options": "Company",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "pos_profile",
+      "label": "Pos Profile",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "reqd": 1,
+      "options": "POS Profile"
+    },
+    {
+      "fieldname": "record_kind",
+      "label": "Record Kind",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "reference",
+      "label": "Reference",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "target_type",
+      "label": "Target Type",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "source_version",
+      "label": "Source Version",
+      "fieldtype": "Int",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "payload",
+      "label": "Payload",
+      "fieldtype": "Long Text",
+      "read_only": 1,
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

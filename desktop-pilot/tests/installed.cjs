@@ -254,6 +254,8 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await fill("Counted cash","120");
                 await click("Close shift");
                 await page.getByText(/Difference 0.00/).waitFor();
+                await click(/^ERPNext$/i);
+                await page.getByLabel("POS Profile",{exact:true}).waitFor();
                 await click(/^overview$/i);
                 await click("Back up standalone data");
                 await page.getByText(/Verified backup/).waitFor();

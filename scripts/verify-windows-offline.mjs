@@ -87,6 +87,7 @@ export async function verifyOffline(signed) {
 		"handover",
 		"records",
 		"billing",
+		"erpLink",
 		"standalone",
 		"prepare",
 	]) {
