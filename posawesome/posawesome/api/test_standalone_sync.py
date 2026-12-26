@@ -88,5 +88,26 @@ class MirrorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.api.create_master("example", {"customer_group": "Local"})
 
+    def test_invoice_maps_net_cash_and_validates_units(self):
+        row = SimpleNamespace(record_kind="Sale", company="A", pos_profile="Shop", source_key="key")
+        header = dict(target=dict(currency="PKR", priceList="Retail", warehouse="Store"),
+                      mapping=dict(customer="Guest", local=dict(cash="Cash"), cash="Notes"))
+        self.api.mapped = lambda *args, **kwargs: "ERP-001"
+        self.api.frappe.get_doc = lambda *args: SimpleNamespace(stock_uom="Each", uoms=[],
+                                                                check_permission=lambda *args: None)
+        self.api.frappe.db.get_value = lambda *args: "Till"
+        line = dict(item="001", quantity="2", unit="Each", received=2, rate="15")
+        data = dict(date="2026-02-01", discount=0, cash=50, due=30, bank=0, cashMethod="Cash", lines=[line])
+        invoice = self.api.invoice_fields(row, data, header)
+        self.assertEqual(invoice["items"][0]["item_code"], "ERP-001")
+        self.assertEqual(invoice["payments"], [dict(mode_of_payment="Notes", account="Till", amount=30)])
+        line["received"] = 5
+        with self.assertRaisesRegex(ValueError, "conversion"):
+            self.api.invoice_fields(row, data, header)
+
+    def test_linked_draft_retry_does_not_insert(self):
+        self.api.locked_record = lambda name: (SimpleNamespace(record_kind="Sale", linked_name="INV-22"), {})
+        self.assertEqual(self.api.invoice_draft("source"), "INV-22")
+
 if __name__ == "__main__":
     unittest.main()

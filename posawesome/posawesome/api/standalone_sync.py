@@ -205,3 +205,112 @@ def create_master(name, options):
     doc.insert()
     validate_link(row, data, doc)
     return store_link(row, doc)
+
+
+def related(row, kind, **values):
+    name = frappe.db.get_value(DOCTYPE, {"source_key": identity(row.source_id, kind, values)}, "name")
+    if not name:
+        frappe.throw(f"Missing {kind} record. Finish standalone sync first.")
+    record = frappe.get_doc(DOCTYPE, name)
+    if record.company != row.company or record.pos_profile != row.pos_profile:
+        frappe.throw("Linked record belongs to another register.")
+    return record
+
+
+def mapped(row, kind, **values):
+    record = related(row, kind, **values)
+    if not record.linked_name:
+        frappe.throw(f"Link {kind} record {record.reference} first.")
+    return record.linked_name
+
+
+def invoice_fields(row, data, header):
+    from decimal import Decimal
+    purchase = row.record_kind == "Purchases"
+    returning = row.record_kind == "Return"
+    target, mapping = header["target"], header["mapping"]
+    sign = -1 if returning else 1
+    values = dict(doctype=TARGETS[row.record_kind], company=row.company,
+                  currency=target["currency"], posting_date=data["date"], set_posting_time=1,
+                  update_stock=1, ignore_pricing_rule=1, disable_rounded_total=1,
+                  remarks="Standalone " + row.source_key, items=[])
+    if purchase:
+        values.update(supplier=mapped(row, "Suppliers", code=data["supplier"]),
+                      bill_no=data["reference"], bill_date=data["date"])
+    else:
+        customer = mapped(row, "Customers", code=data["customerCode"]) if data.get("customerCode") else mapping["customer"]
+        values.update(customer=customer, is_pos=1, pos_profile=row.pos_profile,
+                      selling_price_list=target["priceList"], is_return=int(returning),
+                      apply_discount_on="Net Total", discount_amount=sign * data["discount"], payments=[])
+        if returning:
+            original = mapped(row, "Sale", reference=data["original"])
+            if frappe.db.get_value("Sales Invoice", original, "docstatus") != 1:
+                frappe.throw("Submit and reconcile the original invoice first.")
+            values["return_against"] = original
+        for field, key in (("due", "cash"), ("bank", "bank")):
+            if not data[field]:
+                continue
+            method = mapping.get(key)
+            if not method or data.get(key + "Method") != mapping["local"].get(key):
+                frappe.throw("Payment mapping does not match the original tender.")
+            account = frappe.db.get_value("Mode of Payment Account",
+                {"parent": method, "company": row.company}, "default_account")
+            if not account:
+                frappe.throw("Configure a payment account for " + method)
+            values["payments"].append(dict(mode_of_payment=method, account=account, amount=sign * data[field]))
+    for line in data["lines"]:
+        item = mapped(row, "Items", code=line["item"])
+        product = frappe.get_doc("Item", item)
+        product.check_permission("read")
+        unit = line["unit"]
+        factor = 1 if unit == product.stock_uom else next(
+            (x.conversion_factor for x in product.uoms if x.uom == unit), None)
+        qty = Decimal(str(line["quantity"]))
+        if not factor or qty <= 0 or qty * Decimal(str(factor)) != Decimal(str(line["received"])):
+            frappe.throw("Check UOM conversion for " + item)
+        values["items"].append(dict(item_code=item, uom=unit, qty=float(qty) * sign,
+                                     conversion_factor=factor, rate=float(line["rate"]),
+                                     warehouse=target["warehouse"]))
+    return values
+
+
+@frappe.whitelist(methods=["POST"])
+def invoice_draft(name):
+    from decimal import Decimal
+    row, data = locked_record(name)
+    if row.record_kind not in ("Sale", "Return", "Purchases"):
+        frappe.throw("Select an invoice record.")
+    if row.linked_name:
+        return row.linked_name
+    header = json.loads(related(row, "Settings").payload)
+    if header["target"] != profile_info(row.pos_profile):
+        frappe.throw("Check POS Profile mapping before creating drafts.")
+    values = invoice_fields(row, data, header)
+    doctype = values["doctype"]
+    if not frappe.has_permission(doctype, "create"):
+        frappe.throw("Create permission required.", frappe.PermissionError)
+    filters = {"company": row.company, "docstatus": ["!=", 2]}
+    if row.record_kind == "Purchases":
+        filters.update(supplier=values["supplier"], bill_no=values["bill_no"])
+    else:
+        filters.update(remarks=values["remarks"])
+    if frappe.db.exists(doctype, filters):
+        frappe.throw("Possible duplicate invoice. Reconcile before retrying.")
+    doc = frappe.get_doc(values)
+    doc.run_method("set_missing_values")
+    doc.insert()
+    validate_link(row, data, doc)
+    sign = -1 if doc.is_return else 1
+    if len(doc.items) != len(data["lines"]) or not doc.update_stock:
+        frappe.throw("Invoice lines or stock settings differ.")
+    for item, source in zip(doc.items, data["lines"]):
+        if (item.warehouse != header["target"]["warehouse"]
+                or Decimal(str(item.stock_qty)) != sign * Decimal(str(source["received"]))
+                or Decimal(str(item.rate)) != Decimal(str(source["rate"]))):
+            frappe.throw("Check item prices, warehouse and conversion.")
+    if row.record_kind != "Purchases":
+        if (Decimal(str(doc.total_taxes_and_charges or 0)) != sign * Decimal(str(data["tax"]))
+                or Decimal(str(doc.discount_amount or 0)) != sign * Decimal(str(data["discount"]))
+                or Decimal(str(doc.paid_amount or 0)) != sign * Decimal(str(data["total"]))):
+            frappe.throw("Taxes, discount or payment differ. Check POS Profile.")
+    return store_link(row, doc)

@@ -7,6 +7,9 @@ frappe.ui.form.on("POS Standalone Record", {
 			Customers: "Customer",
 			Suppliers: "Supplier",
 			Staff: "Employee",
+			Sale: "Sales Invoice",
+			Return: "Sales Invoice",
+			Purchases: "Purchase Invoice",
 		};
 		const target = targets[row.record_kind];
 		if (!target) return;
@@ -24,6 +27,17 @@ frappe.ui.form.on("POS Standalone Record", {
 			});
 			await frm.reload_doc();
 		};
+		if (["Sale", "Return", "Purchases"].includes(row.record_kind)) {
+			frm.add_custom_button(__("Create invoice draft"), () =>
+				frappe.confirm(
+					__(
+						"Check existing invoices and opening stock first. Create an unsubmitted draft? Reconcile supplier payments separately.",
+					),
+					() => send("invoice_draft", {}),
+				),
+			);
+			return;
+		}
 		frm.add_custom_button(__("Link existing"), () => {
 			frappe.prompt(
 				[

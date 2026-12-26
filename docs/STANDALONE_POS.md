@@ -101,3 +101,9 @@ Each batch carries at most 100 business records plus the mapping. Master identit
 ### ERPNext master reconciliation
 
 In Desk open a POS Standalone Record for Items, Customers, Suppliers or Staff. Use **Link existing** to select the exact Item, Customer, Supplier or Employee. Item base units must match. For a new Item, Customer or Supplier use **Create master** after checking the code, name, phone or barcode. Choose the ERPNext groups and territory. This creates a real master with the current user's normal ERPNext permissions. New customers default to Individual, suppliers to Company and items to stock items. Link an existing record for other types. Matching names or codes block automatic creation. A link is permanent through this screen and later uploads do not overwrite ERPNext master fields. Staff linking does not create an ERPNext login.
+
+### Native invoice drafts
+
+After linking the customer or supplier and items, open a Sale, Return or Purchases record and use **Create invoice draft**. This action inserts a real draft under normal ERPNext permissions. It never submits the draft. A retry reuses the stored link. Reconcile older ERPNext documents before creating drafts. Records created outside the connector may lack a matching source identifier.
+
+Check company, warehouse, stock cutoff, tender, original returns, taxes and supplier payments before submission. Receipts use net cash after change. The original Sales Invoice must be linked and submitted before drafting a return. Use the mapped profile's tax rules. The server rejects detected differences instead of silently changing the source. Supplier payments need separate reconciliation. Opening stock, adjustments, shifts, price rows, alternate UOMs and expenses are staged only.
