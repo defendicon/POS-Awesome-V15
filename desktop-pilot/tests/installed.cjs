@@ -161,6 +161,7 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 				await click(/records/i);
                 await page.locator('input[list="choices-code"]').fill("001");
                 await page.locator('input[list="choices-name"]').fill("Local Tea");
+                await page.locator('input[list="choices-barcode"]').fill("00001999");
                 await page.locator('input[list="choices-unit"]').fill("Each");
                 await click("Save record");
                 await page.getByText("Local Tea",{exact:true}).waitFor();
@@ -222,7 +223,10 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 				const attempt = await page.evaluate(()=>window.posPilot.terminal.standalone({op:"settings",role:"admin"}));
 				assert.match(attempt.error,/Administrator/);
                 await click("Billing");
-                await click(/Local Tea/);
+                const scan=page.getByPlaceholder("Item, name or barcode");
+                await scan.fill("00001999");
+                await scan.press("Enter");
+                await page.getByLabel("Quantity",{exact:true}).waitFor();
                 await click(/Pay 40/);
                 await page.locator("pre").filter({hasText:"TOTAL 40"}).waitFor();
                 await click("New sale");
@@ -230,6 +234,14 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await page.getByText(/Receipts · 1/).click();
                 await click(/S-.*Walk-In/);
                 await page.getByText("Print receipt",{exact:true}).waitFor();
+                await page.evaluate(()=>{window.print=()=>{document.body.dataset.printed="yes";};});
+                await click("Print receipt");
+                assert.equal(await page.evaluate(()=>document.body.dataset.printed),"yes");
+                const pdf=await app.evaluate(async ({BrowserWindow})=>{
+                    const bytes=await BrowserWindow.getAllWindows()[0].webContents.printToPDF({pageSize:"A4"});
+                    return bytes.subarray(0,4).toString();
+                });
+                assert.equal(pdf,"%PDF");
                 assert.equal(await page.getByText("Return items").count(),0);
                 await click("Lock workspace");
                 await page.getByLabel("Local user").selectOption({label:"Manager · admin"});
