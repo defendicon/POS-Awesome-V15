@@ -275,6 +275,7 @@ describe("standalone reports", () => {
 				{ account: "Utilities", amount: 40 },
 			],
 			totalExpenses: 140,
+			rentalIncome: 0,
 			netProfit: -95,
 		});
 		// Whole book adds the October soap sale (no purchase cost) and rent.

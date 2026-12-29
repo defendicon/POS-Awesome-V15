@@ -1,4 +1,9 @@
 import { inventory } from "./records.mjs";
+import { averageCosts, costOf } from "./inventoryCore.mjs";
+
+// Cost pools live in inventoryCore (production runs move component cost
+// into finished goods there); re-exported for existing callers.
+export { averageCosts, costOf };
 
 // Pure standalone (offline) reports over the local entry book.
 //
@@ -43,32 +48,6 @@ function divide(numerator, denominator) {
 		: -((-numerator + half) / denominator);
 }
 
-// Weighted-average purchase cost per item, over ALL purchases (the report
-// date range never narrows the cost basis). Items never purchased (e.g.
-// opening stock only) have no cost basis and report a zero cost. The cost
-// basis excludes input tax recorded on the line (tax is recoverable, not
-// part of inventory value); lines without tax are unchanged.
-export function averageCosts(entries, precision) {
-	const costs = new Map();
-	for (const r of entries) {
-		if (!["Purchases", "PurchaseReturns"].includes(r.kind)) continue;
-		const sign = r.kind === "Purchases" ? 1n : -1n;
-		const token = key(r.item);
-		const cost = costs.get(token) || { total: 0n, quantity: 0n };
-		cost.total +=
-			sign * (minor(r.total, precision) - minor(r.tax, precision));
-		cost.quantity += sign * micro(r.received);
-		costs.set(token, cost);
-	}
-	return costs;
-}
-// Cost in minor units of `quantity` (micro) base units of an item.
-export function costOf(costs, item, quantity) {
-	const cost = costs.get(key(item));
-	if (!cost || cost.quantity <= 0n || !quantity) return 0n;
-	return divide(quantity * cost.total, cost.quantity);
-}
-
 export function expensesByAccount(entries, precision, from = "", to = "") {
 	const accounts = new Map();
 	for (const r of entries) {
@@ -111,6 +90,17 @@ export function profitAndLoss(entries, precision, from = "", to = "") {
 		for (const line of r.lines || [])
 			cogs += sign * costOf(costs, line.item, micro(line.received));
 	}
+	// Rental charges post to Rental Income in the journal; count
+	// them here too so P&L net profit matches the accounting page.
+	// (Job/recurring charges are Sale entries, already in sales.)
+	let rentalIncome = 0n;
+	for (const r of entries)
+		if (
+			r.kind === "Rentals" &&
+			r.status === "Returned" &&
+			inRange(r.returnDate, from, to)
+		)
+			rentalIncome += minor(r.charges, precision);
 	const expenses = expensesByAccount(entries, precision, from, to);
 	const totalExpenses = expenses.reduce(
 		(sum, row) => sum + minor(row.amount, precision),
@@ -129,7 +119,8 @@ export function profitAndLoss(entries, precision, from = "", to = "") {
 			amount,
 		})),
 		totalExpenses: money(totalExpenses, precision),
-		netProfit: money(grossProfit - totalExpenses, precision),
+		rentalIncome: money(rentalIncome, precision),
+		netProfit: money(grossProfit + rentalIncome - totalExpenses, precision),
 	};
 }
 
@@ -295,6 +286,45 @@ export function partyBalances(entries, precision, today = "") {
 			);
 			row.active = true;
 			row.payments += minor(r.amount, precision);
+		} else if (
+			r.kind === "Rentals" &&
+			r.status === "Returned" &&
+			r.payMethod === "Credit" &&
+			minor(r.extraDue, precision)
+		) {
+			// Rental charges left on khata at return are receivable,
+			// exactly like a credit sale balance.
+			const row = party(customers, r.customer);
+			row.active = true;
+			row.credit += minor(r.extraDue, precision);
+			row.documents.push({
+				date: r.returnDate || "",
+				amount: minor(r.extraDue, precision),
+			});
+		} else if (
+			r.kind === "Layaway" &&
+			r.resolution === "Credit" &&
+			["Cancelled", "Completed"].includes(r.status)
+		) {
+			// Deposit converted to khata credit reduces what the
+			// customer owes, like a payment (excess only when the
+			// layaway completed into a sale).
+			let spent = 0n;
+			if (r.status === "Completed")
+				for (const e of entries)
+					if (
+						(e.kind === "Sale" || e.kind === "Return") &&
+						e.layawayRef === r.reference
+					)
+						spent +=
+							(e.kind === "Sale" ? 1n : -1n) *
+							minor(e.layawayAmount, precision);
+			const credit = minor(r.deposit, precision) - spent;
+			if (credit > 0n) {
+				const row = party(customers, r.customer);
+				row.active = true;
+				row.payments += credit;
+			}
 		}
 	}
 	const finish = (map, shape) =>
@@ -425,6 +455,59 @@ export function taxSummary(entries, precision, from = "", to = "") {
 		netTax: money(outputTax - inputTax, precision),
 		note: "Input tax is the tax included in purchase line totals. A negative net tax is a refund/credit carried forward.",
 	};
+}
+
+// Branch-wise sales: sales/returns grouped by the branch tag recorded
+// on the receipt (Settings default branch, or the branch chosen in
+// Billing). Untagged sales group under "" so the rows always sum to
+// the consolidated totals; purchases by branch are shown alongside.
+export function branchSales(entries, precision, from = "", to = "") {
+	const branches = new Map();
+	const row = (branch) => {
+		const token = key(branch);
+		if (!branches.has(token))
+			branches.set(token, {
+				branch: branch || "",
+				sales: 0n,
+				returns: 0n,
+				tax: 0n,
+				discount: 0n,
+				credit: 0n,
+				purchases: 0n,
+				count: 0,
+			});
+		return branches.get(token);
+	};
+	for (const r of entries) {
+		if (!inRange(r.date, from, to)) continue;
+		if (r.kind === "Sale" || r.kind === "Return") {
+			const target = row(r.branch || "");
+			const sign = r.kind === "Sale" ? 1n : -1n;
+			if (sign === 1n) {
+				target.sales += minor(r.total, precision);
+				target.count += 1;
+			} else target.returns += minor(r.total, precision);
+			target.tax += sign * minor(r.tax, precision);
+			target.discount += sign * minor(r.discount, precision);
+			target.credit += sign * minor(r.balance, precision);
+		} else if (r.kind === "Purchases" && r.invoiceTotal != null) {
+			// Invoice-level branch/paid live on the first line only.
+			row(r.branch || "").purchases += minor(r.invoiceTotal, precision);
+		}
+	}
+	return [...branches.values()]
+		.sort((a, b) => a.branch.localeCompare(b.branch))
+		.map((target) => ({
+			branch: target.branch,
+			sales: money(target.sales, precision),
+			returns: money(target.returns, precision),
+			netSales: money(target.sales - target.returns, precision),
+			tax: money(target.tax, precision),
+			discount: money(target.discount, precision),
+			credit: money(target.credit, precision),
+			purchases: money(target.purchases, precision),
+			count: target.count,
+		}));
 }
 
 export function dailySales(entries, precision, days, today = "") {

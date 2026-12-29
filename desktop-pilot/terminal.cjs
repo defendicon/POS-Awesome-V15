@@ -50,6 +50,24 @@ function attachTerminal(win) {
 	const local = standalone({
 		background,
 		connectERP: (site) => login(win, site, undefined, undefined, true),
+		// Ed25519 license-token verification for the pure logic in
+		// terminal/license.mjs (the portal holds the private key; the
+		// app embeds only the public key). Main-process crypto, the
+		// renderer never verifies signatures itself.
+		verifyLicense: (message, signature, publicKeyBase64) => {
+			const crypto = require("node:crypto");
+			const key = crypto.createPublicKey({
+				key: Buffer.from(publicKeyBase64, "base64"),
+				format: "der",
+				type: "spki",
+			});
+			return crypto.verify(
+				null,
+				Buffer.from(message),
+				key,
+				Buffer.from(signature),
+			);
+		},
 		...storage,
 	});
 	ipcMain.handle("terminal:standalone", async (event, data, ...extra) => {
@@ -75,6 +93,10 @@ function attachTerminal(win) {
 			"backup",
 			"sampleData",
 			"eraseStore",
+			"chooseBackupFolder",
+			"setBackupPassword",
+			"scheduledBackup",
+			"license",
 		].includes(data.op);
 		if (exclusive) background.pause();
 		try {

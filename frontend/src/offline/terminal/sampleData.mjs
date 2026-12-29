@@ -753,6 +753,259 @@ export function seedSampleData(book, state, admin, now) {
 		-8,
 	);
 
+	// Phase 4 registers, seeded through the same real paths so every
+	// module page has demo content: warehouse + transfer, batch/expiry
+	// lots, employees + attendance, a fixed asset, budgets, a gift
+	// card, a delivery, a repair job, a rental and a recurring plan.
+	add("Warehouses", [{ code: "DEMO-WH1", name: "Demo Godown" }], -6);
+	add(
+		"Transfers",
+		[
+			{
+				reference: "DEMO-TRF-1",
+				date: day(-3),
+				item: item("ATTA"),
+				unit: "Each",
+				quantity: "10",
+				fromWarehouse: "Main",
+				toWarehouse: "DEMO-WH1",
+			},
+		],
+		-3,
+	);
+	// Batch lots after the sales history so FEFO has not spent them:
+	// one expiring soon, one already expired (dashboard alerts).
+	add(
+		"Purchases",
+		[
+			{
+				reference: "DEMO-PUR-B1",
+				date: day(-1),
+				supplier: "DEMO-S03",
+				item: item("MILK"),
+				unit: "Each",
+				quantity: "24",
+				rate: String(bySuffix.get("MILK")[5]),
+				paid: String(24 * bySuffix.get("MILK")[5]),
+				method: cash,
+				batch: "DEMO-B1",
+				expiry: day(6),
+			},
+			{
+				reference: "DEMO-PUR-B2",
+				date: day(-3),
+				supplier: "DEMO-S03",
+				item: item("YOGURT"),
+				unit: "Each",
+				quantity: "3",
+				rate: String(bySuffix.get("YOGURT")[5]),
+				paid: String(3 * bySuffix.get("YOGURT")[5]),
+				method: cash,
+				batch: "DEMO-B2",
+				expiry: day(-1),
+			},
+		],
+		-1,
+	);
+	add(
+		"Employees",
+		[
+			{
+				code: "DEMO-E1",
+				name: "Imran Shahid",
+				phone: "03005556677",
+				designation: "Cashier",
+				salary: "45000",
+				joinDate: day(-180),
+				status: "Active",
+			},
+			{
+				code: "DEMO-E2",
+				name: "Shazia Bibi",
+				phone: "03216667788",
+				designation: "Sales Assistant",
+				salary: "38000",
+				joinDate: day(-90),
+				status: "Active",
+			},
+		],
+		-7,
+	);
+	add(
+		"Attendance",
+		[
+			{
+				reference: "DEMO-ATT-1",
+				date: day(-2),
+				employee: "DEMO-E1",
+				status: "Present",
+			},
+			{
+				reference: "DEMO-ATT-2",
+				date: day(-2),
+				employee: "DEMO-E2",
+				status: "Present",
+			},
+			{
+				reference: "DEMO-ATT-3",
+				date: day(-1),
+				employee: "DEMO-E1",
+				status: "Present",
+			},
+			{
+				reference: "DEMO-ATT-4",
+				date: day(-1),
+				employee: "DEMO-E2",
+				status: "Leave",
+			},
+			{
+				reference: "DEMO-ATT-5",
+				date: today,
+				employee: "DEMO-E1",
+				status: "Present",
+			},
+			{
+				reference: "DEMO-ATT-6",
+				date: today,
+				employee: "DEMO-E2",
+				status: "Half",
+			},
+		],
+		-2,
+	);
+	add(
+		"Assets",
+		[
+			{
+				code: "DEMO-AST1",
+				name: "Deep Freezer (sample)",
+				purchaseDate: day(-20),
+				cost: "145000",
+				salvage: "15000",
+				lifeMonths: "60",
+				account: "Fixed Assets",
+				method: bank,
+				status: "Active",
+			},
+		],
+		-20,
+	);
+	add(
+		"Budgets",
+		[
+			{
+				reference: "DEMO-BUD-1",
+				month: today.slice(0, 7),
+				account: "Rent",
+				amount: "45000",
+			},
+			{
+				reference: "DEMO-BUD-2",
+				month: today.slice(0, 7),
+				account: "Electricity",
+				amount: "20000",
+			},
+		],
+		-7,
+	);
+	current = bill(
+		current,
+		{
+			revision: current.revision,
+			giftIssue: {
+				code: "DEMO-GC1",
+				amount: "2000",
+				method: cash,
+				customer: "DEMO-C02",
+				expiry: day(90),
+			},
+		},
+		seedState,
+		admin,
+		stamp(-1),
+	);
+	current = bill(
+		current,
+		{
+			revision: current.revision,
+			deliveryCreate: {
+				saleRef: saleRefs[saleRefs.length - 1],
+				address: "Model Town, Lahore (sample)",
+				rider: "Rashid",
+				charges: "200",
+				method: cash,
+			},
+		},
+		seedState,
+		admin,
+		stamp(0),
+	);
+	add(
+		"JobCards",
+		[
+			{
+				reference: "DEMO-JOB-1",
+				date: day(-2),
+				customer: "DEMO-C04",
+				device: "Samsung A54",
+				issue: "Cracked screen (sample)",
+				estimate: "6500",
+				status: "In Progress",
+				statusDate: day(-1),
+			},
+		],
+		-2,
+	);
+	add(
+		"RentalItems",
+		[
+			{
+				code: "DEMO-RENT-GEN",
+				name: "Generator 5kVA (sample)",
+				dailyRate: "2500",
+				deposit: "15000",
+				quantity: "2",
+				status: "Active",
+			},
+		],
+		-7,
+	);
+	add(
+		"Rentals",
+		[
+			{
+				reference: "DEMO-RNT-1",
+				date: day(-1),
+				customer: "DEMO-C01",
+				rentalItem: "DEMO-RENT-GEN",
+				quantity: "1",
+				startDate: day(-1),
+				dueDate: day(2),
+				deposit: "15000",
+				depositMethod: cash,
+				status: "Out",
+			},
+		],
+		-1,
+	);
+	add(
+		"Recurring",
+		[
+			{
+				reference: "DEMO-SUB-1",
+				date: day(-28),
+				customer: "DEMO-C07",
+				description: "Monthly canteen supplies (sample)",
+				amount: "25000",
+				cycle: "Monthly",
+				nextDue: day(1),
+				status: "Active",
+				data: "",
+			},
+		],
+		-28,
+	);
+
 	// Final guard: seeded stock must never be negative, whatever the
 	// store already held.
 	const negative = inventory(current.entries).Inventory.filter(

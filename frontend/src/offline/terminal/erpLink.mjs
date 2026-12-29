@@ -27,9 +27,33 @@ export function recordsForERP(book, users) {
 				"PurchaseReturns",
 				"Cheques",
 				"Promotions",
+				"BankStatement",
+				"Warehouses",
+				"Branches",
+				"Transfers",
+				"BOMs",
+				"Production",
+				"GiftCards",
+				"Installments",
+				"Layaway",
+				"Delivery",
+				"DigitalInvoices",
+				"Employees",
+				"Attendance",
+				"Payroll",
+				"Assets",
+				"Depreciation",
+				"AssetDisposals",
+				"Budgets",
+				"JobCards",
+				"Campaigns",
+				"RentalItems",
+				"Rentals",
+				"Recurring",
 			].includes(r.kind)
 		)
 			continue;
+		if (r.kind === "Sale" && (r.serviceRef || r.recurringRef)) continue;
 		if (r.kind !== "Purchases") {
 			output.push(r);
 			continue;

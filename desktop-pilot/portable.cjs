@@ -28,6 +28,49 @@ async function decode(bytes, password) {
 		throw Error("Standalone: Wrong recovery password or damaged portable backup.");
 	}
 }
+async function encode(payload, password) {
+	const plain = Buffer.from(JSON.stringify(payload));
+	if (plain.length + magic.length + 44 > limit)
+		throw Error("Standalone: Backup exceeds 256 MiB.");
+	const salt = randomBytes(16),
+		iv = randomBytes(12);
+	const key = await keyFor(password, salt);
+	try {
+		const cipher = createCipheriv("aes-256-gcm", key, iv);
+		cipher.setAAD(magic);
+		return Buffer.concat([
+			magic,
+			salt,
+			iv,
+			cipher.update(plain),
+			cipher.final(),
+			cipher.getAuthTag(),
+		]);
+	} finally {
+		key.fill(0);
+		plain.fill(0);
+	}
+}
+// Write + read-back verify a portable backup at an exact path. Used by
+// the manual export (picker folder) and scheduled backups (saved folder).
+async function writePortableFile(path, payload, password, check = () => {}) {
+	const bytes = await encode(payload, password);
+	check();
+	const handle = await fs.open(path, "wx", 0o600);
+	try {
+		await handle.writeFile(bytes);
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
+	const saved = await fs.readFile(path);
+	if (
+		!saved.equals(bytes) ||
+		JSON.stringify(await decode(saved, password)) !== JSON.stringify(payload)
+	)
+		throw Error("Standalone: Could not verify backup. Keep the original.");
+	return { path, bytes: bytes.length };
+}
 function portable(picker) {
 	return {
 		async exportPortable(payload, password, check) {
@@ -42,42 +85,7 @@ function portable(picker) {
 					randomUUID() +
 					".posabackup",
 			);
-			const plain = Buffer.from(JSON.stringify(payload));
-			if (plain.length + magic.length + 44 > limit)
-				throw Error("Standalone: Backup exceeds 256 MiB.");
-			const salt = randomBytes(16),
-				iv = randomBytes(12);
-			const key = await keyFor(password, salt);
-			try {
-				const cipher = createCipheriv("aes-256-gcm", key, iv);
-				cipher.setAAD(magic);
-				const bytes = Buffer.concat([
-					magic,
-					salt,
-					iv,
-					cipher.update(plain),
-					cipher.final(),
-					cipher.getAuthTag(),
-				]);
-				check();
-				const handle = await fs.open(path, "wx", 0o600);
-				try {
-					await handle.writeFile(bytes);
-					await handle.sync();
-				} finally {
-					await handle.close();
-				}
-				const saved = await fs.readFile(path);
-				if (
-					!saved.equals(bytes) ||
-					JSON.stringify(await decode(saved, password)) !== plain.toString("utf8")
-				)
-					throw Error("Standalone: Could not verify backup. Keep the original.");
-				return { path, bytes: bytes.length };
-			} finally {
-				key.fill(0);
-				plain.fill(0);
-			}
+			return writePortableFile(path, payload, password, check);
 		},
 		async importPortable(password, check) {
 			const file = await picker.file();
@@ -137,4 +145,4 @@ function windowsPicker(win) {
 		},
 	};
 }
-module.exports = { portable, windowsPicker };
+module.exports = { portable, windowsPicker, writePortableFile, decode };

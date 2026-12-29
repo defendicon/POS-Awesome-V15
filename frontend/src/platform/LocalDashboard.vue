@@ -8,6 +8,10 @@ import {
 	salesByItem,
 	stockReport,
 } from "../offline/terminal/reports.mjs";
+import { expiryAlerts } from "../offline/terminal/inventoryCore.mjs";
+import { overdueInstallments, pendingDeliveries } from "../offline/terminal/operations.mjs";
+import { payrollDue, salesTargetProgress } from "../offline/terminal/backoffice.mjs";
+import { dueRecurring, openJobs, overdueRentals, upcomingOccasions } from "../offline/terminal/verticals.mjs";
 
 const props = defineProps<{ entries: any[]; settings: Record<string, any> }>();
 const emit = defineEmits<{ navigate: [page: "billing" | "inventory" | "shift"] }>();
@@ -131,7 +135,29 @@ const data = computed(() => {
 			.slice(0, 5);
 		return {
 			error: "",
+			salesTarget: salesTargetProgress(
+				entries,
+				day.slice(0, 7),
+				props.settings?.monthlySalesTarget || 0,
+				places,
+			),
+			payrollDue: payrollDue(entries, day, places),
+			overdueRentals: overdueRentals(entries, places, day).slice(0, 5),
+			overdueRentalCount: overdueRentals(entries, places, day).length,
+			dueRecurring: dueRecurring(entries, places, day).slice(0, 5),
+			dueRecurringCount: dueRecurring(entries, places, day).length,
+			occasions: upcomingOccasions(entries, day, 7).slice(0, 5),
+			readyJobs: openJobs(entries, places).filter((j: any) => j.status === "Ready").length,
+			overduePlans: overdueInstallments(entries, places, day).slice(0, 5),
+			overduePlanCount: overdueInstallments(entries, places, day).length,
+			pendingOrders: pendingDeliveries(entries).slice(0, 5),
+			pendingOrderCount: pendingDeliveries(entries).length,
+			digitalWaiting: entries.filter(
+				(r: any) => r.kind === "DigitalInvoices" && r.status !== "Submitted",
+			).length,
 			dueCheques,
+			expiry: expiryAlerts(entries, day).slice(0, 5),
+			expiryCount: expiryAlerts(entries, day).length,
 			todaySales: todayTotals.Sales ?? 0,
 			todayNet: todayTotals["Net sales incl. tax"] ?? 0,
 			receivables: balances.totalReceivables ?? 0,
@@ -161,7 +187,16 @@ const hasAlerts = computed(
 		!!data.value.lowStock?.length ||
 		!!data.value.biggestCustomer ||
 		!!data.value.biggestSupplier ||
-		!!data.value.dueCheques?.length,
+		!!data.value.dueCheques?.length ||
+		!!data.value.overduePlans?.length ||
+		!!data.value.pendingOrders?.length ||
+		!!data.value.digitalWaiting ||
+		!!data.value.payrollDue ||
+		!!data.value.overdueRentals?.length ||
+		!!data.value.dueRecurring?.length ||
+		!!data.value.occasions?.length ||
+		!!data.value.readyJobs ||
+		!!data.value.expiry?.length,
 );
 </script>
 <template>
@@ -233,6 +268,33 @@ const hasAlerts = computed(
 				</div>
 			</div>
 
+			<section v-if="data.salesTarget && data.salesTarget.target > 0" class="sa-card">
+				<div class="sa-card-head">
+					<h3 class="sa-section-title"><v-icon icon="mdi-target" />Monthly sales target</h3>
+					<span class="sa-chip">{{ data.salesTarget.percent }}%</span>
+				</div>
+				<p class="sa-help">
+					Net sales {{ money(data.salesTarget.actual) }} of
+					{{ money(data.salesTarget.target) }} this month ·
+					{{ money(data.salesTarget.remaining) }} to go.
+				</p>
+				<div
+					class="sa-progress"
+					role="progressbar"
+					:aria-valuenow="Math.min(100, data.salesTarget.percent)"
+					aria-valuemin="0"
+					aria-valuemax="100"
+					aria-label="Monthly sales target progress"
+				>
+					<div
+						class="sa-progress-bar"
+						:style="{
+							width: Math.min(100, Math.max(0, data.salesTarget.percent)) + '%',
+						}"
+					></div>
+				</div>
+			</section>
+
 			<div class="dash-grid">
 				<section class="sa-card">
 					<div class="sa-card-head">
@@ -283,6 +345,21 @@ const hasAlerts = computed(
 						<span v-if="data.lowStock?.length" class="sa-chip">
 							{{ data.lowStock.length }} low stock
 						</span>
+						<span v-if="data.expiryCount" class="sa-chip">
+							{{ data.expiryCount }} batch expiry
+						</span>
+						<span v-if="data.overduePlanCount" class="sa-chip">
+							{{ data.overduePlanCount }} overdue qist
+						</span>
+						<span v-if="data.pendingOrderCount" class="sa-chip">
+							{{ data.pendingOrderCount }} delivery pending
+						</span>
+						<span v-if="data.overdueRentalCount" class="sa-chip"
+							>{{ data.overdueRentalCount }} rental overdue</span
+						>
+						<span v-if="data.dueRecurringCount" class="sa-chip"
+							>{{ data.dueRecurringCount }} subscription due</span
+						>
 					</div>
 					<div v-if="hasAlerts" class="sa-rows">
 						<div
@@ -317,6 +394,149 @@ const hasAlerts = computed(
 								</span>
 							</span>
 							<strong>{{ money(Number(cheque.amount)) }}</strong>
+						</div>
+						<div
+							v-for="lot in data.expiry"
+							:key="lot.item + lot.batch + lot.warehouse"
+							class="sa-row-item dash-row"
+						>
+							<span class="dash-row-main">
+								<v-icon icon="mdi-calendar-alert-outline" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									{{ lot.name || lot.item }} · batch {{ lot.batch }}
+									<small>
+										{{ lot.status === "Expired" ? "expired" : "expires" }}
+										{{ lot.expiry }} ·
+										{{ lot.warehouse }}
+									</small>
+								</span>
+							</span>
+							<strong :class="{ 'dash-danger': lot.status === 'Expired' }">
+								{{ quantity(lot.quantity) }}{{ lot.unit ? ` ${lot.unit}` : "" }} left
+							</strong>
+						</div>
+						<div
+							v-for="plan in data.overduePlans"
+							:key="plan.reference"
+							class="sa-row-item dash-row"
+						>
+							<span class="dash-row-main">
+								<v-icon icon="mdi-calendar-clock-outline" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									Installment {{ plan.reference }} · {{ plan.customer }}
+									<small
+										>{{ plan.overdueCount }} overdue · next due {{ plan.nextDue }}</small
+									>
+								</span>
+							</span>
+							<strong class="dash-danger">{{ money(plan.overdueAmount) }} overdue</strong>
+						</div>
+						<div
+							v-for="order in data.pendingOrders"
+							:key="order.reference"
+							class="sa-row-item dash-row"
+						>
+							<span class="dash-row-main">
+								<v-icon icon="mdi-truck-delivery-outline" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									Delivery {{ order.reference }} · {{ order.customer }}
+									<small
+										>{{ order.status
+										}}{{ order.rider ? " · rider " + order.rider : "" }} ·
+										{{ order.address }}</small
+									>
+								</span>
+							</span>
+							<strong>{{ order.saleRef }}</strong>
+						</div>
+						<div
+							v-for="row in data.overdueRentals"
+							:key="row.reference"
+							class="sa-row-item dash-row"
+						>
+							<span class="dash-row-main">
+								<v-icon icon="mdi-key-outline" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									Rental {{ row.reference }} · {{ row.itemName }} · {{ row.customer }}
+									<small
+										>due {{ row.dueDate }} · {{ row.lateDays }} day(s) late — Operations →
+										Rental</small
+									>
+								</span>
+							</span>
+							<strong class="dash-danger">{{ money(row.lateFee) }} late fee</strong>
+						</div>
+						<div
+							v-for="row in data.dueRecurring"
+							:key="row.reference"
+							class="sa-row-item dash-row"
+						>
+							<span class="dash-row-main">
+								<v-icon icon="mdi-autorenew" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									Subscription {{ row.reference }} · {{ row.customer }}
+									<small
+										>{{ row.description || "Recurring invoice" }} · due
+										{{ row.nextDue }} — generate in Operations → Recurring</small
+									>
+								</span>
+							</span>
+							<strong>{{ row.amountValue ? money(row.amountValue) : row.cycle }}</strong>
+						</div>
+						<div
+							v-for="row in data.occasions"
+							:key="row.code + row.occasion"
+							class="sa-row-item dash-row"
+						>
+							<span class="dash-row-main">
+								<v-icon icon="mdi-cake-variant-outline" class="dash-muted-icon" />
+								<span class="dash-row-text">
+									{{ row.name }} — {{ String(row.occasion).toLowerCase() }}
+									<small
+										>{{ row.next
+										}}{{
+											row.inDays === 0 ? " · today" : " · in " + row.inDays + " day(s)"
+										}}
+										— wish them from Operations → CRM</small
+									>
+								</span>
+							</span>
+						</div>
+						<div v-if="data.readyJobs" class="sa-row-item dash-row">
+							<span class="dash-row-main">
+								<v-icon icon="mdi-wrench-outline" class="dash-muted-icon" />
+								<span class="dash-row-text">
+									Repair jobs ready
+									<small
+										>{{ data.readyJobs }} job(s) ready for pickup — Operations →
+										Jobs</small
+									>
+								</span>
+							</span>
+							<strong>{{ data.readyJobs }}</strong>
+						</div>
+						<div v-if="data.payrollDue" class="sa-row-item dash-row">
+							<span class="dash-row-main">
+								<v-icon icon="mdi-cash-multiple" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									Payroll due · {{ data.payrollDue.month }}
+									<small>
+										{{ data.payrollDue.employees }} employee(s) not paid yet · run it in
+										HR → Payroll
+									</small>
+								</span>
+							</span>
+							<strong>{{ money(data.payrollDue.estimate) }}</strong>
+						</div>
+						<div v-if="data.digitalWaiting" class="sa-row-item dash-row">
+							<span class="dash-row-main">
+								<v-icon icon="mdi-file-certificate-outline" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									Digital invoices waiting
+									<small>Submit from Settings → Digital invoicing</small>
+								</span>
+							</span>
+							<strong>{{ data.digitalWaiting }}</strong>
 						</div>
 						<div v-if="data.biggestCustomer" class="sa-row-item dash-row">
 							<span class="dash-row-main">

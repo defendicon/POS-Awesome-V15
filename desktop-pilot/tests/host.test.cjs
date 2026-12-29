@@ -919,3 +919,76 @@ test("erase store wipes workspace and book so setup starts fresh", async t => {
 	const again = await run(setup);
 	assert.equal(again.account.role, "admin");
 });
+
+test("scheduled backup writes portable or encrypted copy to chosen folder with retention", async t => {
+	const file = fresh(t);
+	const dir = path.dirname(file);
+	const folder = path.join(dir, "cloud");
+	fs.mkdirSync(folder);
+	const protect = {
+		isAsyncEncryptionAvailable: async () => true,
+		encryptStringAsync: async value => Buffer.from("enc:" + value),
+		decryptStringAsync: async buffer => ({ result: buffer.toString().slice(4) }),
+	};
+	const picker = { directory: async () => folder, file: async () => null, confirm: async () => true };
+	const local = standalone(localHost(file, protect, picker));
+	const run = data => local.run(data);
+	await run(setup);
+	// No folder yet: forcing a backup explains what to do.
+	await assert.rejects(run({ op: "scheduledBackup", force: true }), /Choose a backup folder/);
+	await run({ op: "chooseBackupFolder" });
+	let status = await run({ op: "backupStatus" });
+	assert.equal(status.folder, folder);
+	assert.equal(status.passwordSet, false);
+	// Without a password: encrypted SQLite copy for this profile.
+	let result = await run({ op: "scheduledBackup", force: true });
+	assert.equal(result.kind, "sqlite");
+	assert.match(path.basename(result.path), /^POS-auto-.*\.backup$/);
+	assert.ok(fs.existsSync(result.path));
+	// With a password: portable backup, password never in the payload.
+	await assert.rejects(run({ op: "setBackupPassword", password: "short" }), /12/);
+	await run({ op: "setBackupPassword", password: "correct horse battery" });
+	result = await run({ op: "scheduledBackup", force: true });
+	assert.equal(result.kind, "portable");
+	assert.match(path.basename(result.path), /^POS-auto-.*\.posabackup$/);
+	const { decode } = require("../portable.cjs");
+	const payload = await decode(fs.readFileSync(result.path), "correct horse battery");
+	assert.equal(payload.workspace.value.settings.company, config.company);
+	assert.ok(!JSON.stringify(payload).includes("correct horse"));
+	status = await run({ op: "backupStatus" });
+	assert.equal(status.passwordSet, true);
+	assert.equal(status.lastKind, "portable");
+	assert.ok(status.lastAt);
+	// Retention: keep=1 prunes older POS-auto files, nothing else.
+	fs.writeFileSync(path.join(folder, "keep-me.txt"), "x");
+	await run({ op: "settings", settings: { ...config, backupSchedule: "daily", backupKeep: 1 } });
+	result = await run({ op: "scheduledBackup", force: true });
+	assert.equal(result.removed, 2);
+	const autos = fs.readdirSync(folder).filter(name => name.startsWith("POS-auto-"));
+	assert.deepEqual(autos, [path.basename(result.path)]);
+	assert.ok(fs.existsSync(path.join(folder, "keep-me.txt")));
+	// Daily schedule: not due again right after a backup; unlock agrees.
+	const skipped = await run({ op: "scheduledBackup" });
+	assert.equal(skipped.skipped, true);
+	await run({ op: "lock" });
+	const unlocked = await run({ op: "unlock", id: (await run({ op: "status" })).users[0].id, pin: setup.pin });
+	assert.equal(unlocked.backupDue, false);
+	// Clearing the password returns to encrypted copies.
+	await run({ op: "setBackupPassword", password: "" });
+	assert.equal((await run({ op: "backupStatus" })).passwordSet, false);
+});
+
+test("auto-backup retention only prunes POS-auto files beyond keep", () => {
+	const { retention, autoName } = require("../autoBackup.cjs");
+	const uuid = "123e4567-e89b-12d3-a456-426614174000";
+	const names = [
+		autoName(new Date(2026, 0, 1, 9, 0, 0, 1), uuid, "posabackup"),
+		autoName(new Date(2026, 0, 2, 9, 0, 0, 1), uuid, "backup"),
+		autoName(new Date(2026, 0, 3, 9, 0, 0, 1), uuid, "posabackup"),
+		"POS-2026-01-01-manual.posabackup",
+		"notes.txt",
+	];
+	assert.deepEqual(retention(names, 2), [names[0]]);
+	assert.deepEqual(retention(names, 5), []);
+	assert.equal(retention(names, 1).length, 2);
+});

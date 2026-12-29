@@ -6,10 +6,13 @@ import {
 	stockReport,
 	partyBalances,
 	salesByItem,
+	branchSales,
 	taxSummary,
 	expensesByAccount,
 	toCsv,
 } from "../offline/terminal/reports.mjs";
+import { journalEntries } from "../offline/terminal/accounting.mjs";
+import { budgetVsActual, salesTargetProgress } from "../offline/terminal/backoffice.mjs";
 const props = defineProps<{
 	entries: Record<string, unknown>[];
 	precision: number;
@@ -18,7 +21,17 @@ const props = defineProps<{
 const from = ref(""),
 	to = ref(""),
 	limit = ref(100);
-const tabs = ["Summary", "Profit & Loss", "Stock", "Party balances", "Sales by item", "Tax", "Expenses"];
+const tabs = [
+	"Summary",
+	"Profit & Loss",
+	"Stock",
+	"Party balances",
+	"Sales by item",
+	"Branches",
+	"Budget vs Actual",
+	"Tax",
+	"Expenses",
+];
 const tab = ref("Summary");
 const report = computed(() => {
 	try {
@@ -73,11 +86,36 @@ const parties = computed(() => attempt(false, () => partyBalances(props.entries,
 const byItem = computed(() =>
 	attempt(true, () => salesByItem(props.entries, props.precision, from.value, to.value)),
 );
+const branches = computed(() =>
+	attempt(true, () => branchSales(props.entries, props.precision, from.value, to.value)),
+);
 const tax = computed(() =>
 	attempt(true, () => taxSummary(props.entries, props.precision, from.value, to.value)),
 );
 const expenses = computed(() =>
 	attempt(true, () => expensesByAccount(props.entries, props.precision, from.value, to.value)),
+);
+const budgetMonth = ref(today.slice(0, 7));
+const budget = computed(() =>
+	attempt(false, () =>
+		budgetVsActual(
+			props.entries,
+			journalEntries(props.entries, props.precision, {
+				cashMethod: props.settings?.cash,
+				bankMethod: props.settings?.bank,
+			}),
+			budgetMonth.value,
+			props.precision,
+		),
+	),
+);
+const salesTarget = computed(() =>
+	salesTargetProgress(
+		props.entries,
+		budgetMonth.value,
+		props.settings?.monthlySalesTarget || 0,
+		props.precision,
+	),
 );
 const expensesTotal = computed(() =>
 	(expenses.value.data || []).reduce((sum: number, r: { amount: number }) => sum + r.amount, 0),
@@ -545,6 +583,164 @@ function whatsappLink(row: Record<string, any>) {
 				<p class="sa-help">
 					Quantities are base units, net of returns. Revenue is before discount and tax.
 				</p>
+			</section>
+		</template>
+
+		<template v-else-if="tab === 'Branches'">
+			<p v-if="branches.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ branches.error }}
+			</p>
+			<section v-else-if="branches.data" class="sa-card">
+				<div class="sa-card-head">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-source-branch" />Branch-wise sales · {{ branches.data.length }}
+					</h3>
+					<button
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="
+							downloadCsv('branch-sales.csv', branches.data, [
+								{ key: 'branch', label: 'Branch' },
+								{ key: 'count', label: 'Sales' },
+								{ key: 'sales', label: 'Sales total' },
+								{ key: 'returns', label: 'Returns' },
+								{ key: 'netSales', label: 'Net sales' },
+								{ key: 'tax', label: 'Tax' },
+								{ key: 'credit', label: 'Credit (udhaar)' },
+								{ key: 'purchases', label: 'Purchases' },
+							])
+						"
+					>
+						<v-icon icon="mdi-download-outline" />Download CSV
+					</button>
+				</div>
+				<div v-if="!branches.data.length" class="sa-empty">
+					<v-icon icon="mdi-source-branch" />
+					<p style="margin: 0">No branch-tagged sales or purchases in this date range.</p>
+				</div>
+				<div v-else class="sa-table-wrap">
+					<table class="sa-table">
+						<thead>
+							<tr>
+								<th>Branch</th>
+								<th class="sa-num">Sales</th>
+								<th class="sa-num">Net sales</th>
+								<th class="sa-num">Tax</th>
+								<th class="sa-num">Credit</th>
+								<th class="sa-num">Purchases</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="r in branches.data" :key="r.branch">
+								<td>
+									<strong>{{ r.branch || "No branch" }}</strong>
+								</td>
+								<td class="sa-num">{{ r.count }}</td>
+								<td class="sa-num">{{ format(r.netSales) }}</td>
+								<td class="sa-num">{{ format(r.tax) }}</td>
+								<td class="sa-num">{{ format(r.credit) }}</td>
+								<td class="sa-num">{{ format(r.purchases) }}</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+				<p class="sa-help">
+					Branches are reporting tags on one device book (Settings default branch, or chosen in
+					Billing). Rows add up to the consolidated Summary totals.
+				</p>
+			</section>
+		</template>
+
+		<template v-else-if="tab === 'Budget vs Actual'">
+			<section class="sa-card">
+				<div class="sa-card-head">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-target" />Budget vs Actual · {{ budgetMonth }}
+					</h3>
+					<button
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="
+							downloadCsv('budget-vs-actual.csv', budget.data || [], [
+								{ key: 'account', label: 'Account' },
+								{ key: 'budget', label: 'Budget' },
+								{ key: 'actual', label: 'Actual' },
+								{ key: 'variance', label: 'Variance' },
+								{ key: 'percentUsed', label: '% used' },
+							])
+						"
+					>
+						<v-icon icon="mdi-download-outline" />Download CSV
+					</button>
+				</div>
+				<div class="sa-grid">
+					<label class="sa-field">Month<input type="month" v-model="budgetMonth" /></label>
+				</div>
+				<p class="sa-help">
+					Expense budgets are set in Accounting → Registers → Budgets; actuals come from the derived
+					journal (expenses, payroll, depreciation and manual journals count).
+				</p>
+				<template v-if="salesTarget.target > 0">
+					<div class="sa-row-item" style="margin-top: 12px">
+						<span>
+							Monthly sales target
+							<small
+								>net sales incl. tax {{ format(salesTarget.actual) }} of
+								{{ format(salesTarget.target) }} · {{ salesTarget.percent }}% ·
+								{{ format(salesTarget.remaining) }} to go</small
+							>
+						</span>
+						<strong>{{ salesTarget.percent }}%</strong>
+					</div>
+					<div
+						class="sa-progress"
+						role="progressbar"
+						:aria-valuenow="Math.min(100, salesTarget.percent)"
+						aria-valuemin="0"
+						aria-valuemax="100"
+						aria-label="Monthly sales target progress"
+					>
+						<div
+							class="sa-progress-bar"
+							:style="{ width: Math.min(100, Math.max(0, salesTarget.percent)) + '%' }"
+						></div>
+					</div>
+				</template>
+				<p v-else class="sa-help">
+					Set a monthly sales target in Settings → Billing rules to track progress here and on the
+					dashboard.
+				</p>
+				<p v-if="budget.error" class="sa-alert" role="alert">
+					<v-icon icon="mdi-alert-circle-outline" />{{ budget.error }}
+				</p>
+				<div v-else-if="budget.data && !budget.data.length" class="sa-empty">
+					<v-icon icon="mdi-target" />
+					<p style="margin: 0">
+						No budgets for {{ budgetMonth }}. Add them in Accounting → Registers → Budgets.
+					</p>
+				</div>
+				<div v-else-if="budget.data" class="sa-table-wrap">
+					<table class="sa-table">
+						<thead>
+							<tr>
+								<th>Account</th>
+								<th class="sa-num">Budget</th>
+								<th class="sa-num">Actual</th>
+								<th class="sa-num">Variance</th>
+								<th class="sa-num">% used</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="r in budget.data" :key="r.account">
+								<td>{{ r.account }}</td>
+								<td class="sa-num">{{ format(r.budget) }}</td>
+								<td class="sa-num">{{ format(r.actual) }}</td>
+								<td class="sa-num">
+									<strong :class="{ 'sa-owing': r.over }">{{ format(r.variance) }}</strong>
+								</td>
+								<td class="sa-num">{{ r.percentUsed }}%</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
 			</section>
 		</template>
 

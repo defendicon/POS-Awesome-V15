@@ -2,6 +2,20 @@ import { erpLink } from "./erpLink.mjs";
 import { summary, bill, drawer, postDrawer } from "./billing.mjs";
 import { inventory, columns, applyRows } from "./records.mjs";
 import { seedSampleData } from "./sampleData.mjs";
+import { backupDue, backupSchedules, backupStatus } from "./backup.mjs";
+import {
+	canSaveKindLicensed,
+	canUseModule,
+	licenseState,
+	verifyToken,
+} from "./license.mjs";
+import {
+	canAccessModule,
+	canReadBook,
+	canSaveKind,
+	effectivePermissions,
+	normalizePermissions,
+} from "./permissions.mjs";
 // Host-independent local identity and settings. The host owns storage and PIN derivation.
 function requireLocal(condition, message) {
 	if (!condition) throw Error("Standalone: " + message);
@@ -47,7 +61,10 @@ function optNumber(input, field, fallback, max) {
 	);
 	return Math.round(value * 100) / 100;
 }
-function settings(input) {
+// `preserve` carries host-owned fields (backup folder chosen through the
+// native picker, last-backup status) that a settings form must not forge;
+// when absent (setup, portable restore) the stored values are validated.
+function settings(input, preserve) {
 	const currency = label(input?.currency, "currency").toUpperCase();
 	requireLocal(
 		/^[A-Z]{3}$/.test(currency),
@@ -118,11 +135,104 @@ function settings(input) {
 		["small", "normal", "large"].includes(receiptFontSize),
 		"Check receipt font size.",
 	);
+	const backupSchedule = optText(
+		input.backupSchedule,
+		"backup schedule",
+		12,
+		"off",
+	);
+	requireLocal(
+		backupSchedules.includes(backupSchedule),
+		"Check backup schedule.",
+	);
+	const backupKeep =
+		input.backupKeep == null || input.backupKeep === ""
+			? 7
+			: Number(input.backupKeep);
+	requireLocal(
+		Number.isInteger(backupKeep) && backupKeep >= 1 && backupKeep <= 60,
+		"Keep 1 to 60 automatic backups.",
+	);
+	const disabledModules = Array.isArray(input.disabledModules)
+		? [
+				...new Set(
+					input.disabledModules.filter(
+						(id) =>
+							typeof id === "string" &&
+							/^[a-z][a-z-]{0,39}$/.test(id),
+					),
+				),
+			].slice(0, 20)
+		: [];
+	const digitalMode = optText(
+		input.digitalMode,
+		"digital invoicing mode",
+		8,
+		"off",
+	);
+	requireLocal(
+		["off", "FBR", "PRA"].includes(digitalMode),
+		"Check digital invoicing mode.",
+	);
+	const digitalEnvironment = optText(
+		input.digitalEnvironment,
+		"digital invoicing environment",
+		12,
+		"sandbox",
+	);
+	requireLocal(
+		["sandbox", "production"].includes(digitalEnvironment),
+		"Check digital invoicing environment.",
+	);
+	const digitalEndpoint = optText(
+		input.digitalEndpoint,
+		"digital invoicing endpoint",
+		300,
+	);
+	if (digitalEndpoint) {
+		let url = null;
+		try {
+			url = new URL(digitalEndpoint);
+		} catch {
+			url = null;
+		}
+		requireLocal(
+			url &&
+				(url.protocol === "https:" ||
+					(url.protocol === "http:" &&
+						["localhost", "127.0.0.1"].includes(url.hostname))),
+			"Digital invoicing endpoint must be HTTPS (or the local PRA component).",
+		);
+	}
 	const labelSize = optText(input.labelSize, "label size", 12, "50x30");
 	requireLocal(
 		["38x25", "50x30", "A4"].includes(labelSize),
 		"Check label size.",
 	);
+	// Subscription licensing. The server URL is editable in Settings;
+	// the key/token/device/verification fields are written only by the
+	// license op (preserve), so the settings form cannot forge them.
+	// Defaults are the trial state: full access, nothing activated.
+	const licenseServerUrl = optText(
+		input.licenseServerUrl,
+		"license server URL",
+		300,
+	).replace(/\/+$/, "");
+	if (licenseServerUrl) {
+		let url = null;
+		try {
+			url = new URL(licenseServerUrl);
+		} catch {
+			url = null;
+		}
+		requireLocal(
+			url &&
+				(url.protocol === "https:" ||
+					(url.protocol === "http:" &&
+						["localhost", "127.0.0.1"].includes(url.hostname))),
+			"License server URL must be HTTPS (or localhost for testing).",
+		);
+	}
 	return {
 		phone: optText(input.phone, "phone", 40),
 		address: optText(input.address, "address", 200),
@@ -158,6 +268,34 @@ function settings(input) {
 			1000,
 		),
 		cashierCanRefund: input.cashierCanRefund === true,
+		// Monthly sales target for Reports → Budget vs Actual and the
+		// dashboard progress bar; 0 (default) hides both.
+		monthlySalesTarget: optNumber(
+			input.monthlySalesTarget,
+			"monthly sales target",
+			0,
+			1000000000,
+		),
+		// FBR/PRA digital invoicing. The API token lives only in the
+		// encrypted workspace settings: it is never printed on a
+		// receipt, exported in the full book, or sent to ERPNext.
+		digitalMode,
+		digitalPosId: optText(input.digitalPosId, "POS ID", 40),
+		digitalEnvironment,
+		digitalToken: optText(input.digitalToken, "API token", 1000),
+		digitalEndpoint,
+		digitalProvince: optText(input.digitalProvince, "province", 60),
+		digitalSaleType: optText(input.digitalSaleType, "sale type", 120),
+		digitalScenario: optText(input.digitalScenario, "scenario ID", 20),
+		// Inventory core defaults: billing spends stock from this
+		// warehouse and tags sales with this branch unless overridden.
+		defaultWarehouse: optText(
+			input.defaultWarehouse,
+			"default warehouse",
+			40,
+			"Main",
+		),
+		defaultBranch: optText(input.defaultBranch, "default branch", 40),
 		receiptDesign,
 		receiptFontSize,
 		showInvoiceBarcode: input.showInvoiceBarcode === true,
@@ -179,6 +317,52 @@ function settings(input) {
 		cash,
 		bank,
 		allowNegativeStock: input.allowNegativeStock === true,
+		disabledModules,
+		backupSchedule,
+		backupKeep,
+		backupFolder: optText(
+			preserve?.backupFolder ?? input.backupFolder,
+			"backup folder",
+			500,
+		),
+		backupLastAt: optText(
+			preserve?.backupLastAt ?? input.backupLastAt,
+			"last backup time",
+			40,
+		),
+		backupLastFile: optText(
+			preserve?.backupLastFile ?? input.backupLastFile,
+			"last backup file",
+			500,
+		),
+		backupLastKind: optText(
+			preserve?.backupLastKind ?? input.backupLastKind,
+			"last backup kind",
+			20,
+		),
+		licenseServerUrl,
+		licenseKey: optText(
+			preserve?.licenseKey ?? input.licenseKey,
+			"activation key",
+			120,
+		),
+		licenseToken: optText(
+			preserve?.licenseToken ?? input.licenseToken,
+			"license token",
+			4000,
+		),
+		licenseDeviceId: optText(
+			preserve?.licenseDeviceId ?? input.licenseDeviceId,
+			"license device",
+			80,
+		),
+		licenseLastVerifiedAt: optText(
+			preserve?.licenseLastVerifiedAt ?? input.licenseLastVerifiedAt,
+			"license last verified",
+			40,
+		),
+		licenseRevoked:
+			(preserve?.licenseRevoked ?? input.licenseRevoked) === true,
 	};
 }
 function checkPin(pin) {
@@ -188,6 +372,14 @@ function checkPin(pin) {
 	);
 }
 const identity = ({ id, name, role, enabled }) => ({ id, name, role, enabled });
+// Signed-in identity carries the resolved permission matrix (nav and
+// button visibility in the renderer; enforcement stays here) plus
+// the stored matrix for the Staff editor (null = follow settings).
+const staffIdentity = (user, settings) => ({
+	...identity(user),
+	permissions: effectivePermissions(user, settings),
+	storedPermissions: normalizePermissions(user.permissions) ?? null,
+});
 
 export function standalone({
 	background,
@@ -197,6 +389,10 @@ export function standalone({
 	readBook,
 	writeBook,
 	backup,
+	chooseBackupFolder,
+	setBackupPassword,
+	hasBackupPassword,
+	scheduledBackup,
 	exportPortable,
 	importPortable,
 	confirmRestore,
@@ -204,6 +400,8 @@ export function standalone({
 	eraseAll,
 	createPin,
 	verifyPin,
+	verifyLicense,
+	licensePublicKey,
 	generate,
 	now = Date.now,
 }) {
@@ -262,9 +460,10 @@ export function standalone({
 								(u) =>
 									u.id === active &&
 									u.enabled &&
-									u.role === "admin",
+									effectivePermissions(u, state.settings)
+										.export,
 							),
-						"Administrator access required.",
+						"Administrator access required, or the export permission.",
 					);
 					requireLocal(
 						exportPortable,
@@ -330,6 +529,9 @@ export function standalone({
 							/^[a-f0-9]{64}$/.test(u.pin?.hash),
 					);
 				}
+				for (const u of company.users)
+					if (u.permissions !== undefined)
+						u.permissions = normalizePermissions(u.permissions);
 				company.settings = settings(company.settings);
 				company.local = true;
 				valid(
@@ -395,11 +597,23 @@ export function standalone({
 			const view = (company, user) => ({
 				local: true,
 				configured: true,
-				account: identity(user),
+				// Effective subscription (trial/full access until a
+				// license is activated); drives nav + banner in the UI.
+				license: licenseState(
+					settings(company.settings),
+					now(),
+					verifyLicense,
+					licensePublicKey,
+				),
+				account: staffIdentity(user, company.settings),
 				// Fill customization defaults for workspaces created before them.
 				settings: settings(company.settings),
 				companyId: company.id,
-				users: user.role === "admin" ? company.users.map(identity) : [],
+				users: effectivePermissions(user, company.settings).manageStaff
+					? company.users.map((u) =>
+							staffIdentity(u, company.settings),
+						)
+					: [],
 			});
 			if (op === "setup") {
 				requireLocal(!row, "This device already has a company.");
@@ -447,7 +661,13 @@ export function standalone({
 				user.failures = user.until = 0;
 				await persist();
 				active = user.id;
-				return view(state, user);
+				return {
+					...view(state, user),
+					// The UI runs a due scheduled backup right after
+					// unlock (op "scheduledBackup") so unlocking itself
+					// is never delayed by a slow synced folder.
+					backupDue: backupDue(settings(state.settings), now()),
+				};
 			}
 			const admin = find(active);
 			// Manager approval: a signed-in cashier can verify the admin
@@ -481,6 +701,77 @@ export function standalone({
 			}
 			if (op === "billing") {
 				requireLocal(admin?.enabled, "Unlock the workspace.");
+				// Module access: sales/refunds/etc. need Billing; quotes
+				// need Quotations (or Billing); the read needs either.
+				const quoteOnly = data.quote || data.quoteStatus;
+				// Phase 4E vertical actions live in Operations.
+				const opsOnly =
+					data.jobComplete ||
+					data.recurringGenerate ||
+					data.onlineImport;
+				requireLocal(
+					opsOnly
+						? canAccessModule(admin, state.settings, "operations")
+						: quoteOnly
+							? canAccessModule(
+									admin,
+									state.settings,
+									"quotations",
+								) ||
+								canAccessModule(
+									admin,
+									state.settings,
+									"billing",
+								)
+							: canAccessModule(
+									admin,
+									state.settings,
+									"billing",
+								) ||
+								(!data.sale &&
+									!data.refund &&
+									!data.customerSave &&
+									!data.giftIssue &&
+									!data.layawayCreate &&
+									!data.layawayCancel &&
+									!data.deliveryCreate &&
+									!data.installmentCreate &&
+									canAccessModule(
+										admin,
+										state.settings,
+										"quotations",
+									)),
+					"Administrator access required, or Billing module access.",
+				);
+				// Subscription entitlements gate like disabledModules:
+				// sales, refunds and till customer saves are core and
+				// never blocked; quotes need Quotations, the Phase 4C/4E
+				// till actions need Operations.
+				const lic = licenseState(
+					settings(state.settings),
+					now(),
+					verifyLicense,
+					licensePublicKey,
+				);
+				if (data.quote || data.quoteStatus)
+					requireLocal(
+						canUseModule(lic, "quotations"),
+						"Quotations is not included in your subscription. See Settings → Subscription.",
+					);
+				if (
+					data.giftIssue ||
+					data.layawayCreate ||
+					data.layawayCancel ||
+					data.deliveryCreate ||
+					data.installmentCreate ||
+					data.jobComplete ||
+					data.recurringGenerate ||
+					data.onlineImport
+				)
+					requireLocal(
+						canUseModule(lic, "operations"),
+						"Operations is not included in your subscription. See Settings → Subscription.",
+					);
 				if (data.sale) delete data.sale.adminApproved;
 				if (data.sale?.adminPin) {
 					await verifyAdmin(data.sale.adminPin);
@@ -494,27 +785,204 @@ export function standalone({
 					!data.sale &&
 					!data.refund &&
 					!data.quote &&
-					!data.quoteStatus
+					!data.quoteStatus &&
+					!data.customerSave &&
+					!data.giftIssue &&
+					!data.layawayCreate &&
+					!data.layawayCancel &&
+					!data.deliveryCreate &&
+					!data.installmentCreate &&
+					!data.jobComplete &&
+					!data.recurringGenerate &&
+					!data.onlineImport
 				)
 					return result;
-				if (data.preview) return { receipt: result.entries.at(-1) };
+				if (data.preview) return { receipt: result.receipt };
 				await writeBook(result, check, book);
 				check();
 				return {
-					receipt: result.entries.at(-1),
+					receipt: result.receipt,
 					quote: result.quote,
+					customer: result.customer,
+					giftCard: result.giftCard,
+					layaway: result.layaway,
+					delivery: result.delivery,
+					plan: result.plan,
+					job: result.job,
+					recurring: result.recurring,
+					onlineImport: result.onlineImport,
 					revision: result.revision,
 				};
 			}
+			if (op === "license") {
+				// The renderer talks to the portal (fetch, like FBR
+				// digital invoicing) and hands the signed token here;
+				// only this op may write license fields, and only after
+				// the host verifies the portal signature.
+				requireLocal(
+					admin?.enabled &&
+						effectivePermissions(admin, state.settings)
+							.changeSettings,
+					"Administrator access required, or the settings permission.",
+				);
+				const config = settings(state.settings);
+				const writeLicense = async (patch) => {
+					state.settings = settings(
+						{ ...config, ...patch },
+						{ ...config, ...patch },
+					);
+					await persist();
+					return view(state, admin);
+				};
+				if (data.action === "deactivate") {
+					// Back to trial/full access (e.g. moving the license
+					// to another PC). Server URL and device id stay.
+					return writeLicense({
+						licenseKey: "",
+						licenseToken: "",
+						licenseLastVerifiedAt: "",
+						licenseRevoked: false,
+					});
+				}
+				if (data.action === "revoked") {
+					requireLocal(
+						config.licenseToken,
+						"No active license to revoke.",
+					);
+					return writeLicense({ licenseRevoked: true });
+				}
+				requireLocal(
+					verifyLicense,
+					licensePublicKey,
+					"Licensing is unavailable on this host.",
+				);
+				const payload = verifyToken(
+					data.token,
+					verifyLicense,
+					licensePublicKey,
+				);
+				requireLocal(
+					payload,
+					"The license server response could not be verified. Check the server URL and try again.",
+				);
+				requireLocal(
+					payload.expiry > now(),
+					"This subscription has expired. Renew it, then activate again.",
+				);
+				if (data.action === "activate") {
+					const key = optText(data.key, "activation key", 120);
+					requireLocal(key, "Enter the activation key.");
+					const deviceId =
+						optText(data.deviceId, "license device", 80) ||
+						config.licenseDeviceId ||
+						generate();
+					return writeLicense({
+						licenseServerUrl: optText(
+							data.serverUrl,
+							"license server URL",
+							300,
+						),
+						licenseKey: key,
+						licenseToken: data.token,
+						licenseDeviceId: deviceId,
+						licenseLastVerifiedAt: new Date(now()).toISOString(),
+						licenseRevoked: false,
+					});
+				}
+				if (data.action === "refresh") {
+					requireLocal(
+						config.licenseToken,
+						"Activate a license first.",
+					);
+					return writeLicense({
+						licenseToken: data.token,
+						licenseLastVerifiedAt: new Date(now()).toISOString(),
+						licenseRevoked: false,
+					});
+				}
+				throw Error("Standalone: Invalid license action.");
+			}
+			if (op === "scheduledBackup") {
+				// Any unlocked user may run a due backup (it fires
+				// after unlock); forcing one is administrator-only.
+				requireLocal(admin?.enabled, "Unlock the workspace.");
+				requireLocal(
+					data.force !== true ||
+						effectivePermissions(admin, state.settings).export,
+					"Administrator access required, or the export permission.",
+				);
+				requireLocal(
+					scheduledBackup,
+					"Scheduled backup unavailable on this host.",
+				);
+				const config = settings(state.settings);
+				requireLocal(
+					config.backupFolder,
+					"Choose a backup folder first (Settings → Backup & data).",
+				);
+				if (data.force !== true && !backupDue(config, now()))
+					return { skipped: true, ...backupStatus(config, now()) };
+				const book = await readBook(state.id);
+				check();
+				const result = await scheduledBackup({
+					dir: config.backupFolder,
+					keep: config.backupKeep,
+					company: state.id,
+					revision: row.revision,
+					bookRevision: book.revision,
+					payload: {
+						version: 1,
+						created: now(),
+						workspace: row,
+						book: { ...book, company: state.id },
+					},
+				});
+				check();
+				state.settings = settings(
+					{
+						...config,
+						backupLastAt: new Date(now()).toISOString(),
+						backupLastFile: result.path,
+						backupLastKind: result.kind,
+					},
+					{
+						...config,
+						backupLastAt: new Date(now()).toISOString(),
+						backupLastFile: result.path,
+						backupLastKind: result.kind,
+					},
+				);
+				await persist();
+				return {
+					...result,
+					...backupStatus(
+						state.settings,
+						now(),
+						result.kind === "portable",
+					),
+				};
+			}
 			requireLocal(
-				admin?.enabled && admin.role === "admin",
-				"Administrator access required.",
+				admin?.enabled,
+				"Administrator access required. Unlock the workspace.",
 			);
+			// Advanced permissions: each op below checks its own flag /
+			// module. Admin resolves to full access; a cashier without
+			// a stored matrix keeps the pre-matrix behaviour (every op
+			// here denied, billing/quotations only).
+			const perms = effectivePermissions(admin, state.settings);
+			const requireAdmin = () =>
+				requireLocal(
+					admin.role === "admin",
+					"Administrator access required.",
+				);
 			if (op === "erpDisable") {
+				requireAdmin();
 				await background.disable();
 				return background.status();
 			}
 			if (op === "erpRetry") {
+				requireAdmin();
 				requireLocal(
 					background?.enabled(),
 					"Enable background sync first.",
@@ -523,6 +991,7 @@ export function standalone({
 				return { queued: true };
 			}
 			if (op === "erpStatus") {
+				requireAdmin();
 				const book = await readBook(state.id);
 				check();
 				return {
@@ -531,12 +1000,20 @@ export function standalone({
 					background: background?.report(),
 				};
 			}
-			if (op === "erpTrial") return await link.trial(state, data, check);
-			if (op === "erpAudit")
+			if (op === "erpTrial") {
+				requireAdmin();
+				return await link.trial(state, data, check);
+			}
+			if (op === "erpAudit") {
+				requireAdmin();
 				return await link.audit(state, await readBook(state.id), check);
-			if (op === "erpInspect")
+			}
+			if (op === "erpInspect") {
+				requireAdmin();
 				return await link.inspect(data, state, check);
+			}
 			if (op === "erpPush") {
+				requireAdmin();
 				const book = await readBook(state.id);
 				check();
 				let revision = row.revision;
@@ -578,6 +1055,10 @@ export function standalone({
 				return synced;
 			}
 			if (op === "eraseStore") {
+				requireLocal(
+					perms.erase,
+					"Administrator access required, or the erase permission.",
+				);
 				requireLocal(eraseAll, "Erase unavailable on this host.");
 				requireLocal(
 					String(data.companyName || "").trim() ===
@@ -592,6 +1073,7 @@ export function standalone({
 				return { erased: true, configured: false, users: [] };
 			}
 			if (op === "sampleData") {
+				requireAdmin();
 				const book = await readBook(state.id);
 				check();
 				const { counts, total, ...next } = seedSampleData(
@@ -605,6 +1087,10 @@ export function standalone({
 				return { counts, total };
 			}
 			if (op === "backup") {
+				requireLocal(
+					perms.export,
+					"Administrator access required, or the export permission.",
+				);
 				requireLocal(backup, "Backup unavailable on this host.");
 				const book = await readBook(state.id);
 				check();
@@ -616,7 +1102,89 @@ export function standalone({
 				check();
 				return result;
 			}
+			if (op === "backupStatus") {
+				requireLocal(
+					perms.changeSettings,
+					"Administrator access required, or the settings permission.",
+				);
+				return backupStatus(
+					settings(state.settings),
+					now(),
+					hasBackupPassword ? await hasBackupPassword() : false,
+				);
+			}
+			if (op === "chooseBackupFolder") {
+				requireLocal(
+					perms.changeSettings,
+					"Administrator access required, or the settings permission.",
+				);
+				requireLocal(
+					chooseBackupFolder,
+					"Folder picker unavailable on this host.",
+				);
+				const folder = await chooseBackupFolder();
+				check();
+				if (!folder) return { cancelled: true };
+				state.settings = settings(
+					{ ...state.settings, backupFolder: folder },
+					{ ...state.settings, backupFolder: folder },
+				);
+				await persist();
+				return {
+					...view(state, admin),
+					backup: backupStatus(
+						state.settings,
+						now(),
+						hasBackupPassword ? await hasBackupPassword() : false,
+					),
+				};
+			}
+			if (op === "setBackupPassword") {
+				requireLocal(
+					perms.changeSettings,
+					"Administrator access required, or the settings permission.",
+				);
+				requireLocal(
+					setBackupPassword,
+					"Backup password unavailable on this host.",
+				);
+				// Empty password clears it; otherwise the same rule as
+				// the portable recovery password. The host stores it
+				// encrypted with the OS key (safeStorage), never in
+				// settings or in a portable backup.
+				const password = data.password ?? "";
+				requireLocal(
+					password === "" ||
+						(typeof password === "string" &&
+							password.trim().length >= 12 &&
+							password.length <= 256),
+					"Use a backup password of 12–256 characters, or leave blank to clear it.",
+				);
+				await setBackupPassword(password || null);
+				check();
+				return backupStatus(
+					settings(state.settings),
+					now(),
+					password !== "",
+				);
+			}
 			if (op === "drawer") {
+				requireLocal(
+					canAccessModule(admin, state.settings, "shift"),
+					"Administrator access required, or Shift module access.",
+				);
+				requireLocal(
+					canUseModule(
+						licenseState(
+							settings(state.settings),
+							now(),
+							verifyLicense,
+							licensePublicKey,
+						),
+						"shift",
+					),
+					"Shift is not included in your subscription. See Settings → Subscription.",
+				);
 				const book = await readBook(state.id);
 				check();
 				if (!data.action) return drawer(book, state.settings);
@@ -626,6 +1194,34 @@ export function standalone({
 				return drawer(next, state.settings);
 			}
 			if (op === "records") {
+				if (data.rows) {
+					requireLocal(
+						canSaveKind(admin, state.settings, data.kind),
+						"Administrator access required to save " +
+							String(data.kind || "records") +
+							".",
+					);
+					// Entitlement gating by kind -> module. Reading the
+					// book stays open (dashboard/overview are core and
+					// data is never held hostage); only writes gate.
+					requireLocal(
+						canSaveKindLicensed(
+							licenseState(
+								settings(state.settings),
+								now(),
+								verifyLicense,
+								licensePublicKey,
+							),
+							data.kind,
+						),
+						String(data.kind || "Records") +
+							" is not included in your subscription. See Settings → Subscription.",
+					);
+				} else
+					requireLocal(
+						canReadBook(admin, state.settings),
+						"Administrator access required to open records.",
+					);
 				const book = await readBook(state.id);
 				check();
 				if (!data.rows) return book;
@@ -639,7 +1235,11 @@ export function standalone({
 				return next;
 			}
 			if (op === "settings") {
-				const config = settings(data.settings);
+				requireLocal(
+					perms.changeSettings,
+					"Administrator access required, or the settings permission.",
+				);
+				const config = settings(data.settings, state.settings);
 				if (readBook && config.cash !== state.settings.cash)
 					requireLocal(
 						!drawer(await readBook(state.id), state.settings)
@@ -659,8 +1259,16 @@ export function standalone({
 				}
 				state.settings = config;
 			} else if (op === "add") {
+				requireLocal(
+					perms.manageStaff,
+					"Administrator access required, or the staff permission.",
+				);
 				state.users.push(await account("cashier"));
 			} else if (op === "enable") {
+				requireLocal(
+					perms.manageStaff,
+					"Administrator access required, or the staff permission.",
+				);
 				const user = find(data.id);
 				requireLocal(
 					user?.role === "cashier" &&
@@ -669,11 +1277,36 @@ export function standalone({
 				);
 				user.enabled = data.enabled;
 			} else if (op === "reset") {
+				requireLocal(
+					perms.manageStaff,
+					"Administrator access required, or the staff permission.",
+				);
 				const user = find(data.id);
 				requireLocal(user, "Select a local user.");
+				// A non-admin staff manager must not take over the admin.
+				requireLocal(
+					user.role !== "admin" || admin.role === "admin",
+					"Administrator access required.",
+				);
 				checkPin(data.pin);
 				user.pin = await createPin(data.pin);
 				user.failures = user.until = 0;
+			} else if (op === "permissions") {
+				requireLocal(
+					perms.manageStaff,
+					"Administrator access required, or the staff permission.",
+				);
+				const user = find(data.id);
+				requireLocal(
+					user?.role === "cashier",
+					"Select a cashier. The administrator always has full access.",
+				);
+				// A non-admin staff manager cannot widen their own matrix.
+				requireLocal(
+					admin.role === "admin" || user.id !== admin.id,
+					"Ask the administrator to change your own permissions.",
+				);
+				user.permissions = normalizePermissions(data.permissions);
 			} else throw Error("Standalone: Invalid request.");
 			await persist();
 			return view(state, admin);

@@ -1,17 +1,34 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import LocalDashboard from "./LocalDashboard.vue";
-import { expandDisabled, moduleForPage, optionalModules, visibleModules } from "./modules";
+import DigitalQueue from "./DigitalQueue.vue";
+import { expandDisabled, moduleForPage, optionalModules, standaloneModules, visibleModules } from "./modules";
 import { plainPayload, type AppInfo, type TerminalHost } from "./terminalHost";
 import { receiptText } from "../offline/terminal/billing.mjs";
+import { exportSheets, xlsxBytes } from "../offline/terminal/exportBook.mjs";
+import { accessibleModules, permissionModules } from "../offline/terminal/permissions.mjs";
 
 const props = defineProps<{ host: TerminalHost }>();
 const emit = defineEmits<{ erp: [] }>();
+interface Permissions {
+	modules: string[];
+	maxDiscountPercent: number | null;
+	refund: boolean | null;
+	editPrices: boolean | null;
+	viewReports: boolean | null;
+	viewAccounting: boolean | null;
+	changeSettings: boolean | null;
+	erase: boolean | null;
+	export: boolean | null;
+	manageStaff: boolean | null;
+}
 interface Staff {
 	id: string;
 	name: string;
 	enabled: boolean;
 	role: "admin" | "cashier";
+	permissions?: Permissions;
+	storedPermissions?: Permissions | null;
 }
 const blankConfig = () => ({
 	company: "",
@@ -47,18 +64,54 @@ const blankConfig = () => ({
 	loyaltyPointsPer100: 1,
 	loyaltyPointValue: 1,
 	cashierCanRefund: false,
+	monthlySalesTarget: 0,
+	defaultWarehouse: "Main",
+	defaultBranch: "",
 	receiptDesign: "classic",
 	receiptFontSize: "normal",
 	showInvoiceBarcode: false,
 	receiptLogoText: "",
 	disabledModules: [] as string[],
+	backupSchedule: "off",
+	backupKeep: 7,
+	backupFolder: "",
+	backupLastAt: "",
+	backupLastFile: "",
+	backupLastKind: "",
+	digitalMode: "off",
+	digitalPosId: "",
+	digitalEnvironment: "sandbox",
+	digitalToken: "",
+	digitalEndpoint: "",
+	digitalProvince: "",
+	digitalSaleType: "",
+	digitalScenario: "",
+	licenseServerUrl: "",
+	licenseKey: "",
+	licenseToken: "",
+	licenseDeviceId: "",
+	licenseLastVerifiedAt: "",
+	licenseRevoked: false,
 });
 const config = ref(blankConfig());
+interface License {
+	status: "trial" | "active" | "degraded" | "expired" | "revoked" | "invalid";
+	plan: string;
+	customer: string;
+	expiry: string;
+	modules: string[];
+	entitledModules: string[];
+	lastVerifiedAt: string;
+	graceEndsAt: string;
+	graceDaysLeft: number | null;
+	daysToExpiry: number | null;
+}
 type View = {
 	configured: boolean;
 	account?: Staff;
 	users: Staff[];
 	settings?: typeof config.value;
+	license?: License;
 };
 const state = ref<View>();
 const selected = ref(""),
@@ -70,6 +123,7 @@ const busy = ref(false),
 	notice = ref("");
 const page = ref("overview");
 const pendingQuote = ref<Record<string, unknown>>();
+const pendingLayaway = ref<Record<string, unknown>>();
 const settingsTab = ref("Store profile");
 const settingsTabs = [
 	"Store profile",
@@ -79,12 +133,34 @@ const settingsTabs = [
 	"Payments",
 	"Appearance",
 	"Modules",
+	"Subscription",
 	"Loyalty/Promotions",
+	"Digital invoicing",
 	"Backup & data",
 ];
-const navModules = computed(() =>
-	visibleModules(account.value?.role || "cashier", state.value?.settings?.disabledModules || []),
+const perms = computed<Permissions | undefined>(() => account.value?.permissions);
+const allowedModules = computed(() =>
+	account.value ? accessibleModules(account.value, state.value?.settings || {}) : undefined,
 );
+// Subscription entitlements gate like the Modules toggles: optional
+// modules outside the plan hide and their pages block. Overview,
+// Billing and Settings are core and always stay. No license in the
+// view (older host) means trial/full access.
+const notEntitled = computed(() => {
+	const entitled = state.value?.license?.modules;
+	if (!entitled) return [];
+	return optionalModules.filter((m) => !entitled.includes(m.id)).map((m) => m.id);
+});
+const navModules = computed(() =>
+	visibleModules(
+		account.value?.role || "cashier",
+		[...(state.value?.settings?.disabledModules || []), ...notEntitled.value],
+		allowedModules.value,
+	),
+);
+const canOverview = computed(() => !!allowedModules.value?.includes("overview"));
+const canSettings = computed(() => !!perms.value?.changeSettings);
+const canStaff = computed(() => !!perms.value?.manageStaff);
 const pageModule = computed(() => moduleForPage(page.value));
 const password = ref(""),
 	confirmation = ref("");
@@ -158,17 +234,139 @@ async function openDataFolder() {
 		error.value = "Could not open the data folder.";
 	}
 }
+interface BackupStatus {
+	schedule: string;
+	keep: number;
+	folder: string;
+	lastAt: string;
+	lastFile: string;
+	lastKind: string;
+	passwordSet: boolean;
+	due: boolean;
+}
+const backupStatus = ref<BackupStatus>();
+const backupPasswordInput = ref("");
+async function loadBackupStatus() {
+	try {
+		const result = await props.host.standalone!({ op: "backupStatus" });
+		if (result.value) backupStatus.value = result.value as BackupStatus;
+	} catch {
+		backupStatus.value = undefined;
+	}
+}
+async function backupAction(op: string, fields: Record<string, unknown> = {}) {
+	if (busy.value) return;
+	busy.value = true;
+	error.value = notice.value = "";
+	try {
+		const result = await props.host.standalone!(plainPayload({ op, ...fields }));
+		if (result.error || !result.value) throw Error(result.error || "No local response.");
+		const value = result.value as Record<string, any>;
+		if (value.cancelled) {
+			notice.value = "Cancelled.";
+			return;
+		}
+		if (value.settings) {
+			state.value = value as View;
+			config.value = { ...blankConfig(), ...state.value.settings };
+		}
+		if (value.backup) backupStatus.value = value.backup as BackupStatus;
+		else if (value.schedule !== undefined) backupStatus.value = value as BackupStatus;
+		if (op === "scheduledBackup" && value.path)
+			notice.value =
+				"Automatic backup saved (" +
+				(value.kind === "portable"
+					? "portable, restorable on another PC"
+					: "encrypted copy for this PC") +
+				") · " +
+				value.path +
+				(value.removed ? " · removed " + value.removed + " old backup(s)" : "");
+		else if (op === "chooseBackupFolder") notice.value = "Backup folder saved.";
+		else if (op === "setBackupPassword")
+			notice.value = backupStatus.value?.passwordSet
+				? "Backup password saved on this PC. Keep it somewhere safe — scheduled backups need it to restore."
+				: "Backup password cleared. Scheduled backups will be encrypted copies for this PC only.";
+	} catch (e) {
+		error.value = e instanceof Error ? e.message : "Backup action failed.";
+	} finally {
+		busy.value = false;
+		backupPasswordInput.value = "";
+	}
+}
+// Fire-and-forget after unlock: never blocks signing in.
+async function runDueBackup() {
+	try {
+		const result = await props.host.standalone!({ op: "scheduledBackup" });
+		const value = result.value as Record<string, any> | undefined;
+		if (value?.path) notice.value = "Automatic backup saved · " + value.path;
+		else if (result.error) error.value = "Automatic backup failed: " + result.error;
+	} catch {
+		// Status stays visible in Settings → Backup & data.
+	}
+}
+async function exportFullBook() {
+	if (busy.value) return;
+	if (!perms.value?.export) {
+		error.value = "Export permission required. Ask the administrator.";
+		return;
+	}
+	busy.value = true;
+	error.value = notice.value = "";
+	try {
+		const result = await props.host.standalone!({ op: "records" });
+		if (result.error || !result.value) throw Error(result.error || "Unable to open records");
+		const entries = (result.value as { entries: Record<string, unknown>[] }).entries;
+		const settings = state.value?.settings || config.value;
+		const generated = new Intl.DateTimeFormat("sv-SE", {
+			timeZone: settings.timezone,
+		}).format(new Date());
+		const sheets = exportSheets(entries, settings, generated);
+		const blob = new Blob([xlsxBytes(sheets) as BlobPart], {
+			type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		});
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download =
+			(String(settings.company || "pos").replace(/[^A-Za-z0-9]+/g, "-") || "pos") +
+			"-full-book-" +
+			generated +
+			".xlsx";
+		link.click();
+		URL.revokeObjectURL(url);
+		notice.value =
+			"Full book exported: " +
+			sheets.length +
+			" sheets, " +
+			entries.length +
+			" records. Give the .xlsx file to your accountant.";
+	} catch (e) {
+		error.value = e instanceof Error ? e.message : "Export failed.";
+	} finally {
+		busy.value = false;
+	}
+}
 function convertQuote(quoteRow: Record<string, unknown>) {
 	pendingQuote.value = quoteRow;
 	navigate("billing");
 }
+function completeLayaway(layawayRow: Record<string, unknown>) {
+	pendingLayaway.value = layawayRow;
+	navigate("billing");
+}
 function navigate(next: string) {
 	const target = moduleForPage(next);
-	const disabled = expandDisabled(state.value?.settings?.disabledModules || []);
+	const disabled = expandDisabled([
+		...(state.value?.settings?.disabledModules || []),
+		...notEntitled.value,
+	]);
 	if (target?.optional && disabled.includes(target.id)) next = "overview";
 	page.value = next;
-	if (next === "overview" && account.value?.role === "admin") void loadDashboard();
-	if (next === "settings") void loadAppInfo();
+	if (next === "overview" && canOverview.value) void loadDashboard();
+	if (next === "settings") {
+		void loadAppInfo();
+		if (canSettings.value) void loadBackupStatus();
+	}
 	if (state.value?.settings) config.value = { ...blankConfig(), ...state.value.settings };
 	password.value = confirmation.value = "";
 	reset.value = undefined;
@@ -210,8 +408,11 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 		}
 		state.value = result.value as View;
 		selected.value = state.value.users[0]?.id || "";
-		navigate(["add", "enable", "reset"].includes(op) ? "staff" : "overview");
-		if (["settings", "add", "enable", "reset"].includes(op)) notice.value = "Saved on this device.";
+		if (op === "unlock" && (result.value as { backupDue?: boolean }).backupDue) void runDueBackup();
+		navigate(["add", "enable", "reset", "permissions"].includes(op) ? "staff" : "overview");
+		if (op === "unlock") void refreshLicenseQuietly();
+		if (["settings", "add", "enable", "reset", "permissions"].includes(op))
+			notice.value = "Saved on this device.";
 	} catch (e) {
 		error.value = e instanceof Error ? e.message : "Could not open local storage.";
 	} finally {
@@ -224,7 +425,7 @@ const hasItems = computed(() => (dashboardEntries.value || []).some((r: any) => 
 async function addSampleData() {
 	if (
 		!window.confirm(
-			"Add sample data? This adds a demo general store: 24 items, 8 customers, 5 suppliers, purchases, two weeks of sales (including udhaar), expenses, payments, cheques, quotes and orders. Everything is marked DEMO- and your existing records are kept untouched.",
+			"Add sample data? This adds a demo general store: 24 items, 8 customers, 5 suppliers, purchases, two weeks of sales (including udhaar), expenses, payments, cheques, quotes, orders, employees, a gift card, delivery, repair job and rental. Everything is marked DEMO- and your existing records are kept untouched.",
 		)
 	)
 		return;
@@ -254,6 +455,220 @@ async function addSampleData() {
 		error.value = e instanceof Error ? e.message : "Sample data failed.";
 	} finally {
 		busy.value = false;
+	}
+}
+
+// Staff permission matrix editor (Staff → Permissions per cashier).
+const permUser = ref<Staff>();
+const permForm = ref<Permissions>();
+const moduleLabel = (id: string) => standaloneModules.find((m) => m.id === id)?.label || id;
+const permissionFlagLabels: [keyof Permissions, string][] = [
+	["editPrices", "Can edit prices"],
+	["viewReports", "Can view reports"],
+	["viewAccounting", "Can view accounting"],
+	["changeSettings", "Can change settings"],
+	["erase", "Can erase store"],
+	["export", "Can export / back up"],
+	["manageStaff", "Can manage staff"],
+];
+function openPermissions(user: Staff) {
+	permUser.value = user;
+	const stored = user.storedPermissions;
+	const effective = user.permissions;
+	permForm.value = {
+		modules: [...(stored?.modules || effective?.modules || ["billing", "quotations"])],
+		maxDiscountPercent: stored ? stored.maxDiscountPercent : null,
+		refund: stored ? stored.refund : null,
+		editPrices: stored?.editPrices ?? effective?.editPrices ?? false,
+		viewReports: stored?.viewReports ?? effective?.viewReports ?? false,
+		viewAccounting: stored?.viewAccounting ?? effective?.viewAccounting ?? false,
+		changeSettings: stored?.changeSettings ?? effective?.changeSettings ?? false,
+		erase: stored?.erase ?? effective?.erase ?? false,
+		export: stored?.export ?? effective?.export ?? false,
+		manageStaff: stored?.manageStaff ?? effective?.manageStaff ?? false,
+	};
+}
+function togglePermModule(id: string, checked: boolean) {
+	if (!permForm.value) return;
+	permForm.value.modules = checked
+		? [...new Set([...permForm.value.modules, id])]
+		: permForm.value.modules.filter((m) => m !== id);
+}
+async function savePermissions() {
+	if (!permUser.value || !permForm.value) return;
+	const max = permForm.value.maxDiscountPercent as unknown;
+	await send("permissions", {
+		id: permUser.value.id,
+		permissions: {
+			...permForm.value,
+			maxDiscountPercent: max === "" || max == null ? null : Number(max),
+		},
+	});
+	const fresh = state.value?.users.find((u) => u.id === permUser.value?.id);
+	if (fresh) openPermissions(fresh);
+}
+
+// Subscription licensing. The renderer talks to the portal with
+// fetch (like FBR digital invoicing); the host verifies the signed
+// token before storing it. Trial = full access until activation.
+const license = computed<License | undefined>(() => state.value?.license);
+const activationKey = ref("");
+const licenseDate = (iso: string) =>
+	iso ? new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date(iso)) : "—";
+const licenseBanner = computed(() => {
+	const lic = license.value;
+	if (!lic || !account.value) return "";
+	if (lic.status === "trial")
+		return "Trial — all modules are on. Activate a subscription in Settings → Subscription when you are ready.";
+	if (lic.status === "revoked")
+		return "This subscription was revoked by the license server. Billing still works; other modules are paused. See Settings → Subscription.";
+	if (lic.status === "expired")
+		return (
+			"Your " +
+			lic.plan +
+			" subscription expired on " +
+			licenseDate(lic.expiry) +
+			". Billing still works; other modules are paused until you renew. See Settings → Subscription."
+		);
+	if (lic.status === "invalid")
+		return "The stored license could not be verified. Billing still works; other modules are paused. Refresh it in Settings → Subscription.";
+	if (lic.status === "degraded")
+		return "License not verified for over 14 days, so modules outside Billing are paused. Connect to the internet and refresh in Settings → Subscription — billing and your data are unaffected.";
+	if (lic.daysToExpiry !== null && lic.daysToExpiry <= 14)
+		return (
+			"Your " +
+			lic.plan +
+			" subscription expires in " +
+			lic.daysToExpiry +
+			" day(s) on " +
+			licenseDate(lic.expiry) +
+			"."
+		);
+	if (lic.graceDaysLeft !== null && lic.graceDaysLeft <= 7)
+		return (
+			"Offline grace: " +
+			lic.graceDaysLeft +
+			" day(s) left before modules outside Billing pause. Connect to the internet to refresh the license."
+		);
+	return "";
+});
+async function licenseOp(fields: Record<string, unknown>) {
+	const result = await props.host.standalone!(plainPayload({ op: "license", ...fields }));
+	if (result.error || !result.value) throw Error(result.error || "No local response.");
+	state.value = result.value as View;
+	if (state.value.settings) config.value = { ...blankConfig(), ...state.value.settings };
+	// If the current page just lost its entitlement, fall back safely.
+	navigate(page.value === "settings" ? "settings" : page.value);
+}
+async function portalPost(path: string, body: Record<string, unknown>) {
+	const server = (config.value.licenseServerUrl || "").trim().replace(/\/+$/, "");
+	if (!server) throw Error("Enter the license server URL first (from your subscription provider).");
+	let response: Response;
+	try {
+		response = await fetch(server + path, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	} catch {
+		throw Error(
+			"Could not reach the license server. Check the URL and your internet connection — billing keeps working offline.",
+		);
+	}
+	const data = (await response.json().catch(() => ({}))) as Record<string, any>;
+	if (!response.ok && !data.status)
+		throw Error(data.error || "License server error (" + response.status + ").");
+	return data;
+}
+async function licenseAction(action: "activate" | "refresh" | "deactivate") {
+	if (busy.value) return;
+	if (
+		action === "deactivate" &&
+		!window.confirm(
+			"Deactivate this subscription on this PC? The store returns to trial (all modules on) and the key can be activated on another PC.",
+		)
+	)
+		return;
+	busy.value = true;
+	error.value = notice.value = "";
+	try {
+		if (action === "deactivate") {
+			await licenseOp({ action });
+			activationKey.value = "";
+			notice.value = "Subscription deactivated on this PC. Trial mode: all modules are on.";
+			return;
+		}
+		const deviceId =
+			config.value.licenseDeviceId ||
+			(globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : "device-" + Date.now());
+		if (action === "activate") {
+			const key = activationKey.value.trim();
+			if (!key) throw Error("Enter the activation key from your subscription provider.");
+			const data = await portalPost("/api/activate", { key, deviceId });
+			if (data.status === "revoked")
+				throw Error("This activation key has been revoked. Contact your subscription provider.");
+			if (data.status === "expired")
+				throw Error("This subscription has expired. Renew it, then activate again.");
+			if (!data.token) throw Error(data.error || "The license server did not return a license.");
+			await licenseOp({
+				action,
+				key,
+				deviceId,
+				serverUrl: config.value.licenseServerUrl.trim(),
+				token: data.token,
+			});
+			activationKey.value = "";
+			notice.value =
+				"Subscription activated: " +
+				(license.value?.plan || "") +
+				" until " +
+				licenseDate(license.value?.expiry || "") +
+				".";
+			return;
+		}
+		// Refresh: fresh signed token, or revoked/expired from the portal.
+		const data = await portalPost("/api/verify", {
+			key: config.value.licenseKey,
+			deviceId,
+		});
+		if (data.status === "revoked") {
+			await licenseOp({ action: "revoked" });
+			throw Error(
+				"This subscription was revoked by the license server. Billing still works; other modules are paused.",
+			);
+		}
+		if (data.status === "expired")
+			throw Error("This subscription has expired. Renew it, then refresh again.");
+		if (!data.token) throw Error(data.error || "The license server did not return a license.");
+		await licenseOp({ action, token: data.token });
+		notice.value =
+			"License refreshed. " +
+			(license.value?.plan || "") +
+			" until " +
+			licenseDate(license.value?.expiry || "") +
+			".";
+	} catch (e) {
+		error.value = e instanceof Error ? e.message : "License action failed.";
+	} finally {
+		busy.value = false;
+	}
+}
+// Fire-and-forget after unlock when verification is a day old; a
+// failed refresh is silent because the 14-day offline grace covers it.
+async function refreshLicenseQuietly() {
+	const lic = license.value;
+	if (!lic || lic.status === "trial" || !config.value.licenseKey) return;
+	const last = Date.parse(lic.lastVerifiedAt || "");
+	if (Number.isFinite(last) && Date.now() - last < 86400000) return;
+	try {
+		const data = await portalPost("/api/verify", {
+			key: config.value.licenseKey,
+			deviceId: config.value.licenseDeviceId,
+		});
+		if (data.status === "revoked") await licenseOp({ action: "revoked" });
+		else if (data.token) await licenseOp({ action: "refresh", token: data.token });
+	} catch {
+		// Offline: grace countdown in the banner covers it.
 	}
 }
 
@@ -317,7 +732,7 @@ async function openPalette() {
 	paletteOpen.value = true;
 	paletteQuery.value = "";
 	paletteIndex.value = 0;
-	if (admin.value) await loadDashboard();
+	if (canOverview.value) await loadDashboard();
 }
 function paletteKey(event: KeyboardEvent) {
 	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -408,9 +823,23 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 				<p v-if="notice" class="sa-notice" role="status">
 					<v-icon icon="mdi-check-circle-outline" />{{ notice }}
 				</p>
+				<p v-if="licenseBanner" class="sa-notice" role="status">
+					<v-icon icon="mdi-card-account-details-outline" />{{ licenseBanner }}
+					<button
+						v-if="canSettings && page !== 'settings'"
+						type="button"
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="
+							settingsTab = 'Subscription';
+							navigate('settings');
+						"
+					>
+						Subscription
+					</button>
+				</p>
 
 				<fieldset :disabled="busy">
-					<details v-if="admin && page === 'overview'" class="sa-details">
+					<details v-if="perms?.export && page === 'overview'" class="sa-details">
 						<summary><v-icon icon="mdi-shield-key-outline" />Create portable backup</summary>
 						<div class="sa-details-body">
 							<p class="sa-help">
@@ -447,7 +876,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 					</details>
 
 					<form
-						v-if="admin && page === 'settings'"
+						v-if="canSettings && page === 'settings'"
 						class="sa-settings-layout"
 						@submit.prevent="send('settings', { settings: { ...config }, name, pin })"
 						style="margin-top: 20px"
@@ -644,6 +1073,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								</div>
 								<div v-if="settingsTab === 'Billing rules'" class="sa-grid">
 									<label class="sa-field"
+										>Monthly sales target<input
+											v-model.number="config.monthlySalesTarget"
+											type="number"
+											min="0"
+											step="1"
+											placeholder="0 = off"
+									/></label>
+									<label class="sa-field"
 										>Max cashier discount %<input
 											v-model.number="config.maxCashierDiscountPercent"
 											type="number"
@@ -655,6 +1092,25 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								<p class="sa-help">
 									Default tax applies to every new sale automatically. Cashiers cannot
 									discount beyond the limit; administrators are unlimited.
+								</p>
+								<div v-if="settingsTab === 'Billing rules'" class="sa-grid">
+									<label class="sa-field"
+										>Default warehouse<input
+											v-model.trim="config.defaultWarehouse"
+											maxlength="40"
+											placeholder="Main"
+									/></label>
+									<label class="sa-field"
+										>Default branch<input
+											v-model.trim="config.defaultBranch"
+											maxlength="40"
+											placeholder="Branch code (optional)"
+									/></label>
+								</div>
+								<p v-if="settingsTab === 'Billing rules'" class="sa-help">
+									Billing spends stock from the default warehouse and tags sales with the
+									default branch. Add warehouses and branches under Inventory; the warehouse
+									or branch can be switched per sale when more than one exists.
 								</p>
 								<div v-if="settingsTab === 'Billing rules'" class="sa-grid">
 									<label class="sa-check sa-check--plain">
@@ -838,6 +1294,233 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								</div>
 							</section>
 
+							<section v-if="settingsTab === 'Subscription'" class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-card-account-details-outline" />Subscription
+								</h2>
+								<p class="sa-help">
+									Until a subscription is activated this store runs in trial mode with every
+									module on. Activating applies your plan's modules; Overview, Billing and
+									Settings always stay on, billing is never blocked, and your data is never
+									locked. The license verifies online and then works offline for 14 days at
+									a time.
+								</p>
+								<div class="sa-grid">
+									<div class="sa-field">
+										Status
+										<strong>
+											{{
+												license?.status === "trial"
+													? "Trial — all modules on"
+													: license?.status === "active"
+														? "Active"
+														: license?.status === "degraded"
+															? "Offline grace ended — core modules only"
+															: license?.status === "expired"
+																? "Expired — core modules only"
+																: license?.status === "revoked"
+																	? "Revoked — core modules only"
+																	: "Could not be verified — core modules only"
+											}}
+										</strong>
+									</div>
+									<div class="sa-field">
+										Plan<strong>{{ license?.plan || "—" }}</strong>
+									</div>
+									<div v-if="license?.customer" class="sa-field">
+										Customer<strong>{{ license.customer }}</strong>
+									</div>
+									<div class="sa-field">
+										Expiry
+										<strong>
+											{{
+												license?.status === "trial"
+													? "No expiry (trial)"
+													: licenseDate(license?.expiry || "")
+											}}
+											<template
+												v-if="
+													license?.daysToExpiry !== null &&
+													license?.status === 'active'
+												"
+											>
+												({{ license.daysToExpiry }} day(s) left)
+											</template>
+										</strong>
+									</div>
+									<div class="sa-field">
+										Last verified
+										<strong>{{
+											license?.lastVerifiedAt
+												? licenseDate(license.lastVerifiedAt)
+												: "Never"
+										}}</strong>
+									</div>
+									<div v-if="license && license.status !== 'trial'" class="sa-field">
+										Offline grace
+										<strong>
+											<template v-if="license.status === 'active'">
+												{{ license.graceDaysLeft }} day(s) left (until
+												{{ licenseDate(license.graceEndsAt) }})
+											</template>
+											<template v-else>Ended — connect and refresh</template>
+										</strong>
+									</div>
+								</div>
+								<div class="sa-field">
+									Modules in this plan
+									<div class="sa-grid">
+										<span
+											v-for="mod in standaloneModules"
+											:key="mod.id"
+											class="sa-check sa-check--plain"
+										>
+											<v-icon
+												:icon="
+													license?.modules.includes(mod.id)
+														? 'mdi-check-circle-outline'
+														: 'mdi-lock-outline'
+												"
+											/>
+											{{ mod.label }}
+											<small v-if="!mod.optional">(always on)</small>
+										</span>
+									</div>
+								</div>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>License server URL<input
+											v-model.trim="config.licenseServerUrl"
+											type="url"
+											maxlength="300"
+											placeholder="https://license.example.com"
+											autocomplete="off"
+									/></label>
+									<label class="sa-field"
+										>Activation key<input
+											v-model.trim="activationKey"
+											maxlength="120"
+											:placeholder="
+												config.licenseKey
+													? 'Activated key on file — enter a new key to change plan'
+													: 'XXXX-XXXX-XXXX-XXXX'
+											"
+											autocomplete="off"
+									/></label>
+								</div>
+								<p class="sa-help">
+									Save settings keeps the server URL. Activate, Refresh and Deactivate apply
+									immediately and need an internet connection (except Deactivate).
+								</p>
+								<div class="sa-btn-row">
+									<button
+										type="button"
+										class="sa-btn"
+										:disabled="busy"
+										@click="licenseAction('activate')"
+									>
+										<v-icon icon="mdi-key-outline" />Activate
+									</button>
+									<button
+										v-if="config.licenseKey"
+										type="button"
+										class="sa-btn sa-btn--ghost"
+										:disabled="busy"
+										@click="licenseAction('refresh')"
+									>
+										<v-icon icon="mdi-refresh" />Refresh license
+									</button>
+									<button
+										v-if="config.licenseKey"
+										type="button"
+										class="sa-btn sa-btn--ghost"
+										:disabled="busy"
+										@click="licenseAction('deactivate')"
+									>
+										<v-icon icon="mdi-key-remove-outline" />Deactivate
+									</button>
+								</div>
+							</section>
+
+							<section v-if="settingsTab === 'Digital invoicing'" class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-file-certificate-outline" />Digital invoicing (FBR /
+									PRA)
+								</h2>
+								<p class="sa-help">
+									Pakistan tax compliance for registered retailers. Sales are never blocked:
+									every sale queues locally with a QR code on the receipt, and you submit
+									the queue when online. Registration, the POS ID and the API token come
+									from FBR IRIS (digital invoicing) or the PRA portal after sandbox testing
+									— this app cannot register the store for you. The token is stored only in
+									the encrypted workspace settings and is never printed or exported.
+								</p>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Mode<select v-model="config.digitalMode">
+											<option value="off">Off</option>
+											<option value="FBR">FBR Digital Invoicing</option>
+											<option value="PRA">PRA POS</option>
+										</select></label
+									>
+									<label class="sa-field"
+										>Environment<select v-model="config.digitalEnvironment">
+											<option value="sandbox">Sandbox</option>
+											<option value="production">Production</option>
+										</select></label
+									>
+									<label class="sa-field"
+										>POS ID<input
+											v-model.trim="config.digitalPosId"
+											maxlength="40"
+											placeholder="Registered POS ID"
+									/></label>
+									<label class="sa-field"
+										>API token<input
+											v-model.trim="config.digitalToken"
+											type="password"
+											autocomplete="off"
+											maxlength="1000"
+											placeholder="Bearer token from IRIS / PRA"
+									/></label>
+									<label class="sa-field"
+										>Endpoint (optional override)<input
+											v-model.trim="config.digitalEndpoint"
+											maxlength="300"
+											placeholder="Blank = authority default"
+									/></label>
+									<label class="sa-field"
+										>Province<input
+											v-model.trim="config.digitalProvince"
+											maxlength="60"
+											placeholder="e.g. PUNJAB"
+									/></label>
+									<label class="sa-field"
+										>Sale type (FBR)<input
+											v-model.trim="config.digitalSaleType"
+											maxlength="120"
+											placeholder="Goods at standard rate (default)"
+									/></label>
+									<label class="sa-field"
+										>Sandbox scenario (FBR)<input
+											v-model.trim="config.digitalScenario"
+											maxlength="20"
+											placeholder="SN001"
+									/></label>
+								</div>
+								<p class="sa-help">
+									Seller NTN/CNIC and address come from Store profile. Item HS codes are set
+									per item in Inventory → Items (hsCode); unmapped items send a placeholder
+									and the authority will reject them until mapped. Save settings, then
+									submit the queue below.
+								</p>
+								<DigitalQueue
+									v-if="state?.settings"
+									:host="host"
+									:settings="state.settings"
+								/>
+							</section>
+
 							<section v-if="settingsTab === 'Backup & data'" class="sa-card sa-form">
 								<h2 class="sa-section-title">
 									<v-icon icon="mdi-backup-restore" />Backup &amp; data
@@ -886,10 +1569,131 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								</div>
 								<p class="sa-help">
 									Load demo data adds a sample general store (items, customers, suppliers,
-									purchases, sales history, expenses, khata, cheques) marked DEMO- for
+									purchases, sales history, expenses, khata, cheques, employees, gift card, delivery, job, rental) marked DEMO- for
 									testing. Your own records are not changed.
 								</p>
-								<div class="sa-danger-zone">
+								<div v-if="perms?.export" class="sa-app-info">
+									<p class="sa-app-info-title">
+										<v-icon icon="mdi-file-export-outline" />Export full book
+									</p>
+									<p class="sa-help">
+										One Excel workbook for your accountant: sales, journal, trial balance,
+										profit &amp; loss, balance sheet, party balances, stock, tax and every
+										register, exactly as recorded.
+									</p>
+									<div class="sa-btn-row">
+										<button
+											type="button"
+											class="sa-btn"
+											:disabled="busy"
+											@click="exportFullBook"
+										>
+											<v-icon icon="mdi-microsoft-excel" />Export full book (.xlsx)
+										</button>
+									</div>
+								</div>
+								<div class="sa-app-info">
+									<p class="sa-app-info-title">
+										<v-icon icon="mdi-cloud-upload-outline" />Automatic backup &amp; cloud
+										copy
+									</p>
+									<p class="sa-help">
+										Choose a folder inside OneDrive or Google Drive and scheduled backups
+										become cloud copies automatically. A backup runs after unlock when one
+										is due. With a backup password set, each backup is a portable file you
+										can restore on another PC; without one it is an encrypted copy
+										readable only on this PC. Old automatic backups in that folder are
+										deleted beyond the keep count.
+									</p>
+									<div class="sa-grid">
+										<label class="sa-field"
+											>Schedule<select v-model="config.backupSchedule">
+												<option value="off">Off</option>
+												<option value="daily">Daily</option>
+												<option value="weekly">Weekly</option>
+											</select></label
+										>
+										<label class="sa-field"
+											>Keep last backups<input
+												v-model.number="config.backupKeep"
+												type="number"
+												min="1"
+												max="60"
+										/></label>
+									</div>
+									<p class="sa-help">
+										Backup folder:
+										<code class="sa-data-path">{{
+											backupStatus?.folder || config.backupFolder || "Not chosen yet"
+										}}</code>
+									</p>
+									<p class="sa-help" role="status">
+										<template v-if="backupStatus?.lastAt">
+											Last automatic backup:
+											{{ new Date(backupStatus.lastAt).toLocaleString() }} ({{
+												backupStatus.lastKind === "portable"
+													? "portable"
+													: "encrypted copy"
+											}}) · {{ backupStatus.lastFile }}
+										</template>
+										<template v-else>No automatic backup yet.</template>
+										Backup password:
+										{{ backupStatus?.passwordSet ? "set" : "not set" }}.
+									</p>
+									<div class="sa-btn-row">
+										<button
+											type="button"
+											class="sa-btn sa-btn--ghost"
+											:disabled="busy"
+											@click="backupAction('chooseBackupFolder')"
+										>
+											<v-icon icon="mdi-folder-outline" />Choose backup folder
+										</button>
+										<button
+											type="button"
+											class="sa-btn sa-btn--ghost"
+											:disabled="busy || !(backupStatus?.folder || config.backupFolder)"
+											@click="backupAction('scheduledBackup', { force: true })"
+										>
+											<v-icon icon="mdi-backup-restore" />Back up now to folder
+										</button>
+									</div>
+									<div class="sa-grid">
+										<label class="sa-field"
+											>Backup password (12+ characters)<input
+												v-model="backupPasswordInput"
+												type="password"
+												autocomplete="new-password"
+												placeholder="Stored encrypted on this PC only"
+										/></label>
+									</div>
+									<div class="sa-btn-row">
+										<button
+											type="button"
+											class="sa-btn sa-btn--ghost"
+											:disabled="busy || backupPasswordInput.trim().length < 12"
+											@click="
+												backupAction('setBackupPassword', {
+													password: backupPasswordInput,
+												})
+											"
+										>
+											<v-icon icon="mdi-shield-key-outline" />Save backup password
+										</button>
+										<button
+											type="button"
+											class="sa-btn sa-btn--ghost"
+											:disabled="busy || !backupStatus?.passwordSet"
+											@click="backupAction('setBackupPassword', { password: '' })"
+										>
+											Clear backup password
+										</button>
+									</div>
+									<p class="sa-help">
+										Schedule and keep count apply when you press Save settings below.
+									</p>
+								</div>
+								<div v-if="perms?.erase" class="sa-danger-zone">
 									<h3>Erase store and start fresh</h3>
 									<p class="sa-help">
 										Uninstalling the app does not delete store data, so a reinstall shows
@@ -959,7 +1763,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 						</aside>
 					</form>
 
-					<template v-else-if="admin && page === 'staff'">
+					<template v-else-if="canStaff && page === 'staff'">
 						<section class="sa-card" style="margin-top: 20px">
 							<div class="sa-card-head">
 								<h2 class="sa-section-title">
@@ -989,6 +1793,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 										<button
 											v-if="u.role === 'cashier'"
 											class="sa-btn sa-btn--ghost sa-btn--sm"
+											@click="openPermissions(u)"
+										>
+											Permissions
+										</button>
+										<span v-else class="sa-chip">Full access</span>
+										<button
+											v-if="u.role === 'cashier'"
+											class="sa-btn sa-btn--ghost sa-btn--sm"
 											@click="send('enable', { id: u.id, enabled: !u.enabled })"
 										>
 											{{ u.enabled ? "Disable" : "Enable" }}
@@ -997,6 +1809,103 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								</div>
 							</div>
 						</section>
+						<form
+							v-if="permUser && permForm"
+							class="sa-card sa-form"
+							style="margin-top: 20px"
+							@submit.prevent="savePermissions"
+						>
+							<h2 class="sa-section-title">
+								<v-icon icon="mdi-shield-account-outline" />Permissions · {{ permUser.name }}
+							</h2>
+							<p class="sa-help">
+								Module access and limits for this user only. The administrator always has full
+								access. A cashier with no saved matrix keeps the defaults: Billing +
+								Quotations, the store discount limit and the store refund setting. Reports
+								also need "Can view reports", Accounting "Can view accounting", Settings "Can
+								change settings" and Staff "Can manage staff".
+							</p>
+							<div class="sa-field">
+								Module access
+								<div class="sa-grid">
+									<label
+										v-for="id in permissionModules"
+										:key="id"
+										class="sa-check sa-check--plain"
+									>
+										<input
+											type="checkbox"
+											:checked="permForm.modules.includes(id)"
+											@change="
+												togglePermModule(
+													id,
+													($event.target as HTMLInputElement).checked,
+												)
+											"
+										/>
+										{{ moduleLabel(id) }}
+									</label>
+								</div>
+							</div>
+							<div class="sa-grid">
+								<label class="sa-field"
+									>Max discount % (blank = store default)<input
+										v-model.number="permForm.maxDiscountPercent"
+										type="number"
+										min="0"
+										max="100"
+										step="0.5"
+										:placeholder="
+											String(state?.settings?.maxCashierDiscountPercent ?? 100)
+										"
+								/></label>
+								<label class="sa-field"
+									>Can refund<select
+										:value="
+											permForm.refund === null
+												? 'default'
+												: permForm.refund
+													? 'yes'
+													: 'no'
+										"
+										@change="
+											permForm.refund =
+												($event.target as HTMLSelectElement).value === 'default'
+													? null
+													: ($event.target as HTMLSelectElement).value === 'yes'
+										"
+									>
+										<option value="default">Store default</option>
+										<option value="yes">Yes</option>
+										<option value="no">No</option>
+									</select></label
+								>
+							</div>
+							<div class="sa-grid">
+								<label
+									v-for="[flag, label] in permissionFlagLabels"
+									:key="flag"
+									class="sa-check sa-check--plain"
+								>
+									<input v-model="permForm[flag]" type="checkbox" /> {{ label }}
+								</label>
+							</div>
+							<div class="sa-btn-row">
+								<button class="sa-btn">
+									<v-icon icon="mdi-content-save-outline" />Save permissions
+								</button>
+								<button
+									type="button"
+									class="sa-btn sa-btn--ghost"
+									@click="
+										permUser = undefined;
+										permForm = undefined;
+									"
+								>
+									Close
+								</button>
+							</div>
+						</form>
 						<form
 							class="sa-card sa-form"
 							style="margin-top: 20px"
@@ -1049,7 +1958,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 
 					<div
 						v-else-if="
-							pageModule?.component && state.settings && pageModule.roles.includes(account.role)
+							pageModule?.component && state.settings && allowedModules?.includes(pageModule.id)
 						"
 						style="margin-top: 20px"
 					>
@@ -1064,20 +1973,23 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 							:icon="pageModule.icon"
 							:kinds="pageModule.registerKinds"
 							:quote-load="pendingQuote"
+							:layaway-load="pendingLayaway"
 							@convert-quote="convertQuote"
 							@quote-loaded="pendingQuote = undefined"
+							@complete-layaway="completeLayaway"
+							@layaway-loaded="pendingLayaway = undefined"
 						/>
 					</div>
 
 					<template v-else-if="state.settings">
 						<LocalDashboard
-							v-if="admin && dashboardEntries"
+							v-if="canOverview && dashboardEntries"
 							:entries="dashboardEntries"
 							:settings="state.settings"
 							style="margin-top: 20px"
 							@navigate="navigate"
 						/>
-						<div v-if="!admin" class="sa-stats" style="margin-top: 20px">
+						<div v-if="!canOverview" class="sa-stats" style="margin-top: 20px">
 							<div
 								class="sa-stat"
 								v-for="(value, key) in {
@@ -1092,7 +2004,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								<strong>{{ value }}</strong>
 							</div>
 						</div>
-						<section v-if="!admin" class="sa-card" style="margin-top: 20px">
+						<section v-if="!canOverview" class="sa-card" style="margin-top: 20px">
 							<div class="sa-card-head">
 								<div>
 									<h2 class="sa-section-title">
@@ -1108,7 +2020,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 							</div>
 						</section>
 						<section
-							v-if="admin && dashboardEntries && !hasItems"
+							v-if="admin && canOverview && dashboardEntries && !hasItems"
 							class="sa-card"
 							style="margin-top: 20px"
 						>
@@ -1122,7 +2034,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								</button>
 							</div>
 						</section>
-						<section v-if="admin" class="sa-card" style="margin-top: 20px">
+						<section v-if="perms?.export" class="sa-card" style="margin-top: 20px">
 							<div class="sa-btn-row sa-btn-row--between">
 								<p class="sa-help">
 									Encrypted copy on this PC. Keep this Windows profile for recovery.
@@ -1190,6 +2102,20 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 				</p>
 				<p v-if="notice" class="sa-notice" role="status">
 					<v-icon icon="mdi-check-circle-outline" />{{ notice }}
+				</p>
+				<p v-if="licenseBanner" class="sa-notice" role="status">
+					<v-icon icon="mdi-card-account-details-outline" />{{ licenseBanner }}
+					<button
+						v-if="canSettings && page !== 'settings'"
+						type="button"
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="
+							settingsTab = 'Subscription';
+							navigate('settings');
+						"
+					>
+						Subscription
+					</button>
 				</p>
 
 				<fieldset :disabled="busy">

@@ -5,6 +5,8 @@ import LocalDrawer from "./LocalDrawer.vue";
 import RegisterBook from "./RegisterBook.vue";
 import LocalAccountingPage from "./LocalAccountingPage.vue";
 import LocalERP from "./LocalERP.vue";
+import LocalOperations from "./LocalOperations.vue";
+import LocalHR from "./LocalHR.vue";
 
 // Standalone module registry: the sidebar navigation and page routing
 // in StandalonePanel are driven from this list. To add a module:
@@ -27,8 +29,14 @@ import LocalERP from "./LocalERP.vue";
 //   Quotations  quotes list, convert to sale, expire/cancel
 //   Purchases   Purchases, Orders, PurchaseReturns, Suppliers
 //   Inventory   Items, Units, Prices, Opening, Adjustments,
-//               Inventory stock view, Ledger, Labels
-//   Parties     Customers, Suppliers, Payments (khata), Cheques
+//               Inventory stock view, Batches, Serials, Warehouses,
+//               WarehouseStock, Transfers, Branches, BOMs, Production,
+//               Ledger, Labels
+//   Parties     Customers, Suppliers, Payments (khata), Cheques,
+//               Installments (qist plans also live in Operations)
+//   Operations  Gift Cards, Installments, Layaway, Delivery, Jobs,
+//               CRM, Rental, Recurring, Online store
+//   HR          Employees, Attendance, Payroll (payslips)
 //   Reports     P&L, stock valuation, party balances, tax, CSV
 //   Accounting  statements + Expenses/Accounts/Journals/Promotions
 //               registers
@@ -101,6 +109,14 @@ export const standaloneModules: StandaloneModule[] = [
 			"Opening",
 			"Adjustments",
 			"Inventory",
+			"Batches",
+			"Serials",
+			"Warehouses",
+			"WarehouseStock",
+			"Transfers",
+			"Branches",
+			"BOMs",
+			"Production",
 			"Ledger",
 			"Labels",
 		],
@@ -114,7 +130,33 @@ export const standaloneModules: StandaloneModule[] = [
 		order: 6,
 		optional: true,
 		component: RegisterBook,
-		registerKinds: ["Customers", "Suppliers", "Payments", "Cheques"],
+		registerKinds: [
+			"Customers",
+			"Suppliers",
+			"Payments",
+			"Cheques",
+			"Installments",
+		],
+	},
+	{
+		id: "operations",
+		label: "Operations",
+		icon: "mdi-truck-delivery-outline",
+		page: "operations",
+		roles: ["admin"],
+		order: 7,
+		optional: true,
+		component: LocalOperations,
+	},
+	{
+		id: "hr",
+		label: "HR",
+		icon: "mdi-account-tie-outline",
+		page: "hr",
+		roles: ["admin"],
+		order: 8,
+		optional: true,
+		component: LocalHR,
 	},
 	{
 		id: "reports",
@@ -122,7 +164,7 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-chart-box-outline",
 		page: "reports",
 		roles: ["admin"],
-		order: 7,
+		order: 9,
 		optional: true,
 		component: RegisterBook,
 		registerKinds: ["Reports"],
@@ -133,7 +175,7 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-book-open-page-variant-outline",
 		page: "accounting",
 		roles: ["admin"],
-		order: 8,
+		order: 10,
 		optional: true,
 		component: LocalAccountingPage,
 	},
@@ -143,7 +185,7 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-clock-outline",
 		page: "shift",
 		roles: ["admin"],
-		order: 9,
+		order: 11,
 		optional: true,
 		component: LocalDrawer,
 	},
@@ -153,7 +195,7 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-sync",
 		page: "ERPNext",
 		roles: ["admin"],
-		order: 10,
+		order: 12,
 		optional: true,
 		component: LocalERP,
 	},
@@ -163,7 +205,7 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-cog-outline",
 		page: "settings",
 		roles: ["admin"],
-		order: 11,
+		order: 13,
 	},
 	{
 		id: "staff",
@@ -171,7 +213,7 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-account-multiple-outline",
 		page: "staff",
 		roles: ["admin"],
-		order: 12,
+		order: 14,
 		optional: true,
 	},
 ];
@@ -188,10 +230,23 @@ export function expandDisabled(disabled: string[] = []) {
 	return [...new Set(disabled.flatMap((id) => legacyDisabled[id] || [id]))];
 }
 
-export function visibleModules(role: string, disabled: string[] = []) {
+// `allowed` is the signed-in user's accessible module ids from the
+// permission matrix (permissions.mjs accessibleModules). When given
+// it replaces the role check, so a cashier granted e.g. Inventory in
+// Staff → Permissions sees it, while the default cashier matrix
+// (Billing + Quotations) matches the old role behaviour exactly.
+export function visibleModules(
+	role: string,
+	disabled: string[] = [],
+	allowed?: string[],
+) {
 	const off = expandDisabled(disabled);
 	return standaloneModules
-		.filter((m) => m.roles.includes(role as "admin" | "cashier"))
+		.filter((m) =>
+			allowed
+				? allowed.includes(m.id)
+				: m.roles.includes(role as "admin" | "cashier"),
+		)
 		.filter((m) => !m.optional || !off.includes(m.id))
 		.sort((a, b) => a.order - b.order);
 }

@@ -47,6 +47,24 @@ describe("standalone sample data", () => {
 		expect(result.counts.Cheques).toBe(3);
 		expect(result.counts.Quotes).toBe(2);
 		expect(result.counts.Promotions).toBe(2);
+		// Phase 4 registers: every module page has demo content.
+		expect(result.counts.Warehouses).toBe(1);
+		expect(result.counts.Transfers).toBe(1);
+		expect(result.counts.Employees).toBe(2);
+		expect(result.counts.Attendance).toBe(6);
+		expect(result.counts.Assets).toBe(1);
+		expect(result.counts.Budgets).toBe(2);
+		expect(result.counts.GiftCards).toBe(1);
+		expect(result.counts.Delivery).toBe(1);
+		expect(result.counts.JobCards).toBe(1);
+		expect(result.counts.RentalItems).toBe(1);
+		expect(result.counts.Rentals).toBe(1);
+		expect(result.counts.Recurring).toBe(1);
+		const batches = entries.filter((r: any) => r.batch);
+		expect(batches.map((r: any) => r.batch).sort()).toEqual([
+			"DEMO-B1",
+			"DEMO-B2",
+		]);
 		expect(result.total).toBe(entries.length);
 	});
 

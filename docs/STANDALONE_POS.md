@@ -125,7 +125,11 @@ khata and manual journals stay local until server posting is added.
   paths — 24 items with prices/barcodes, 8 customers, 5 suppliers,
   opening stock, purchases (paid/partial/unpaid, one with input tax),
   about two weeks of dated sales including udhaar, returns, expenses,
-  khata payments, cheques, quotes, orders and promotions, all marked
+  khata payments, cheques, quotes, orders and promotions, plus the
+  Phase 4 registers: a second warehouse with a transfer, batch/expiry
+  lots (one expiring soon, one expired), employees with attendance, a
+  fixed asset, budgets, a gift card, a delivery, a repair job, a
+  rental item with an open contract and a recurring plan, all marked
   `DEMO-`. Existing records are never edited or deleted, and loading
   twice is refused while DEMO- records are present.
 - **Erase store and start fresh** (Settings → Backup & data, admin
@@ -153,6 +157,386 @@ khata and manual journals stay local until server posting is added.
 - ERPNext sync does not send Quotes, Orders, PurchaseReturns, Cheques or
   Promotions yet, like Payments/Accounts/Journals.
 
+## Phase 4A: bank reconciliation, export center, scheduled backup
+
+- **Bank Reconciliation** (Accounting → Statements → **Bank
+  Reconciliation**): paste or choose a bank statement CSV — date,
+  description and amount columns are detected, separate debit/credit
+  columns, DR/CR suffixes, bracketed negatives and day-first dates
+  (`05/01/2026`, `07 Jan 2026`) are understood. Lines are stored as
+  `BankStatement` records (signed amount: positive money in, negative
+  money out; only status/match can change after import, like Cheques)
+  and importing the same statement again skips lines already present.
+  **Auto-match** suggests book entries from the derived journal for the
+  chosen Cash & Bank account with the exact amount within 5 days;
+  lines can also be matched manually to any unmatched book entry,
+  unmatched, or ignored (bank charges). The tab shows book balance,
+  statement balance, reconciled (matched) balance and the difference,
+  plus book entries not yet on the statement. Matching never edits the
+  book, and statement lines are not sent to ERPNext.
+- **Export full book** (Settings → Backup & data): one click downloads
+  an Excel workbook for the accountant — README, sales and sale lines,
+  journal, trial balance, profit & loss, balance sheet, chart of
+  accounts, customer/supplier balances with ageing, stock valuation,
+  tax summary and one sheet per register exactly as recorded. Numbers
+  stay numeric. The workbook is generated in the app with no new
+  dependency (`frontend/src/offline/terminal/exportBook.mjs`).
+- **Automatic backup & cloud copy** (Settings → Backup & data): choose
+  a schedule (off/daily/weekly), how many automatic backups to keep,
+  and a backup folder through the native picker. Point the folder at a
+  OneDrive or Google Drive synced folder and scheduled backups become
+  cloud copies — no cloud account is connected by the app itself. A due
+  backup runs right after unlock (any user) without delaying sign-in;
+  **Back up now to folder** forces one. Files are named
+  `POS-auto-<date>-<time>-<id>.posabackup` (or `.backup`) and retention
+  deletes older `POS-auto-*` files in that folder beyond the keep
+  count, nothing else. Set a **backup password** (12+ characters) and
+  each automatic backup is a portable backup restorable on another PC;
+  the password is stored encrypted with the Windows profile key
+  (safeStorage), never in settings and never inside a backup. Without
+  a password the automatic backup is the encrypted database copy,
+  readable only with this PC's profile key — useful against disk
+  failure only if the profile survives, so a password is recommended
+  for cloud copies. Last backup time, kind and file are shown in the
+  tab. If the folder disappears (drive disconnected, folder moved) the
+  backup fails with a message and the folder must be chosen again.
+
+## Phase 4B: batch/expiry, serials, warehouses, branches, manufacturing
+
+Everything in this slice is optional: rows without batch, serial,
+warehouse or branch behave exactly as before (unbatched stock in the
+**Main** warehouse, untagged branch), and total stock, billing maths
+and receipts for non-batch items are unchanged. The derivation lives in
+`frontend/src/offline/terminal/inventoryCore.mjs`; new registers are not
+sent to ERPNext.
+
+- **Batch/expiry**: optional `batch` + `expiry` (YYYY-MM-DD) on
+  Purchases, Opening, Adjustments, Transfers and Production lines
+  (behind a collapsible "Batch, serial, warehouse (optional)" section
+  in the forms). Batch stock is derived per item + warehouse + batch +
+  expiry. Sales spend lots **FEFO** (earliest expiry first, unbatched
+  stock last) and record the allocation on the sale line; returns bring
+  the original batches back. **Inventory → Batches** is the batch stock
+  table (Expired / Expiring soon ≤30 days / OK); expired and
+  expiring-soon lots also appear in the dashboard "Needs attention"
+  alerts. Opening stock may be entered lot by lot (one opening per
+  item + warehouse + batch).
+- **Serial numbers**: set `serialTracked` = Yes on an item (optional
+  `warrantyMonths`). Purchases/opening/production then require one
+  comma-separated serial per base unit; serials are unique forever and
+  duplicates are rejected. Billing asks for serial numbers on
+  serial-tracked cart lines and validates each is in stock in the
+  selling warehouse. **Inventory → Serials** is the register/lookup:
+  status In stock / Sold / Returned to supplier / Adjusted out,
+  warehouse, batch, customer, sale reference and warranty-until date
+  (sale date + warranty months). Returns put serials back In stock.
+- **Multi-warehouse + transfers**: **Inventory → Warehouses** registers
+  extra locations (Main always exists). Purchases, opening, adjustments,
+  purchase returns and production take an optional warehouse; Billing
+  shows a warehouse selector when more than one exists (default from
+  Settings → Billing rules → Default warehouse, else Main). Stock is
+  spent only from the selling warehouse — another warehouse's stock
+  cannot cover a sale. **Transfers** is an append-only voucher moving
+  stock (batches FEFO and serials travel with the goods);
+  **Inventory → WarehouseStock** shows stock by warehouse and always
+  sums to the Inventory total.
+- **Multi-branch**: **Inventory → Branches** registers branch codes;
+  Settings → Billing rules → Default branch tags every sale (Billing
+  can switch branch per sale), purchases carry an optional branch, and
+  **Reports → Branches** splits sales/returns/tax/credit/purchases by
+  branch, summing to the consolidated Summary. Scope is deliberately
+  single-device: branches are reporting tags on one book, not separate
+  branch books or multi-device consolidation.
+- **Manufacturing/BOM**: **Inventory → BOMs** is the recipe register
+  (finished item + output quantity + component lines as JSON, e.g.
+  `[{"item":"FLOUR","unit":"Kg","quantity":"5"}]`; serial-tracked
+  components are not supported). **Production** runs consume components
+  FEFO from the chosen warehouse (validated against warehouse stock),
+  produce finished stock (optional batch/expiry/serials) at rolled-up
+  weighted-average component cost, so finished goods carry a real cost
+  into stock valuation and COGS. Accounting posts Dr Inventory
+  (finished) / Cr Inventory (components) — net zero, visible in the
+  day book.
+
+
+## Phase 4C: customer search, FBR/PRA, gift cards, installments, layaway, delivery
+
+- **Customer search like POS Awesome**: Billing's customer select is
+  now a typeahead — placeholder **Search customer**, type to search
+  name/phone/code, dropdown rows show phone, outstanding khata
+  balance and credit-limit hint, keyboard ↑/↓/Enter/Esc, clear back
+  to Walk-in, **Add new customer** inline dialog (name/phone/address,
+  auto-selected; cashiers can add at the till), edit selected
+  customer, and **View customer invoices** (recent sales + balance).
+  Quick add/edit goes through the billing op and cannot change the
+  price list, credit limit, opening balance or tax ID — those stay
+  admin-controlled in Parties. The selected customer still drives
+  credit, price list and loyalty, and customer switching stays
+  locked once the cart has items, as before.
+- **FBR/PRA digital invoicing** (Settings → **Digital invoicing**):
+  mode off/FBR/PRA, POS ID, sandbox/production, API token (stored
+  only in the encrypted workspace settings — never printed on a
+  receipt or exported in the full book), optional endpoint override,
+  province, FBR sale type and sandbox scenario. Every sale made
+  while a mode is on queues a `DigitalInvoices` row (Pending) with
+  the authority payload — FBR Digital Invoicing format
+  (`sellerNTNCNIC`, buyer, items with the optional `hsCode` from
+  Inventory → Items, tax apportioned per line, `invoiceRefNo`; the
+  sandbox `scenarioId` is included only outside production) or the
+  PRA/PRAL IMS format (`POSID`, `USIN`, items with `PCTCode`). The
+  receipt prints the mode, POS ID and a real QR code (in-house
+  encoder, byte mode EC-M, `frontend/src/offline/terminal/qr.mjs`)
+  encoding mode, invoice reference (authority number once
+  submitted), seller NTN, date, total and tax. **Sales are never
+  blocked**: submission is a separate queue action (Submit now /
+  Retry submission / Submit all waiting) that POSTs the stored
+  payload with the bearer token to the authority endpoint (FBR
+  `gw.fbr.gov.pk/di_data/v1/di/postinvoicedata[_sb]`, PRA
+  `ims.pral.com.pk/ims/{sandbox|production}/api/Live/PostData`, or
+  the configured override, including a local PRA component) and
+  records Submitted/Failed with attempts and the authority message.
+  Without credentials or network it fails gracefully with a clear
+  message and stays queued. Honest limits: the app cannot register
+  the store — seller NTN/CNIC, POS ID and token come from FBR IRIS /
+  the PRA portal after registration and sandbox scenario testing;
+  HS codes, sale types, provinces and units must match the
+  authority reference lists exactly (unmapped items send a
+  `0000.0000` placeholder and will be rejected until mapped); buyer
+  NTN/CNIC comes from the optional customer `taxId`. Verify current
+  endpoints/fields against your onboarding pack before production.
+- **Gift cards** (Operations → Gift Cards, Billing → Gift card chip):
+  issue (code generated or typed, amount, method, optional customer
+  and expiry) posts Dr Cash/Bank, Cr **Gift Card Liability** (seeded
+  2110). Redeem in Billing as a payment component (balance check,
+  partial redemption, blocked/expired/exhausted refused); balance is
+  derived (issued − redeemed + restored), and a refund restores its
+  share to the card. Only Active/Blocked status can change after
+  issue. Summary and drawer count issue cash in and redemption as
+  non-cash.
+- **Installments (qist)** (Operations → Installments, also listed in
+  Parties; Billing chip on a credit sale): a plan over one credit
+  sale's udhaar balance with a generated weekly/monthly schedule
+  (exact minor-unit split, last installment absorbs rounding, month
+  ends clamp). Khata Payments carrying the plan reference allocate
+  FIFO; paid/remaining/next-due/overdue are derived. Overdue plans
+  alert on the dashboard and in Parties. The receivable already
+  exists from the credit sale, so plans post no journal of their
+  own; payments post as normal khata receipts.
+- **Layaway** (Billing → Layaway chip, Operations → Layaway): hold a
+  named customer's cart against a deposit (Dr Cash/Bank, Cr
+  **Layaway Deposits**, seeded 2120; stock is reserved, not
+  deducted). Complete loads the held lines back into Billing and the
+  deposit applies as a payment component of the sale; any excess
+  deposit becomes khata credit (or cash refund). Cancel (admin)
+  refunds the deposit or converts it to khata credit. Deposit,
+  applied and balance are derived from the sale/refund entries.
+- **Delivery** (Operations → Delivery, Billing chip, or **Create
+  delivery order** on a receipt): orders linked to a sale with
+  customer, address, rider, charges and status
+  Pending → Dispatched → Delivered/Cancelled. Charges collected with
+  the order post Dr Cash/Bank, Cr **Delivery Income** (seeded 4020);
+  cancelling reverses them. Pending/dispatched orders alert on the
+  dashboard.
+- The new **Operations** module (admin, toggleable in Settings →
+  Modules) homes Gift Cards / Installments / Layaway / Delivery;
+  Parties also lists Installments beside khata. New registers are
+  not sent to ERPNext. Known edge: a layaway deposit refunded or a
+  delivery charge reversed in a later shift than it was taken is
+  correct in Summary/reports (resolution date) but the open drawer's
+  expected cash only sees it when the original row was created after
+  shift open.
+
+## Phase 4D: advanced permissions, HR/payroll, fixed assets, budgets
+
+- **Advanced permissions** (Staff → **Permissions** per cashier): a
+  per-user matrix stored on the workspace user record — module access
+  list, max discount % (blank follows Settings → Max cashier discount
+  %), can refund (Store default follows **Cashiers can process
+  refunds**, or explicit Yes/No), can edit prices, can view reports,
+  can view accounting, can change settings, can erase, can export,
+  can manage staff. The administrator always has full access and
+  cannot be restricted, so a store cannot lock itself out. A cashier
+  with no saved matrix keeps the old behaviour exactly (Billing +
+  Quotations, store discount/refund settings); existing users need no
+  migration. Enforcement is in the logic ops
+  (`frontend/src/offline/terminal/permissions.mjs` +
+  `standalone.mjs`): records saves check the kind's module (Prices
+  also needs edit-prices), settings/erase/export/staff/shift check
+  their flags, billing checks the Billing/Quotations module, and the
+  per-user discount limit and refund flag are enforced when posting
+  (above-limit discount still asks for the admin PIN). Reports needs
+  both the Reports module and view-reports (likewise Accounting,
+  Settings, Staff). A non-admin staff manager cannot edit their own
+  matrix or reset the admin PIN. The full-book Excel export is gated
+  in the renderer and by the records/export ops. ERPNext sync and
+  sample data stay administrator-only.
+- **HR / Payroll** (new **HR** module, toggleable in Settings →
+  Modules): Employees register (code, name, phone, optional CNIC,
+  designation, monthly salary, join date, Active/Inactive),
+  Attendance (one row per employee + date: Present/Absent/Leave/Half;
+  re-marking corrects it; Leave is paid), and a monthly payroll run
+  previewing every active employee — salary − absent deduction
+  (absent days × salary ÷ days in month, Half counts 0.5) + overtime
+  + bonus = net, exact in minor units. Payslips are append-only
+  `Payroll` records, one per employee + month, posting Dr **Salaries
+  Expense** (seeded 5030) / Cr Cash, Bank or **Salaries Payable**
+  (2130, method Payable — pay it later with a manual journal Dr
+  Salaries Payable, Cr Cash/Bank). Each payslip has a printable
+  payslip view. The dashboard alerts when payroll is due (previous
+  month unpaid, or current month from the 25th) with the estimated
+  net total.
+- **Fixed assets & depreciation** (Accounting → **Assets**): register
+  with purchase date, cost, salvage, life in months, GL account
+  (default seeded **Fixed Assets** 1300) and paid-by method (Cash,
+  Bank, Payable = on credit, Opening = owned before this book,
+  posting against Opening Balance Equity). The monthly depreciation
+  run posts straight-line charges from the purchase month —
+  (cost − salvage) ÷ life, cumulative rounding so charges sum
+  exactly — as append-only `Depreciation` records (Dr **Depreciation
+  Expense** 5040, Cr **Accumulated Depreciation** 1310); a wrong
+  amount or a second run for the same asset + month is refused, and
+  cost/life/account lock once depreciation or a disposal exists. The
+  book-value report shows cost, accumulated and book value per asset
+  with its full schedule. Disposal (append-only) records proceeds;
+  proceeds + accumulated depreciation clear the cost and the
+  difference posts to **Gain/Loss on Asset Disposal** (4030/5050).
+- **Budgets & targets**: Budgets register (Accounting → Registers →
+  Budgets; one row per month + expense account, saving again
+  updates) and a **Monthly sales target** in Settings → Billing rules
+  (0 = off). Reports → **Budget vs Actual** compares each budget with
+  journal actuals for the month (expenses, payroll, depreciation and
+  manual journals all count), shows variance and % used, and tracks
+  sales-target progress (net sales incl. tax after returns); the
+  dashboard shows the same target as a progress bar. Budget rows and
+  the HR/asset registers are not sent to ERPNext.
+
+## Phase 4E: repair jobs, CRM, rentals, subscriptions, online-store files, statements
+
+- **Service/repair jobs** (Operations → **Jobs**): job cards
+  (customer, device/item, optional serial, issue, estimate, parts
+  note) move Received → In Progress → Ready → Delivered/Cancelled.
+  **Complete + invoice** appends a service sale for the charges in
+  the same book write (Dr Cash/Bank or Accounts Receivable for
+  khata credit, Cr seeded **Service Income** 4040) and locks the
+  card against its invoice; a printable **Job slip** shows the
+  ticket for the customer. Estimate/charges/parts are editable
+  while repairing; customer/device/issue lock at creation.
+- **CRM & campaigns** (Operations → **CRM**): customers gain
+  optional **birthday/anniversary** (Parties → Customers). Segments
+  are derived from sales and khata — top spenders, inactive 30d+,
+  outstanding balance, new this month — never stored, so customers
+  move between them as they buy and pay. Campaign templates are
+  saved texts with `{name}`/`{store}`/`{balance}` placeholders;
+  each segment row has a one-tap WhatsApp (`wa.me`) link carrying
+  the filled message (store numbers with country code, e.g.
+  92300…). Upcoming birthdays/anniversaries list in CRM and alert
+  on the dashboard. There is no bulk-send API — sending stays
+  one tap per customer, which keeps the shop's number safe.
+- **Rental** (Operations → **Rental**): a hire catalogue (item,
+  daily rate, deposit, units owned, live availability) and rental
+  contracts (customer, quantity, start/due dates). The deposit
+  received is a liability (seeded **Rental Deposits** 2140) until
+  return; overdue contracts derive from the due date with late
+  days billed at the daily rate, and the dashboard alerts on
+  them. Return settles exactly — deposit + extra due = charges +
+  refund — posting charges to seeded **Rental Income** 4050,
+  refunding the deposit balance, and collecting any extra in
+  cash/bank or on khata credit (receivable + party balance). A
+  settled contract locks.
+- **Subscriptions / recurring** (Operations → **Recurring**):
+  weekly/monthly templates per customer, either description +
+  fixed amount or stock-item lines priced from the customer's
+  price list (stock deducted on generation). **Generate invoice**
+  posts a khata credit sale for the due period (Dr Accounts
+  Receivable, Cr Sales) and advances the next due date in the
+  same write; a period can never be billed twice, and due/overdue
+  subscriptions alert on the dashboard.
+- **E-commerce file sync** (Operations → **Online store**):
+  deliberately file-based — no live store API keys in the till.
+  Export a **WooCommerce CSV**, **Shopify CSV**, **catalog JSON**
+  or **stock sync CSV** (items, store price list, derived stock)
+  and upload it to the shop; export orders from the shop as
+  `order_id,customer,phone,sku,quantity,price` CSV and import
+  them here — each order becomes a bank-paid sale (stock
+  deducted, drawer never expects cash), buyers match by phone
+  (new buyers become customers), and duplicate order IDs are
+  skipped so re-importing a file is safe. An unknown SKU aborts
+  the whole import.
+- **Party statements** (Parties → Customers/Suppliers →
+  **Statement**): opening balance, invoices, payments and a
+  running balance with 0–30/31–60/61–90/90+ ageing, derived
+  on-device. Share by **Print / PDF**, a WhatsApp text link, or
+  an exported standalone **HTML file**. There is no hosted
+  customer/supplier portal — the statement file/message is the
+  portal substitute, and the UI says so.
+- All Phase 4E registers (JobCards, Campaigns, RentalItems,
+  Rentals, Recurring) and service/recurring sales are excluded
+  from ERPNext sync; online-order sales sync as ordinary sales.
+  New kinds map to the Operations module in the permission matrix
+  (Campaigns also Parties); the default cashier keeps
+  Billing + Quotations only.
+
+## Phase 4F: subscription licensing + portal
+
+- **Trial by default**: every store runs with all modules on until a
+  subscription is activated, so existing users are unbroken. A trial
+  banner says so; **Settings → Subscription** shows status, plan,
+  customer, expiry (with days left), entitled modules, last verified
+  time and the offline-grace countdown, plus the license server URL
+  and activation key fields with **Activate / Refresh license /
+  Deactivate** buttons.
+- **Signed entitlements**: the portal signs a small token
+  `{customer, plan, modules, expiry}` with an Ed25519 private key;
+  the app embeds only the public key
+  (`frontend/src/offline/terminal/license.mjs`) and the desktop host
+  verifies the signature with platform crypto before the token is
+  stored in whitelisted settings (the settings form cannot forge
+  license fields — they are preserve-only, like the backup folder).
+  The stored token is re-verified on every use, so a forged token in
+  a restored backup never unlocks modules.
+- **Gating like disabledModules**: non-entitled optional modules hide
+  from the sidebar and their pages block. Overview, Billing and
+  Settings are always on. Logic ops gate by kind → module (the
+  permission matrix map): non-entitled register writes, quotes,
+  gift-card/layaway/delivery/installment/job/recurring/online-import
+  till actions and the drawer are refused with a subscription
+  message, while sales, refunds and till customer saves are core and
+  **billing is never blocked**. Reading the book stays open
+  (dashboard is core; data is never held hostage).
+- **Graceful offline**: activation/refresh is an HTTPS fetch from the
+  renderer (like FBR); the app also re-verifies quietly after unlock
+  when the last check is over a day old. Offline, a **14-day grace**
+  from the last successful verification applies, with a countdown
+  banner in the last week. After grace, expiry or revoke the store
+  degrades to the core modules with a clear banner until it verifies
+  again — no data loss, billing unaffected. Deactivate returns the
+  PC to trial (e.g. moving the license to another PC). Licensing is
+  entitlement management, not hard DRM: trial mode is full access.
+- **Portal** (`portal/` in this repo): a dependency-free Node server
+  (http + crypto + JSON file store) with an admin web UI — customers,
+  plans, subscriptions with per-subscription module toggles, expiry,
+  device limits, issue/list/revoke activation keys, reset devices —
+  and the API the app calls: `POST /api/activate {key, deviceId}` and
+  `POST /api/verify {key|token, deviceId}` returning a fresh signed
+  token or `revoked`/`expired`. Admin login is a scrypt password hash
+  from the environment; keys bind to devices (default 1). Keypair
+  generation and deployment (VPS, domain, HTTPS reverse proxy, env
+  vars, systemd) are documented in `portal/README.md`.
+- **Honest external dependencies** (code done, needs the outside
+  world): the portal must be **hosted** (VPS + domain + HTTPS) and a
+  real keypair generated — the public key shipped in the repo is a
+  placeholder whose private half was discarded, so paste your
+  generated public key into `license.mjs` and rebuild before selling
+  subscriptions. FBR/PRA needs the retailer's own registration,
+  token and HS-code mapping. Scheduled cloud backup needs a
+  OneDrive/Google Drive **synced folder** chosen by the user (no
+  cloud account is connected by the app). E-commerce sync is
+  **file-based** (CSV/JSON export-import, no live store API). There
+  is **no hosted party portal** — party statements are print/PDF,
+  WhatsApp or an HTML file. ERPNext-side posting for khata Payments,
+  Accounts, Journals and the Phase 3/4 registers remains server work;
+  local books are complete.
+
 ## Responsive layout, receipt designs, modules, settings tabs
 
 The workspace is fluid: content uses the full window width, the product
@@ -163,8 +547,9 @@ pay bar. Verified at 1920×1080, 1440×900, 1280×720, 1024×768 and 390 px
 with zero horizontal overflow.
 
 Settings are organized into sub-tabs (Store profile, Tax, Receipt,
-Billing rules, Payments, Appearance, Modules, Loyalty/Promotions,
-Backup & data) with one **Save settings** for all tabs. The Receipt tab
+Billing rules, Payments, Appearance, Modules, Subscription,
+Loyalty/Promotions, Digital invoicing, Backup & data) with one
+**Save settings** for all tabs. The Receipt tab
 has design picker cards — **classic, modern, compact, detailed, minimal**
 — with a live preview, font size, optional logo text and an optional
 Code 39 invoice barcode. The design is snapshotted on each sale so
@@ -185,14 +570,16 @@ Module map — every register has one home:
 | Billing | Sales only; **Save quote** stays as an action |
 | Quotations | Quotes list, convert to sale, expire/cancel |
 | Purchases | Purchases, Orders, PurchaseReturns, Suppliers |
-| Inventory | Items, Units, Prices, Opening, Adjustments, Inventory, Ledger, Labels |
-| Parties | Customers, Suppliers, Payments (khata), Cheques |
+| Inventory | Items, Units, Prices, Opening, Adjustments, Inventory, Batches, Serials, Warehouses, WarehouseStock, Transfers, Branches, BOMs, Production, Ledger, Labels |
+| Parties | Customers, Suppliers, Payments (khata), Cheques, Installments, party statements |
+| Operations | Gift Cards, Installments, Layaway, Delivery, Jobs, CRM, Rental, Recurring, Online store |
+| HR | Employees, Attendance, Payroll (payslips) |
 | Reports | P&L, stock valuation, party balances, tax, CSV export |
-| Accounting | Statements (chart/day book/ledger/trial/P&L/balance sheet/cash-bank/audit) + Expenses, Accounts, Journals, Promotions registers |
+| Accounting | Statements (chart/day book/ledger/trial/P&L/balance sheet/cash-bank/bank reconciliation/audit) + Assets (register/depreciation/book value/disposal) + Expenses, Accounts, Journals, Promotions, Budgets registers |
 | Shift | Drawer open/close and history |
 | ERPNext | Optional link, sync and reconciliation |
-| Settings | Store, tax, receipt, billing rules, payments, appearance, modules, loyalty, backup |
-| Staff | Cashiers, PINs, enable/disable | To add a module: build its component under
+| Settings | Store, tax, receipt, billing rules, payments, appearance, modules, subscription, loyalty, digital invoicing, backup |
+| Staff | Cashiers, PINs, enable/disable, per-user permission matrix | To add a module: build its component under
 `frontend/src/platform/`, add one registry entry, add any record kinds
 to `columns` in `records.mjs` (filtering them in `erpLink.mjs` if
 ERPNext does not understand them), and add any settings to the whitelist
@@ -206,32 +593,44 @@ ready-to-run zip.
 
 Done: Overview dashboard, Billing, Quotations, Purchases, Inventory,
 Parties (khata), Reports, Accounting (double-entry), Shift, ERPNext
-link, Settings customization, Staff, sample data, backup/restore.
+link, Settings customization, Staff, sample data, backup/restore,
+bank reconciliation, full-book Excel export, scheduled backup with
+cloud-folder copy (Phase 4A), batch/expiry FEFO, serial numbers,
+multi-warehouse transfers, branch tags/report and manufacturing/BOM
+(Phase 4B), customer typeahead, FBR/PRA digital invoicing queue + QR,
+gift cards, installments/layaway and delivery (Phase 4C), advanced
+permissions, HR/payroll, fixed assets/depreciation and
+budgets/targets (Phase 4D), repair jobs, CRM/campaigns, rentals,
+subscriptions, e-commerce file sync and party statements
+(Phase 4E), subscription licensing with signed entitlements, offline
+grace and the self-hosted portal (Phase 4F). The module map above is
+complete: every module is done.
 
 Remaining, in priority order for a proper retail accounting app:
 
 **Must-have next**
-1. **Bank reconciliation** — match bank statement lines to book entries; without it bank balances are unverified.
-2. **Batch/expiry tracking** — pharmacy/grocery table stakes; FEFO selling and expiry alerts.
-3. **FBR/PRA digital invoicing** — Pakistan tax compliance (POS ID, QR on receipt) for registered retailers.
-4. **Advanced permissions** — per-role limits beyond admin/cashier (discount/refund/void approvals exist; a permission matrix does not).
-5. **Backup scheduling + cloud copy** — automatic dated backups instead of manual only.
-6. **Data export center** — full-book Excel export (items/parties/ledgers) for accountant handover; reports already export CSV.
+1. ~~**Bank reconciliation**~~ — done in Phase 4A (statement CSV import, auto/manual matching, difference).
+2. ~~**Batch/expiry tracking**~~ — done in Phase 4B (FEFO selling, batch stock table, expiry alerts).
+3. ~~**FBR/PRA digital invoicing**~~ — done in Phase 4C (queue, QR on receipt, retry; store registration/token and HS-code mapping remain the retailer's).
+4. ~~**Advanced permissions**~~ — done in Phase 4D (per-user module/flag matrix, enforced in the logic ops).
+5. ~~**Backup scheduling + cloud copy**~~ — done in Phase 4A (daily/weekly to a chosen OneDrive/Google Drive folder, retention, portable with backup password).
+6. ~~**Data export center**~~ — done in Phase 4A (full-book .xlsx in Settings → Backup & data).
 
 **Nice-to-have**
-7. **HR/Payroll** — attendance, salary slips; shops often run this separately.
-8. **Fixed assets & depreciation** — asset register with monthly depreciation journals.
-9. **Budgets & targets** — monthly expense/sales budgets vs actual.
-10. **Multi-warehouse & transfers** — one warehouse today; godown transfers for larger stores.
-11. **Gift cards & installments/layaway** — stored-value and qist sales.
-12. **Delivery management** — home-delivery orders, rider assignment, delivery charges.
-13. **Service/repair jobs** — job cards for electronics/mobile shops.
-14. **CRM & campaigns** — customer segments, WhatsApp/SMS offers (reminders exist).
-15. **E-commerce / online store sync** — catalog and orders from a web shop.
-16. **Multi-branch** — branch-wise stock/books with consolidation.
-17. **Manufacturing/BOM** — production and raw-material consumption (different trade).
-18. **Serial numbers, rental, subscriptions** — niche verticals.
-19. **Customer/supplier portal** — online statements; needs a hosted service.
+7. ~~**HR/Payroll**~~ — done in Phase 4D (employees, attendance, monthly payroll run, payslips).
+8. ~~**Fixed assets & depreciation**~~ — done in Phase 4D (register, straight-line monthly run, book value, disposal gain/loss).
+9. ~~**Budgets & targets**~~ — done in Phase 4D (monthly expense budgets vs journal actuals, sales target progress).
+10. ~~**Multi-warehouse & transfers**~~ — done in Phase 4B (warehouses register, transfer vouchers, stock by warehouse).
+11. ~~**Gift cards & installments/layaway**~~ — done in Phase 4C.
+12. ~~**Delivery management**~~ — done in Phase 4C (orders, rider, charges, status).
+13. ~~**Service/repair jobs**~~ — done in Phase 4E (job cards, service invoice, job slip).
+14. ~~**CRM & campaigns**~~ — done in Phase 4E (segments, saved templates, WhatsApp links, occasions).
+15. ~~**E-commerce / online store sync**~~ — done in Phase 4E as file sync (WooCommerce/Shopify feeds, orders CSV import, stock export; no live API).
+16. ~~**Multi-branch**~~ — branch tags + branch-wise report done in Phase 4B (single-device scope; separate branch books/consolidation across devices remain).
+17. ~~**Manufacturing/BOM**~~ — done in Phase 4B (BOM register, production runs, cost rollup).
+18. ~~**Rental, subscriptions**~~ — done in Phase 4E (deposit liability, late fees, recurring invoices).
+19. ~~**Customer/supplier portal**~~ — statement substitute done in Phase 4E (print/PDF, WhatsApp, HTML file); a hosted portal still needs a hosted service.
+20. ~~**Subscription licensing + vendor portal**~~ — done in Phase 4F (trial/full access by default, Ed25519-signed entitlements, 14-day offline grace, core-module degradation, `portal/` admin + activate/verify API); hosting it (VPS/domain/HTTPS) and generating the real keypair remain the vendor's step — see `portal/README.md`.
 
 ERPNext-side posting for khata Payments, Accounts, Journals and the
 Phase 3 registers also remains server work; local books are complete.
@@ -261,7 +660,7 @@ Import a UTF-8 comma-separated CSV or the first sheet of an Excel .xlsx workbook
 | --- | --- |
 | Items | code,name,category,unit,barcode,reorderLevel,brand |
 | Suppliers | code,name,phone,openingBalance |
-| Customers | code,name,phone,list,address,creditLimit,openingBalance |
+| Customers | code,name,phone,list,address,creditLimit,openingBalance,taxId,birthday,anniversary |
 | Units | item,unit,factor,barcode |
 | Prices | list,item,unit,rate |
 | Purchases | reference,date,supplier,item,unit,quantity,rate,paid,method,tax |

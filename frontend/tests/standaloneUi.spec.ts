@@ -78,13 +78,74 @@ describe("standalone POS UI contract", () => {
 			"Open data folder",
 			"Data folder",
 			"Ctrl+K",
+			// Phase 4C: operations module + digital invoicing settings.
+			"Operations",
+			"Digital invoicing",
+			// Phase 4D: HR module, permission matrix, sales target.
+			"HR",
+			"Permissions",
+			"Save permissions",
+			"Module access",
+			"Max discount % (blank = store default)",
+			"Can edit prices",
+			"Can view reports",
+			"Can change settings",
+			"Can erase store",
+			"Can export / back up",
+			"Can manage staff",
+			"Monthly sales target",
 		]) {
 			expect(panel, text).toContain(text);
 		}
 	});
 
 	it("keeps billing, inventory, shift and ERPNext labels", () => {
-		const billing = read("platform/LocalBilling.vue");
+		const billing =
+			read("platform/LocalBilling.vue") +
+			read("platform/CustomerTypeahead.vue") +
+			read("platform/LocalOperations.vue");
+		for (const text of [
+			// Phase 4C customer search + operations.
+			"Search customer",
+			"Add new customer",
+			"Edit customer",
+			"View customer invoices",
+			"Gift card",
+			"Check balance",
+			"Layaway",
+			"Hold as layaway",
+			"Installments (qist)",
+			"Home delivery",
+			"Create delivery order",
+			"Issue gift card",
+			"New installment plan",
+			"Record payment",
+			"Complete in Billing",
+			"Dispatch",
+			// Phase 4E verticals in Operations.
+			"New service / repair job",
+			"Create job card",
+			"Complete + invoice",
+			"Job slip",
+			"Customer segments",
+			"Top spenders",
+			"Inactive 30d+",
+			"Campaign template",
+			"Save template",
+			"Rental catalogue",
+			"Check out rental",
+			"Return + settle deposit",
+			"New subscription / recurring invoice",
+			"Save subscription",
+			"Generate invoice",
+			"Online store (file sync)",
+			"WooCommerce CSV",
+			"Shopify CSV",
+			"Stock sync CSV",
+			"Import online orders",
+		]) {
+			expect(billing, text).toContain(text);
+		}
 		for (const text of [
 			"Item, name or barcode",
 			"Receipts ·",
@@ -139,6 +200,11 @@ describe("standalone POS UI contract", () => {
 			"Search list",
 			'class="extra"',
 			"Receive order",
+			// Phase 4E party statement (portal substitute).
+			"Statement",
+			"Print / PDF",
+			"HTML file",
+			"no hosted customer portal",
 		]) {
 			expect(records, text).toContain(text);
 		}
@@ -150,8 +216,32 @@ describe("standalone POS UI contract", () => {
 			"Sales by item",
 			"Download CSV",
 			"WhatsApp reminder",
+			"Budget vs Actual",
+			"Monthly sales target",
 		]) {
 			expect(reports, text).toContain(text);
+		}
+
+		const hr =
+			read("platform/LocalHR.vue") + read("platform/LocalAssets.vue");
+		for (const text of [
+			"New employee",
+			"Save employee",
+			"Mark attendance",
+			"Mark all present",
+			"Monthly payroll run",
+			"Run payroll",
+			"Print payslip",
+			"Payslip",
+			"Fixed assets",
+			"Save asset",
+			"Monthly depreciation run",
+			"Run depreciation",
+			"Book value report",
+			"Depreciation schedule",
+			"Dispose asset",
+		]) {
+			expect(hr, text).toContain(text);
 		}
 
 		const dashboard = read("platform/LocalDashboard.vue");
@@ -161,6 +251,11 @@ describe("standalone POS UI contract", () => {
 			"Payables",
 			"Low stock",
 			"Start billing",
+			"Monthly sales target",
+			"Payroll due",
+			"rental overdue",
+			"subscription due",
+			"Repair jobs ready",
 		]) {
 			expect(dashboard, text).toContain(text);
 		}

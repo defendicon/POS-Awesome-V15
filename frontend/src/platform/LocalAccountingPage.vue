@@ -3,6 +3,7 @@ import { ref } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import LocalAccounting from "./LocalAccounting.vue";
 import RegisterBook from "./RegisterBook.vue";
+import LocalAssets from "./LocalAssets.vue";
 
 // Accounting module: financial statements (chart, day book, ledger,
 // trial balance, P&L, balance sheet, cash & bank, audit log) plus the
@@ -14,7 +15,7 @@ defineProps<{
 	settings: Record<string, any>;
 	users: { id: string; name: string }[];
 }>();
-const tab = ref<"statements" | "registers">("statements");
+const tab = ref<"statements" | "registers" | "assets">("statements");
 </script>
 <template>
 	<section class="sa-form">
@@ -35,15 +36,24 @@ const tab = ref<"statements" | "registers">("statements");
 			>
 				<v-icon icon="mdi-clipboard-list-outline" />Registers
 			</button>
+			<button
+				type="button"
+				class="sa-action-chip"
+				:class="{ active: tab === 'assets' }"
+				@click="tab = 'assets'"
+			>
+				<v-icon icon="mdi-office-building-outline" />Assets
+			</button>
 		</div>
 		<LocalAccounting v-if="tab === 'statements'" :host="host" :settings="settings" :users="users" />
+		<LocalAssets v-else-if="tab === 'assets'" :host="host" :settings="settings" />
 		<RegisterBook
 			v-else
 			:host="host"
 			:settings="settings"
 			title="Accounting registers"
 			icon="mdi-clipboard-list-outline"
-			:kinds="['Expenses', 'Accounts', 'Journals', 'Promotions']"
+			:kinds="['Expenses', 'Accounts', 'Journals', 'Promotions', 'Budgets']"
 		/>
 	</section>
 </template>

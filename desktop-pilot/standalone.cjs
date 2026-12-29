@@ -32,6 +32,58 @@ function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
 		});
 	}
 	const key = (pin, salt) => derive(pin, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 67108864 });
+	// Closure helpers (not `this.*`): standalone.mjs destructures the
+	// host functions, so methods must not rely on their receiver.
+	function backupTo(path, company, revision, bookRevision) {
+		return database((db) => {
+			const result = require("./cutover.cjs").checkpoint(db, path);
+			const copy = new DatabaseSync(path, { readOnly: true });
+			try {
+				for (const [sql, expected, args] of [
+					["SELECT revision,cipher FROM workspace WHERE singleton=1", revision, []],
+					[
+						"SELECT revision,cipher FROM local_book WHERE company=?",
+						bookRevision,
+						[company],
+					],
+				]) {
+					const original = db.prepare(sql).get(...args);
+					const saved = copy.prepare(sql).get(...args);
+					if (!expected && !original && !saved) continue;
+					if (
+						original?.revision !== expected ||
+						saved?.revision !== expected ||
+						!Buffer.from(original.cipher).equals(saved.cipher)
+					)
+						throw Error(
+							"Standalone: Backup verification failed. Preserve the original database.",
+						);
+				}
+				const sql = "SELECT revision,cipher FROM local_book WHERE company=?";
+				const base = db.prepare(sql).get(baseKey(company));
+				const savedBase = copy.prepare(sql).get(baseKey(company));
+				if (base?.revision !== savedBase?.revision ||
+					(base && !Buffer.from(base.cipher).equals(savedBase.cipher)))
+					throw Error("Standalone: Backup snapshot mismatch.");
+				return { ...result, path };
+			} finally {
+				copy.close();
+			}
+		});
+	}
+	function backupSecretRow() {
+		return database((db) => {
+			db.exec(
+				"CREATE TABLE IF NOT EXISTS backup_secret(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT",
+			);
+			return db.prepare("SELECT cipher FROM backup_secret").get();
+		});
+	}
+	async function readBackupPassword() {
+		const row = backupSecretRow();
+		if (!row) return null;
+		return (await safeStorage.decryptStringAsync(Buffer.from(row.cipher))).result;
+	}
 	return {
 		generate: randomUUID,
 		syncHistory() {
@@ -93,42 +145,77 @@ function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
 			});
 		},
 		backup(company, revision, bookRevision) {
-			const path = file + "." + Date.now() + "-" + randomUUID() + ".backup";
-			return database((db) => {
-				const result = require("./cutover.cjs").checkpoint(db, path);
-				const copy = new DatabaseSync(path, { readOnly: true });
-				try {
-					for (const [sql, expected, args] of [
-						["SELECT revision,cipher FROM workspace WHERE singleton=1", revision, []],
-						[
-							"SELECT revision,cipher FROM local_book WHERE company=?",
-							bookRevision,
-							[company],
-						],
-					]) {
-						const original = db.prepare(sql).get(...args);
-						const saved = copy.prepare(sql).get(...args);
-						if (!expected && !original && !saved) continue;
-						if (
-							original?.revision !== expected ||
-							saved?.revision !== expected ||
-							!Buffer.from(original.cipher).equals(saved.cipher)
-						)
-							throw Error(
-								"Standalone: Backup verification failed. Preserve the original database.",
-							);
-					}
-					const sql = "SELECT revision,cipher FROM local_book WHERE company=?";
-					const base = db.prepare(sql).get(baseKey(company));
-					const savedBase = copy.prepare(sql).get(baseKey(company));
-					if (base?.revision !== savedBase?.revision ||
-						(base && !Buffer.from(base.cipher).equals(savedBase.cipher)))
-						throw Error("Standalone: Backup snapshot mismatch.");
-					return { ...result, path };
-				} finally {
-					copy.close();
-				}
+			return backupTo(
+				file + "." + Date.now() + "-" + randomUUID() + ".backup",
+				company,
+				revision,
+				bookRevision,
+			);
+		},
+		backupTo,
+		readBackupPassword,
+		chooseBackupFolder: picker ? () => picker.directory() : undefined,
+		// The scheduled-backup password is encrypted with the OS key
+		// (safeStorage) in its own table: never in settings, never in a
+		// portable backup payload.
+		async setBackupPassword(password) {
+			if (!password) {
+				database((db) => {
+					db.exec(
+						"CREATE TABLE IF NOT EXISTS backup_secret(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT",
+					);
+					db.exec("DELETE FROM backup_secret");
+				});
+				return;
+			}
+			if (!(await safeStorage.isAsyncEncryptionAvailable()))
+				throw Error("Protected storage unavailable");
+			const cipher = await safeStorage.encryptStringAsync(password);
+			if ((await safeStorage.decryptStringAsync(cipher)).result !== password)
+				throw Error("Verification failed");
+			database((db) => {
+				db.exec(
+					"CREATE TABLE IF NOT EXISTS backup_secret(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT",
+				);
+				db.prepare("INSERT OR REPLACE INTO backup_secret VALUES(1,?)").run(cipher);
 			});
+		},
+		hasBackupPassword() {
+			return Boolean(backupSecretRow());
+		},
+		// One scheduled backup into the chosen folder (point it at a
+		// OneDrive/Google Drive folder for a cloud copy). With a backup
+		// password configured this is a portable .posabackup restorable
+		// on another PC; without one it is the encrypted SQLite copy,
+		// readable only with this profile's key. Retention prunes old
+		// POS-auto-* files in that folder to the newest `keep`.
+		async scheduledBackup({ dir, keep, company, revision, bookRevision, payload }) {
+			const fs = require("node:fs/promises");
+			const { join } = require("node:path");
+			const { autoName, pruneAutoBackups } = require("./autoBackup.cjs");
+			try {
+				const info = await fs.stat(dir);
+				if (!info.isDirectory()) throw Error("not a folder");
+			} catch {
+				throw Error(
+					"Standalone: Backup folder not found. Choose it again in Settings → Backup & data.",
+				);
+			}
+			const password = await readBackupPassword();
+			let result;
+			if (password) {
+				const path = join(dir, autoName(new Date(), randomUUID(), "posabackup"));
+				result = {
+					...(await require("./portable.cjs").writePortableFile(path, payload, password)),
+					kind: "portable",
+				};
+			} else {
+				const path = join(dir, autoName(new Date(), randomUUID(), "backup"));
+				const copy = backupTo(path, company, revision, bookRevision);
+				result = { path, bytes: copy.bytes ?? (await fs.stat(path)).size, kind: "sqlite" };
+			}
+			const removed = await pruneAutoBackups(dir, keep);
+			return { ...result, removed };
 		},
 		// Clean slate for testing/reinstalls: remove the workspace, the
 		// whole book (including snapshot rows) and sync metadata, then
@@ -147,6 +234,10 @@ function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
 						"CREATE TABLE IF NOT EXISTS standalone_sync_log(id INTEGER PRIMARY KEY, checked INTEGER NOT NULL, state TEXT NOT NULL, uploaded INTEGER NOT NULL, downloaded INTEGER NOT NULL) STRICT",
 					);
 					db.exec("DELETE FROM standalone_sync_log");
+					db.exec(
+						"CREATE TABLE IF NOT EXISTS backup_secret(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cipher BLOB NOT NULL) STRICT",
+					);
+					db.exec("DELETE FROM backup_secret");
 					db.exec("COMMIT");
 				} catch (e) {
 					db.exec("ROLLBACK");

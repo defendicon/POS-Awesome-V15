@@ -13,6 +13,12 @@ import {
 	trialBalance,
 } from "../offline/terminal/accounting.mjs";
 import { toCsv } from "../offline/terminal/reports.mjs";
+import {
+	matchSuggestions,
+	parseStatementCsv,
+	reconciliation,
+	statementReference,
+} from "../offline/terminal/bankRec.mjs";
 
 const props = defineProps<{
 	host: TerminalHost;
@@ -27,6 +33,7 @@ const tabs = [
 	"Profit & Loss",
 	"Balance Sheet",
 	"Cash & Bank",
+	"Bank Reconciliation",
 	"Audit Log",
 ];
 const tab = ref("Chart of Accounts");
@@ -140,11 +147,17 @@ async function act(fn: () => Promise<void>) {
 		busy.value = false;
 	}
 }
-async function saveRows(kind: string, row: Record<string, string>, done: string) {
+async function saveRows(
+	kind: string,
+	row: Record<string, string>,
+	done: string,
+	update = false,
+) {
 	const result = await props.host.standalone!({
 		op: "records",
 		kind,
 		revision: revision.value,
+		update,
 		rows: [JSON.parse(JSON.stringify(row))],
 	});
 	if (result.error || !result.value) throw Error(result.error || "Unable to save");
@@ -168,6 +181,113 @@ function downloadCsv(
 	link.click();
 	URL.revokeObjectURL(url);
 }
+// --- Bank reconciliation ---------------------------------------------
+const bankAccount = ref("Bank");
+const statementText = ref("");
+const manualMatch = ref<Record<string, string>>({});
+const bankAccounts = computed(() =>
+	chartOfAccounts(entries.value)
+		.filter((a: any) => a.group === "Cash & Bank")
+		.map((a: any) => a.name),
+);
+const rec = computed(() =>
+	attempt(() =>
+		reconciliation(entries.value, precision.value, options.value, bankAccount.value),
+	),
+);
+const suggestions = computed(() =>
+	attempt(() =>
+		matchSuggestions(entries.value, precision.value, options.value, bankAccount.value),
+	),
+);
+const suggestionFor = (reference: string) =>
+	(suggestions.value.data || []).find((s: any) => s.reference === reference);
+const movementLabel = (m: any) =>
+	m.date + " · " + m.kind + " " + m.reference + " · " + format(m.amount);
+const matchedLabel = (line: any) => {
+	const movement = (rec.value.data?.movements || []).find(
+		(m: any) => m.id === line.matchedRef,
+	);
+	return movement ? movementLabel(movement) : line.matchedRef;
+};
+async function saveStatementRows(rows: Record<string, string>[], done: string, update = false) {
+	const result = await props.host.standalone!({
+		op: "records",
+		kind: "BankStatement",
+		revision: revision.value,
+		update,
+		rows: JSON.parse(JSON.stringify(rows)),
+	});
+	if (result.error || !result.value) throw Error(result.error || "Unable to save");
+	await load();
+	message.value = done;
+}
+const statementRow = (line: any, status: string, matchedRef: string) => ({
+	reference: line.reference,
+	date: line.date,
+	account: line.account,
+	description: line.description || "",
+	amount: String(line.amount),
+	bankReference: line.bankReference || "",
+	status,
+	matchedRef,
+});
+async function importStatement() {
+	const parsed = parseStatementCsv(statementText.value);
+	if (!parsed.rows.length) throw Error(parsed.errors[0] || "No statement lines found.");
+	const existing = new Set(
+		entries.value.filter((r) => r.kind === "BankStatement").map((r) => r.reference),
+	);
+	const seen = new Map<string, number>();
+	const rows: Record<string, string>[] = [];
+	let skipped = 0;
+	for (const row of parsed.rows) {
+		const key = [row.date, row.description, row.amount, row.bankReference].join("|");
+		const occurrence = seen.get(key) || 0;
+		seen.set(key, occurrence + 1);
+		const reference = statementReference(bankAccount.value, row, occurrence);
+		if (existing.has(reference)) {
+			skipped++;
+			continue;
+		}
+		rows.push({
+			reference,
+			date: row.date,
+			account: bankAccount.value,
+			description: row.description,
+			// Round to book precision; statement amounts beyond it
+			// cannot be recorded exactly.
+			amount: String(Number(Number(row.amount).toFixed(precision.value))),
+			bankReference: row.bankReference,
+			status: "Unmatched",
+			matchedRef: "",
+		});
+	}
+	if (!rows.length)
+		throw Error("Those statement lines are already imported (" + skipped + " skipped).");
+	await saveStatementRows(
+		rows,
+		"Imported " + rows.length + " statement lines" +
+			(skipped ? " (" + skipped + " already imported, skipped)" : "") +
+			(parsed.errors.length ? ". " + parsed.errors.join(" ") : "."),
+	);
+	statementText.value = "";
+}
+async function autoMatch() {
+	const found = suggestions.value.data || [];
+	if (!found.length) throw Error("No auto-match suggestions. Match lines manually below.");
+	const byReference = new Map((rec.value.data?.lines || []).map((l: any) => [l.reference, l]));
+	await saveStatementRows(
+		found.map((s: any) => statementRow(byReference.get(s.reference), "Matched", s.movement.id)),
+		"Matched " + found.length + " statement lines.",
+		true,
+	);
+}
+async function onStatementFile(event: Event) {
+	const file = (event.target as HTMLInputElement).files?.[0];
+	if (file) statementText.value = await file.text();
+}
+
 onMounted(() => act(load));
 </script>
 <template>
@@ -784,6 +904,258 @@ onMounted(() => act(load));
 									<td class="sa-num">—</td>
 									<td class="sa-num">—</td>
 									<td class="sa-num">{{ side(cash.data.closing) }}</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+			</template>
+
+			<template v-else-if="tab === 'Bank Reconciliation'">
+				<section class="sa-card">
+					<div class="sa-card-head">
+						<h3 class="sa-section-title">
+							<v-icon icon="mdi-bank-check" />Bank Reconciliation
+						</h3>
+						<div class="sa-toolbar">
+							<label class="sa-field"
+								>Account<select v-model="bankAccount">
+									<option v-for="name in bankAccounts" :key="name">{{ name }}</option>
+								</select></label
+							>
+							<button
+								class="sa-btn sa-btn--ghost sa-btn--sm"
+								:disabled="!suggestions.data?.length"
+								@click="act(autoMatch)"
+							>
+								<v-icon icon="mdi-auto-fix" />Auto-match
+								{{ suggestions.data?.length ? "(" + suggestions.data.length + ")" : "" }}
+							</button>
+							<button
+								class="sa-btn sa-btn--ghost sa-btn--sm"
+								@click="
+									downloadCsv('bank-reconciliation.csv', rec.data?.lines || [], [
+										{ key: 'date', label: 'Date' },
+										{ key: 'description', label: 'Description' },
+										{ key: 'amount', label: 'Amount (+ in / - out)' },
+										{ key: 'bankReference', label: 'Bank reference' },
+										{ key: 'status', label: 'Status' },
+										{ key: 'matchedRef', label: 'Matched book entry' },
+									])
+							"
+							>
+								<v-icon icon="mdi-download-outline" />Download CSV
+							</button>
+						</div>
+					</div>
+					<p class="sa-help">
+						Import your bank statement, then match each line to a book entry.
+						Amounts are from the bank's view: positive is money in, negative is
+						money out. Matching never edits the book.
+					</p>
+					<p v-if="rec.error" class="sa-alert" role="alert">{{ rec.error }}</p>
+					<div v-else-if="rec.data" class="sa-stats">
+						<div class="sa-stat">
+							<small>Book balance ({{ bankAccount }})</small>
+							<strong>{{ format(rec.data.bookBalance) }}</strong>
+						</div>
+						<div class="sa-stat">
+							<small>Statement balance</small>
+							<strong>{{ format(rec.data.statementBalance) }}</strong>
+						</div>
+						<div class="sa-stat">
+							<small>Reconciled (matched)</small>
+							<strong>{{ format(rec.data.reconciledBalance) }}</strong>
+						</div>
+						<div class="sa-stat" :class="{ 'sa-stat--accent': rec.data.difference === 0 }">
+							<small>Difference (statement − book)</small>
+							<strong>{{ format(rec.data.difference) }}</strong>
+						</div>
+					</div>
+					<p v-if="rec.data" class="sa-help">
+						{{ rec.data.matchedCount }} matched ·
+						{{ rec.data.unmatchedStatement.length }} statement lines unmatched ·
+						{{ rec.data.unmatchedBook.length }} book entries not on statement
+						<template v-if="rec.data.ignoredCount">
+							· {{ rec.data.ignoredCount }} ignored</template
+						>
+					</p>
+				</section>
+
+				<form class="sa-card sa-form" @submit.prevent="act(importStatement)">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-file-upload-outline" />Import statement
+					</h3>
+					<p class="sa-help">
+						Paste CSV or choose the bank's CSV file. Columns date, description
+						and amount are detected (separate debit/credit columns also work).
+						Importing the same statement again skips lines already here.
+					</p>
+					<label class="sa-field"
+						>Statement CSV<textarea
+							v-model="statementText"
+							rows="5"
+							placeholder="date,description,amount&#10;2026-01-05,Card sale,1250&#10;2026-01-06,Rent,-20000"
+						></textarea>
+					</label>
+					<div class="sa-btn-row">
+						<label class="sa-btn sa-btn--ghost">
+							<v-icon icon="mdi-folder-outline" />Choose CSV file
+							<input type="file" accept=".csv,text/csv,text/plain" hidden @change="onStatementFile" />
+						</label>
+						<button class="sa-btn" :disabled="!statementText.trim()">
+							<v-icon icon="mdi-import" />Import statement lines
+						</button>
+					</div>
+				</form>
+
+				<section v-if="rec.data?.lines.length" class="sa-card">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-format-list-checks" />Statement lines
+					</h3>
+					<div class="sa-table-wrap">
+						<table class="sa-table">
+							<thead>
+								<tr>
+									<th>Date</th>
+									<th>Description</th>
+									<th class="sa-num">Amount</th>
+									<th>Status</th>
+									<th>Match</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="line in rec.data.lines" :key="line.reference">
+									<td>{{ line.date }}</td>
+									<td>
+										{{ line.description || "—" }}
+										<span v-if="line.bankReference" class="sa-chip sa-chip--mini">{{
+											line.bankReference
+										}}</span>
+									</td>
+									<td class="sa-num">{{ format(line.amount) }}</td>
+									<td>
+										<span
+											class="sa-chip"
+											:class="{ 'sa-chip--ok': line.status === 'Matched' }"
+											>{{ line.status }}</span
+										>
+									</td>
+									<td>
+										<template v-if="line.status === 'Matched'">
+											<span class="sa-help">{{ matchedLabel(line) }}</span>
+											<button
+												class="sa-btn sa-btn--ghost sa-btn--sm"
+												@click="
+													act(() =>
+														saveStatementRows(
+															[statementRow(line, 'Unmatched', '')],
+															'Line unmatched.',
+															true,
+														),
+													)
+												"
+											>
+												Unmatch
+											</button>
+										</template>
+										<template v-else>
+											<span
+												v-if="suggestionFor(line.reference)"
+												class="sa-help"
+											>
+												Suggested:
+												{{ movementLabel(suggestionFor(line.reference)!.movement) }}
+											</span>
+											<div class="sa-btn-row">
+												<select
+													:value="manualMatch[line.reference] || ''"
+													aria-label="Book entry to match"
+													@change="
+														manualMatch[line.reference] = (
+															$event.target as HTMLSelectElement
+														).value
+													"
+												>
+													<option value="">Choose book entry…</option>
+													<option
+														v-for="m in rec.data.unmatchedBook"
+														:key="m.id"
+														:value="m.id"
+													>
+														{{ movementLabel(m) }}
+													</option>
+												</select>
+												<button
+													class="sa-btn sa-btn--ghost sa-btn--sm"
+													:disabled="!manualMatch[line.reference]"
+													@click="
+														act(() =>
+															saveStatementRows(
+																[
+																	statementRow(line, 'Matched', manualMatch[line.reference] || ''),
+																],
+																'Line matched.',
+																true,
+															),
+														)
+													"
+												>
+													Match
+												</button>
+												<button
+													class="sa-btn sa-btn--ghost sa-btn--sm"
+													@click="
+														act(() =>
+															saveStatementRows(
+																[
+																	statementRow(
+																		line,
+																		line.status === 'Ignored' ? 'Unmatched' : 'Ignored',
+																		'',
+																	),
+																],
+																line.status === 'Ignored' ? 'Line restored.' : 'Line ignored.',
+																true,
+															),
+														)
+													"
+												>
+													{{ line.status === "Ignored" ? "Restore" : "Ignore" }}
+												</button>
+											</div>
+										</template>
+									</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+				<section
+					v-if="rec.data?.unmatchedBook.length && rec.data?.lines.length"
+					class="sa-card"
+				>
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-book-alert-outline" />In book, not on statement
+					</h3>
+					<p class="sa-help">
+						These {{ bankAccount }} entries have no matching statement line yet
+						(unpresented cheques, deposits in transit, or missing statement lines).
+					</p>
+					<div class="sa-table-wrap">
+						<table class="sa-table">
+							<thead>
+								<tr>
+									<th>Date</th>
+									<th>Entry</th>
+									<th class="sa-num">Amount</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="m in rec.data.unmatchedBook" :key="m.id">
+									<td>{{ m.date }}</td>
+									<td>{{ m.kind }} {{ m.reference }} · {{ m.narration }}</td>
+									<td class="sa-num">{{ format(m.amount) }}</td>
 								</tr>
 							</tbody>
 						</table>

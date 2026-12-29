@@ -2,15 +2,21 @@
 import { computed, ref, shallowRef, onMounted, onBeforeUnmount, nextTick } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import { catalogue, quote, receiptText } from "../offline/terminal/billing.mjs";
+import { giftCards, layaways } from "../offline/terminal/operations.mjs";
+import { digitalQrText } from "../offline/terminal/fbr.mjs";
+import CustomerTypeahead from "./CustomerTypeahead.vue";
+import QrCode from "./QrCode.vue";
 const props = defineProps<{
 	admin: boolean;
 	host: TerminalHost;
 	settings: Record<string, any>;
 	// Quote handed over from the Quotations module to load into the cart.
 	quoteLoad?: Record<string, any>;
+	// Layaway handed over from Operations to complete in the cart.
+	layawayLoad?: Record<string, any>;
 }>();
-const emit = defineEmits<{ quoteLoaded: [] }>();
-type Line = { item: string; unit: string; quantity: string };
+const emit = defineEmits<{ quoteLoaded: []; layawayLoaded: [] }>();
+type Line = { item: string; unit: string; quantity: string; serials?: string };
 const blank = () => ({
 	customer: "",
 	lines: [] as Line[],
@@ -24,6 +30,24 @@ const blank = () => ({
 	promotion: "",
 	loyaltyRedeem: 0,
 	adminPin: "",
+	// Stock is spent from this warehouse; the sale is tagged with this
+	// branch. Both default from Settings and only show selectors when
+	// extra warehouses/branches exist.
+	warehouse: props.settings.defaultWarehouse || "Main",
+	branch: props.settings.defaultBranch || "",
+	// Stored-value payment components + Phase 4C sale extras.
+	giftCard: "",
+	gift: "0",
+	layawayRef: "",
+	layawayAmount: "0",
+	layawayExcess: "Credit",
+	installment: null as null | { count: number; frequency: string; firstDue: string },
+	delivery: null as null | {
+		address: string;
+		rider: string;
+		charges: string;
+		method: string;
+	},
 });
 const sale = ref(blank()),
 	book = shallowRef<any>(),
@@ -33,31 +57,20 @@ const sale = ref(blank()),
 	search = ref(""),
 	printer = ref(""),
 	printers = ref<string[]>([]);
-const customerQuery = ref("");
-const customerPage = ref(0);
 const receiptPage = ref(0);
 const pageSize = 50;
 const customers = computed(() =>
 	book.value.entries.filter((r: any) => r.kind === "Customers" && !r.erpDisabled),
 );
-const filtered = computed(() => {
-	const term = customerQuery.value.trim().toLowerCase();
-	return term
-		? customers.value.filter((c: any) =>
-				[c.name, c.code, c.phone].some((x) => x?.toLowerCase().includes(term)),
-			)
-		: customers.value;
-});
-const customerChoices = computed(() => {
-	const start = customerPage.value * pageSize;
-	const rows = filtered.value.slice(start, start + pageSize);
-	const selected = sale.value.customer;
-	if (selected && !rows.some((r: any) => r.code === selected)) {
-		const current = customers.value.find((c: any) => c.code === selected);
-		if (current) rows.unshift(current);
-	}
-	return rows;
-});
+function onCustomerSaved(customer: any, revision: number) {
+	book.value.revision = revision;
+	const at = book.value.entries.findIndex(
+		(r: any) => r.kind === "Customers" && r.code === customer.code,
+	);
+	if (at >= 0) book.value.entries[at] = customer;
+	else book.value.entries.push(customer);
+	notice.value = "Customer " + customer.name + " saved.";
+}
 const catalog = computed(() =>
 	catalogue(book.value.entries, props.settings, sale.value.customer, book.value.balances),
 );
@@ -76,6 +89,20 @@ const matches = computed(() => {
 	}
 	return hits;
 });
+const warehouses = computed(() => [
+	"Main",
+	...(book.value?.entries || [])
+		.filter((r: any) => r.kind === "Warehouses" && r.code?.toLowerCase() !== "main")
+		.map((r: any) => r.code),
+]);
+const branches = computed(() =>
+	(book.value?.entries || []).filter((r: any) => r.kind === "Branches").map((r: any) => r.code),
+);
+function lineSerialTracked(line: Line) {
+	return !!catalog.value.options.find(
+		(r: any) => r.item === line.item && r.unit === line.unit,
+	)?.serialTracked;
+}
 const promotions = computed(() =>
 	(book.value?.entries || []).filter((r: any) => r.kind === "Promotions" && r.active === "Yes"),
 );
@@ -131,7 +158,124 @@ function step(line: Line, delta: number) {
 // (the Square/Shopify/Lightspeed pattern): a chip opens a small panel,
 // and the result shows as a line in the totals. The sale fields and the
 // quote maths underneath are unchanged.
-const panel = ref<"" | "discount" | "tax" | "split" | "promotion" | "loyalty">("");
+const panel = ref<
+	"" | "discount" | "tax" | "split" | "promotion" | "loyalty" | "gift" | "layaway" | "installment" | "delivery"
+>("");
+const draftGiftCode = ref("");
+const draftGiftAmount = ref("");
+const giftCheck = ref<any>();
+const draftGiftIssue = ref("");
+const draftLayawayDeposit = ref("");
+const draftLayawayMethod = ref(props.settings.cash);
+const draftInstallment = ref({ count: 3, frequency: "Monthly", firstDue: "" });
+const draftDelivery = ref({ address: "", rider: "", charges: "0", method: props.settings.cash });
+const hasGift = computed(() => Number.parseFloat(sale.value.gift) > 0);
+const activeLayaways = computed(() =>
+	sale.value.customer
+		? layaways(book.value?.entries || [], props.settings.precision).filter(
+				(r: any) => r.customer === sale.value.customer && r.status === "Active",
+			)
+		: [],
+);
+function checkGiftCard() {
+	const code = draftGiftCode.value.trim();
+	giftCheck.value = code
+		? giftCards(book.value.entries, props.settings.precision).find(
+				(c: any) => c.code.toLowerCase() === code.toLowerCase(),
+			) || { code, status: "Unknown", balance: 0 }
+		: undefined;
+	if (giftCheck.value?.status === "Active" && !draftGiftAmount.value)
+		draftGiftAmount.value = String(
+			Math.min(
+				giftCheck.value.balance,
+				(totals.value as any).value?.total || giftCheck.value.balance,
+			),
+		);
+}
+function applyGift() {
+	sale.value.giftCard = draftGiftCode.value.trim();
+	sale.value.gift = draftGiftAmount.value.trim() || "0";
+	panel.value = "";
+}
+function removeGift() {
+	sale.value.giftCard = "";
+	sale.value.gift = "0";
+	panel.value = "";
+}
+async function issueGiftCard() {
+	await run(async () => {
+		const result = await props.host.standalone!({
+			op: "billing",
+			revision: book.value.revision,
+			giftIssue: {
+				amount: draftGiftIssue.value,
+				method: props.settings.cash,
+				customer: sale.value.customer,
+			},
+		});
+		if (result.error || !result.value) throw Error(result.error || "Unable to issue gift card.");
+		const value = result.value as any;
+		book.value.revision = value.revision;
+		book.value.entries.push(value.giftCard);
+		notice.value =
+			"Gift card " + value.giftCard.code + " issued for " + money(Number(value.giftCard.amount)) + ".";
+		draftGiftIssue.value = "";
+	});
+}
+async function holdLayaway() {
+	await run(async () => {
+		const result = await props.host.standalone!({
+			op: "billing",
+			revision: book.value.revision,
+			layawayCreate: {
+				customer: sale.value.customer,
+				lines: JSON.parse(JSON.stringify(sale.value.lines)),
+				discount: sale.value.discount,
+				percent: sale.value.percent,
+				tax: sale.value.tax,
+				deposit: draftLayawayDeposit.value,
+				method: draftLayawayMethod.value,
+			},
+		});
+		if (result.error || !result.value) throw Error(result.error || "Unable to save layaway.");
+		const value = result.value as any;
+		book.value.revision = value.revision;
+		book.value.entries.push(value.layaway);
+		notice.value =
+			"Layaway " + value.layaway.reference + " held with deposit " +
+			money(Number(value.layaway.deposit)) + ". Stock is reserved, not deducted.";
+		sale.value = blank();
+		panel.value = "";
+	});
+}
+function completeLayaway(row: any) {
+	if (sale.value.lines.length) {
+		error.value = "Current cart is not empty. Hold or clear it before completing a layaway.";
+		return;
+	}
+	sale.value = {
+		...blank(),
+		customer: row.customer,
+		lines: JSON.parse(JSON.stringify(row.lines)),
+		discount: JSON.parse(row.data || "{}").discount || "0",
+		percent: !!JSON.parse(row.data || "{}").percent,
+		tax: JSON.parse(row.data || "{}").tax || "0",
+		layawayRef: row.reference,
+		layawayAmount: String(row.depositBalance),
+	};
+	panel.value = "";
+	notice.value = "Layaway " + row.reference + " loaded. Deposit " + money(row.depositBalance) + " will be applied.";
+	focusSearch();
+}
+function applyInstallment() {
+	sale.value.installment = { ...draftInstallment.value };
+	sale.value.credit = true;
+	panel.value = "";
+}
+function applyDelivery() {
+	sale.value.delivery = { ...draftDelivery.value };
+	panel.value = "";
+}
 const draftLoyalty = ref("");
 const adminPinInput = ref("");
 const needsAdminPin = ref(false);
@@ -142,7 +286,9 @@ const draftTax = ref("0");
 const hasDiscount = computed(() => Number.parseFloat(sale.value.discount) > 0);
 const hasTax = computed(() => Number.parseFloat(sale.value.tax) > 0);
 const hasBank = computed(() => Number.parseFloat(sale.value.bank) > 0);
-function togglePanel(name: "discount" | "tax" | "split" | "promotion" | "loyalty") {
+function togglePanel(
+	name: "discount" | "tax" | "split" | "promotion" | "loyalty" | "gift" | "layaway" | "installment" | "delivery",
+) {
 	if (panel.value === name) {
 		panel.value = "";
 		return;
@@ -282,6 +428,17 @@ async function run(fn: () => Promise<void>) {
 	}
 }
 async function load(post = false) {
+	// A deposit larger than the final total applies only up to the
+	// total; the excess becomes khata credit (or a cash refund).
+	if (post && sale.value.layawayRef && (totals.value as any).value) {
+		const total = (totals.value as any).value.total;
+		const cap = Math.max(
+			0,
+			total - (Number(sale.value.bank) || 0) - (Number(sale.value.gift) || 0),
+		);
+		if (Number(sale.value.layawayAmount) > cap)
+			sale.value.layawayAmount = String(cap);
+	}
 	await run(async () => {
 		const result = await props.host.standalone!({
 			op: "billing",
@@ -305,8 +462,7 @@ async function load(post = false) {
 		sale.value = blank();
 		panel.value = "";
 		if (post && props.settings.autoPrint) void nextTick(() => run(print));
-		customerQuery.value = "";
-		customerPage.value = receiptPage.value = 0;
+		receiptPage.value = 0;
 		search.value = "";
 		if (!post) focusSearch();
 	});
@@ -356,6 +512,46 @@ const filteredReceipts = computed(() => {
 		: rows.slice(receiptPage.value * pageSize, receiptPage.value * pageSize + pageSize);
 });
 const selectedCustomer = computed(() => customers.value.find((c: any) => c.code === sale.value.customer));
+const digitalRow = computed(() =>
+	receipt.value
+		? (book.value?.entries || []).find(
+				(r: any) => r.kind === "DigitalInvoices" && r.reference === receipt.value.reference,
+			)
+		: undefined,
+);
+const receiptQr = computed(() => {
+	if (!receipt.value) return "";
+	const mode = receipt.value.profile?.digitalMode || props.settings.digitalMode;
+	if (mode !== "FBR" && mode !== "PRA") return "";
+	return digitalQrText(
+		receipt.value,
+		{ ...props.settings, digitalMode: mode },
+		digitalRow.value?.authorityNumber || "",
+	);
+});
+const receiptDelivery = ref({ address: "", rider: "", charges: "0" });
+async function createReceiptDelivery() {
+	await run(async () => {
+		const result = await props.host.standalone!({
+			op: "billing",
+			revision: book.value.revision,
+			deliveryCreate: {
+				saleRef: receipt.value.reference,
+				customer: receipt.value.customer,
+				address: receiptDelivery.value.address,
+				rider: receiptDelivery.value.rider,
+				charges: receiptDelivery.value.charges,
+				method: props.settings.cash,
+			},
+		});
+		if (result.error || !result.value) throw Error(result.error || "Unable to create delivery.");
+		const value = result.value as any;
+		book.value.revision = value.revision;
+		book.value.entries.push(value.delivery);
+		notice.value = "Delivery " + value.delivery.reference + " created (Pending).";
+		receiptDelivery.value = { address: "", rider: "", charges: "0" };
+	});
+}
 const outstanding = computed(() =>
 	sale.value.customer ? (book.value.customerBalances?.[sale.value.customer] ?? 0) : 0,
 );
@@ -417,7 +613,7 @@ function deleteHeld(index: number) {
 	persistHeld();
 }
 
-const customerSelect = ref<HTMLSelectElement>();
+const customerSearch = ref<InstanceType<typeof CustomerTypeahead>>();
 function payNow() {
 	const value = (totals.value as { value?: { change: number } }).value;
 	if (
@@ -436,7 +632,7 @@ function shortcuts(event: KeyboardEvent) {
 		if (sale.value.lines.length) togglePanel("discount");
 	} else if (event.key === "F4") {
 		event.preventDefault();
-		customerSelect.value?.focus();
+		customerSearch.value?.focus();
 	} else if (event.key === "F6") {
 		event.preventDefault();
 		holdSale();
@@ -451,6 +647,10 @@ onMounted(async () => {
 	if (props.quoteLoad) {
 		await convertQuote(props.quoteLoad);
 		emit("quoteLoaded");
+	}
+	if (props.layawayLoad) {
+		completeLayaway(props.layawayLoad);
+		emit("layawayLoaded");
 	}
 });
 onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
@@ -477,6 +677,17 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 						}"
 						>{{ receiptText(receipt) }}</pre
 					>
+					<QrCode
+						v-if="receiptQr"
+						:text="receiptQr"
+						:caption="
+							digitalRow?.authorityNumber
+								? (receipt.profile?.digitalMode || settings.digitalMode) +
+									' invoice ' +
+									digitalRow.authorityNumber
+								: 'Digital invoice queued · ' + receipt.reference
+						"
+					/>
 				</div>
 				<section class="sa-card">
 					<div class="sa-card-head">
@@ -551,6 +762,25 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 									</button>
 								</div>
 							</template>
+						</div>
+					</details>
+					<p v-if="digitalRow" class="sa-help" style="margin: 0">
+						{{ digitalRow.mode }} digital invoice: {{ digitalRow.status
+						}}{{ digitalRow.authorityNumber ? " · " + digitalRow.authorityNumber : "" }}.
+						Retry from Settings → Digital invoicing if it is pending or failed.
+					</p>
+					<details v-if="receipt.kind === 'Sale'" class="sa-details">
+						<summary><v-icon icon="mdi-truck-delivery-outline" />Create delivery order</summary>
+						<div class="sa-details-body">
+							<label class="sa-field"
+								>Delivery address<input v-model="receiptDelivery.address" maxlength="200" placeholder="Street, area, city" /></label>
+							<div class="sa-grid">
+								<label class="sa-field"
+									>Rider<input v-model="receiptDelivery.rider" maxlength="80" /></label>
+								<label class="sa-field"
+									>Delivery charges<input v-model="receiptDelivery.charges" inputmode="decimal" /></label>
+							</div>
+							<button class="sa-btn" @click="createReceiptDelivery">Create delivery order</button>
 						</div>
 					</details>
 					<button
@@ -739,45 +969,37 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 					</div>
 
 					<div class="sa-cart-customer">
-						<input
-							v-if="customers.length > pageSize"
-							type="search"
-							aria-label="Search customers"
-							placeholder="Customer name, code or phone"
-							v-model="customerQuery"
+						<CustomerTypeahead
+							ref="customerSearch"
+							v-model="sale.customer"
+							:host="host"
+							:customers="customers"
+							:balances="book.customerBalances || {}"
+							:history="book.history || []"
+							:revision="book.revision"
+							:walk-in="settings.customer"
+							:precision="settings.precision"
 							:disabled="!!sale.lines.length"
-							@input="customerPage = 0"
+							@saved="onCustomerSaved"
 						/>
-						<label class="sa-field"
-							>Customer<select
-								ref="customerSelect"
-								v-model="sale.customer"
-								:disabled="!!sale.lines.length"
-							>
-								<option value="">{{ settings.customer }}</option>
-								<option v-for="c in customerChoices" :key="c.code" :value="c.code">
-									{{ c.name }} · {{ c.code }}
-								</option>
-							</select></label
+						<div
+							v-if="warehouses.length > 1 || branches.length"
+							class="sa-grid"
+							style="margin-top: 8px"
 						>
-						<div v-if="customers.length > pageSize && !sale.lines.length" class="sa-btn-row">
-							<button
-								class="sa-btn sa-btn--ghost sa-btn--sm"
-								:disabled="!customerPage"
-								@click="customerPage--"
-							>
-								Previous customers
-							</button>
-							<span class="sa-help"
-								>{{ filtered.length }} matches · Selected {{ catalog.customer }}</span
-							>
-							<button
-								class="sa-btn sa-btn--ghost sa-btn--sm"
-								:disabled="(customerPage + 1) * pageSize >= filtered.length"
-								@click="customerPage++"
-							>
-								Next customers
-							</button>
+							<label v-if="warehouses.length > 1" class="sa-field"
+								>Warehouse
+								<select v-model="sale.warehouse" aria-label="Warehouse">
+									<option v-for="w in warehouses" :key="w">{{ w }}</option>
+								</select>
+							</label>
+							<label v-if="branches.length" class="sa-field"
+								>Branch
+								<select v-model="sale.branch" aria-label="Branch">
+									<option value="">No branch</option>
+									<option v-for="b in branches" :key="b">{{ b }}</option>
+								</select>
+							</label>
 						</div>
 						<p v-if="sale.customer" class="sa-help" style="margin: 6px 0 0">
 							Outstanding (udhaar):
@@ -785,6 +1007,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 							<template v-if="selectedCustomer?.creditLimit">
 								· Limit {{ money(Number(selectedCustomer.creditLimit)) }}</template
 							>
+						</p>
+						<p v-if="sale.layawayRef" class="sa-help" style="margin: 6px 0 0">
+							Layaway {{ sale.layawayRef }} · deposit applied
+							<strong>{{ money(Number(sale.layawayAmount)) }}</strong>
 						</p>
 					</div>
 					<div ref="cartBody" class="sa-cart-body">
@@ -804,7 +1030,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 								<div class="sa-line-name">{{ lineName(l) }}</div>
 								<div class="sa-line-meta">{{ l.item }} · per {{ l.unit }}</div>
 							</div>
-							<span class="sa-qty">
+							<label v-if="lineSerialTracked(l)" class="sa-field sa-line-serials">
+							Serial numbers
+							<input
+								v-model="l.serials"
+								aria-label="Serial numbers"
+								placeholder="One per unit, comma-separated"
+							/>
+						</label>
+						<span class="sa-qty">
 								<button type="button" aria-label="Decrease quantity" @click="step(l, -1)">
 									−
 								</button>
@@ -915,6 +1149,52 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 								@click="saveQuote"
 							>
 								<v-icon icon="mdi-file-document-outline" />Save quote
+							</button>
+							<button
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': hasGift || panel === 'gift' }"
+								@click="togglePanel('gift')"
+							>
+								<v-icon icon="mdi-gift-outline" />{{
+									hasGift ? `Gift card ${money(Number(sale.gift))}` : "Gift card"
+								}}
+							</button>
+							<button
+								v-if="sale.customer"
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': panel === 'layaway' || !!sale.layawayRef }"
+								@click="togglePanel('layaway')"
+							>
+								<v-icon icon="mdi-package-variant-closed" />Layaway{{
+									activeLayaways.length ? ` · ${activeLayaways.length} held` : ""
+								}}
+							</button>
+							<button
+								v-if="sale.customer && sale.credit"
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': !!sale.installment || panel === 'installment' }"
+								:disabled="!sale.lines.length"
+								@click="togglePanel('installment')"
+							>
+								<v-icon icon="mdi-calendar-clock-outline" />{{
+									sale.installment
+										? `Qist · ${sale.installment.count} ${sale.installment.frequency.toLowerCase()}`
+										: "Installments"
+								}}
+							</button>
+							<button
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': !!sale.delivery || panel === 'delivery' }"
+								:disabled="!sale.lines.length"
+								@click="togglePanel('delivery')"
+							>
+								<v-icon icon="mdi-truck-delivery-outline" />{{
+									sale.delivery ? "Delivery booked" : "Delivery"
+								}}
 							</button>
 						</div>
 
@@ -1174,6 +1454,149 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 							</div>
 						</div>
 
+						<div v-if="panel === 'gift'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Gift card</strong>
+								<button type="button" class="sa-panel-close" aria-label="Close gift card" @click="panel = ''">
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<label class="sa-field"
+								>Gift card code<input
+									v-model="draftGiftCode"
+									autocomplete="off"
+									placeholder="GC-…"
+									@keydown.enter.prevent="checkGiftCard"
+							/></label>
+							<div class="sa-panel-actions" style="justify-content: flex-start">
+								<button type="button" class="sa-btn sa-btn--soft sa-btn--sm" @click="checkGiftCard">
+									Check balance
+								</button>
+							</div>
+							<p v-if="giftCheck" class="sa-panel-note">
+								{{ giftCheck.code }} · {{ giftCheck.status }} · balance
+								<strong>{{ money(giftCheck.balance) }}</strong>
+							</p>
+							<label class="sa-field"
+								>Redeem amount<input
+									v-model="draftGiftAmount"
+									inputmode="decimal"
+									placeholder="0"
+							/></label>
+							<div class="sa-panel-actions">
+								<button v-if="hasGift" type="button" class="sa-btn sa-btn--ghost sa-btn--sm" @click="removeGift">
+									Remove
+								</button>
+								<button type="button" class="sa-btn sa-btn--ghost sa-btn--sm" @click="panel = ''">Cancel</button>
+								<button type="button" class="sa-btn sa-btn--sm" :disabled="!sale.lines.length" @click="applyGift">
+									Apply gift card
+								</button>
+							</div>
+							<label class="sa-field"
+								>Issue new gift card (amount)<input
+									v-model="draftGiftIssue"
+									inputmode="decimal"
+									placeholder="0"
+							/></label>
+							<div class="sa-panel-actions" style="justify-content: flex-start">
+								<button type="button" class="sa-btn sa-btn--soft sa-btn--sm" @click="issueGiftCard">
+									Issue gift card
+								</button>
+							</div>
+						</div>
+
+						<div v-else-if="panel === 'layaway'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Layaway</strong>
+								<button type="button" class="sa-panel-close" aria-label="Close layaway" @click="panel = ''">
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<div v-if="activeLayaways.length" class="sa-rows">
+								<div v-for="row in activeLayaways" :key="row.reference" class="sa-row-item">
+									<span>
+										{{ row.reference }} · total {{ money(Number(row.total)) }}
+										<small>deposit held {{ money(row.depositBalance) }} · {{ row.lines.length }} item(s)</small>
+									</span>
+									<button type="button" class="sa-btn sa-btn--soft sa-btn--sm" @click="completeLayaway(row)">
+										Complete
+									</button>
+								</div>
+							</div>
+							<p v-else class="sa-panel-note">No held layaway for this customer.</p>
+							<template v-if="sale.lines.length && !sale.layawayRef">
+								<label class="sa-field"
+									>Deposit<input v-model="draftLayawayDeposit" inputmode="decimal" placeholder="0" /></label>
+								<label class="sa-field"
+									>Deposit method<select v-model="draftLayawayMethod">
+										<option>{{ settings.cash }}</option>
+										<option v-if="settings.bank">{{ settings.bank }}</option>
+									</select></label>
+								<p class="sa-panel-note">
+									Hold this cart against a deposit. Stock is reserved, not deducted, until completion.
+								</p>
+								<div class="sa-panel-actions">
+									<button type="button" class="sa-btn sa-btn--ghost sa-btn--sm" @click="panel = ''">Cancel</button>
+									<button type="button" class="sa-btn sa-btn--sm" @click="holdLayaway">Hold as layaway</button>
+								</div>
+							</template>
+						</div>
+
+						<div v-else-if="panel === 'installment'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Installments (qist)</strong>
+								<button type="button" class="sa-panel-close" aria-label="Close installments" @click="panel = ''">
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<p class="sa-panel-note">
+								The udhaar balance of this credit sale is split into a payment schedule. Payments are recorded in Operations.
+							</p>
+							<div class="sa-grid">
+								<label class="sa-field"
+									>Installments<input v-model.number="draftInstallment.count" type="number" min="2" max="60" /></label>
+								<label class="sa-field"
+									>Frequency<select v-model="draftInstallment.frequency">
+										<option>Monthly</option>
+										<option>Weekly</option>
+									</select></label>
+								<label class="sa-field"
+									>First due date<input v-model="draftInstallment.firstDue" type="date" /></label>
+							</div>
+							<div class="sa-panel-actions">
+								<button v-if="sale.installment" type="button" class="sa-btn sa-btn--ghost sa-btn--sm" @click="sale.installment = null; panel = ''">
+									Remove
+								</button>
+								<button type="button" class="sa-btn sa-btn--ghost sa-btn--sm" @click="panel = ''">Cancel</button>
+								<button type="button" class="sa-btn sa-btn--sm" @click="applyInstallment">Apply installments</button>
+							</div>
+						</div>
+
+						<div v-else-if="panel === 'delivery'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Home delivery</strong>
+								<button type="button" class="sa-panel-close" aria-label="Close delivery" @click="panel = ''">
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<label class="sa-field"
+								>Delivery address<input v-model="draftDelivery.address" maxlength="200" :placeholder="selectedCustomer?.address || 'Street, area, city'" /></label>
+							<div class="sa-grid">
+								<label class="sa-field"
+									>Rider<input v-model="draftDelivery.rider" maxlength="80" placeholder="Rider name" /></label>
+								<label class="sa-field"
+									>Delivery charges<input v-model="draftDelivery.charges" inputmode="decimal" placeholder="0" /></label>
+							</div>
+							<p class="sa-panel-note">Charges are collected with the order and booked as delivery income.</p>
+							<div class="sa-panel-actions">
+								<button v-if="sale.delivery" type="button" class="sa-btn sa-btn--ghost sa-btn--sm" @click="sale.delivery = null; panel = ''">
+									Remove
+								</button>
+								<button type="button" class="sa-btn sa-btn--ghost sa-btn--sm" @click="panel = ''">Cancel</button>
+								<button type="button" class="sa-btn sa-btn--sm" @click="applyDelivery">Book delivery</button>
+							</div>
+						</div>
+
 						<div v-if="totals.value" class="sa-totals">
 							<div>
 								<span>Subtotal</span><strong>{{ money(totals.value.gross) }}</strong>
@@ -1209,6 +1632,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 									</button>
 								</span>
 								<strong>{{ money(totals.value.tax) }}</strong>
+							</div>
+							<div v-if="totals.value.gift > 0">
+								<span>Gift card {{ sale.giftCard }}</span>
+								<strong>−{{ money(totals.value.gift) }}</strong>
+							</div>
+							<div v-if="totals.value.layawayAmount > 0">
+								<span>Layaway deposit</span>
+								<strong>−{{ money(totals.value.layawayAmount) }}</strong>
 							</div>
 							<div v-if="creditBalance > 0" class="sa-totals-owing">
 								<span>Balance due (udhaar)</span><strong>{{ money(creditBalance) }}</strong>
@@ -1294,7 +1725,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 	:global(body:has(.billing pre) *) {
 		visibility: hidden;
 	}
-	.billing pre {
+	.billing pre,
+	.billing .sa-qr,
+	.billing .sa-qr * {
 		visibility: visible !important;
 		position: absolute;
 		top: 0;

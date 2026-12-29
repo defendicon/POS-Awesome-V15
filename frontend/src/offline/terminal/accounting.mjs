@@ -28,6 +28,23 @@ import { averageCosts, costOf } from "./reports.mjs";
 //   Opening Balance Equity / Stock Adjustment.
 // - Party and custom-account opening balances post against Opening
 //   Balance Equity. Shift open/close is a drawer count, not a posting.
+// - Payroll: Dr Salaries Expense (net), Cr Cash/Bank or Salaries
+//   Payable when method is Payable. Paying a payable later is a
+//   manual journal (Dr Salaries Payable, Cr Cash/Bank).
+// - Service jobs / recurring invoices are Sale entries tagged
+//   serviceRef/recurringRef: like a sale, but gross credits Service
+//   Income (job) instead of Sales. Online-order sales are ordinary
+//   sales paid to Bank.
+// - Rentals: deposit Dr Cash/Bank, Cr Rental Deposits at checkout;
+//   at return Dr Rental Deposits (deposit) + Dr Cash/Bank/Receivable
+//   (extra due), Cr Rental Income (charges), Cr Cash/Bank (refund).
+//   Cancelling refunds the deposit the same way it was taken.
+// - Fixed assets: purchase Dr the asset account, Cr Cash/Bank,
+//   Accounts Payable (method Payable) or Opening Balance Equity
+//   (method Opening, assets owned before the book). Depreciation
+//   Dr Depreciation Expense, Cr Accumulated Depreciation. Disposal
+//   Dr Cash/Bank (proceeds) + Dr Accumulated Depreciation, Cr the
+//   asset account (cost), difference to Gain/Loss on Asset Disposal.
 
 const key = (value) => String(value ?? "").toLowerCase();
 const inRange = (date, from, to) =>
@@ -129,6 +146,15 @@ function journalLines(entries, precision, options) {
 		}
 	}
 	const postedPurchases = new Set();
+	// Layaway deposit spent by sales, for completed-layaway excess.
+	const layawaySpent = new Map();
+	for (const r of entries)
+		if ((r.kind === "Sale" || r.kind === "Return") && r.layawayRef)
+			layawaySpent.set(
+				r.layawayRef,
+				(layawaySpent.get(r.layawayRef) || 0n) +
+					(r.kind === "Sale" ? 1n : -1n) * m(r.layawayAmount),
+			);
 	for (const r of entries) {
 		if (r.kind === "Sale" || r.kind === "Return") {
 			const sale = r.kind === "Sale";
@@ -168,7 +194,31 @@ function journalLines(entries, precision, options) {
 					0n,
 					"Discount on sale" + who,
 				);
-				post(r, "Sales", 0n, gross, "Sale" + who);
+				post(
+					r,
+					"Gift Card Liability",
+					m(r.gift),
+					0n,
+					"Gift card redeemed" + who,
+				);
+				post(
+					r,
+					"Layaway Deposits",
+					m(r.layawayAmount),
+					0n,
+					"Layaway deposit applied" + who,
+				);
+				post(
+					r,
+					r.serviceRef ? "Service Income" : "Sales",
+					0n,
+					gross,
+					(r.serviceRef
+						? "Service job " + r.serviceRef
+						: r.recurringRef
+							? "Recurring invoice " + r.recurringRef
+							: "Sale") + who,
+				);
 				post(r, "Tax Payable", 0n, tax, "Output tax on sale" + who);
 			} else {
 				post(r, "Sales Returns", gross, 0n, "Sales return" + who);
@@ -200,6 +250,20 @@ function journalLines(entries, precision, options) {
 					0n,
 					balance,
 					"Credit cancelled by return" + who,
+				);
+				post(
+					r,
+					"Gift Card Liability",
+					0n,
+					m(r.gift),
+					"Gift card restored by return" + who,
+				);
+				post(
+					r,
+					"Layaway Deposits",
+					0n,
+					m(r.layawayAmount),
+					"Layaway deposit restored by return" + who,
 				);
 			}
 			let cogs = 0n;
@@ -328,6 +392,26 @@ function journalLines(entries, precision, options) {
 				post(r, "Inventory", value, 0n, note);
 				post(r, "Stock Adjustment", 0n, value, note);
 			}
+		} else if (r.kind === "Production") {
+			// Components become finished goods at rolled-up component
+			// cost: value moves inside Inventory, net zero, but the run
+			// stays visible in the day book and finished stock carries
+			// its cost into valuation/COGS through the cost pools.
+			const value = m(r.cost);
+			post(
+				r,
+				"Inventory",
+				value,
+				0n,
+				"Production finished goods · " + r.item,
+			);
+			post(
+				r,
+				"Inventory",
+				0n,
+				value,
+				"Production components consumed · " + (r.bom || r.item),
+			);
 		} else if (r.kind === "Customers" && m(r.openingBalance)) {
 			const amount = m(r.openingBalance);
 			post(
@@ -381,6 +465,232 @@ function journalLines(entries, precision, options) {
 					"Opening balance · " + r.name,
 				);
 				post(r, r.name, 0n, amount, "Opening balance · " + r.name);
+			}
+		} else if (r.kind === "GiftCards") {
+			const amount = m(r.amount);
+			post(
+				r,
+				methodAccount(r.method, options),
+				amount,
+				0n,
+				"Gift card issued · " + r.code,
+			);
+			post(
+				r,
+				"Gift Card Liability",
+				0n,
+				amount,
+				"Gift card issued · " + r.code,
+			);
+		} else if (r.kind === "Layaway") {
+			const deposit = m(r.deposit);
+			post(
+				r,
+				methodAccount(r.method, options),
+				deposit,
+				0n,
+				"Layaway deposit · " + r.reference,
+			);
+			post(
+				r,
+				"Layaway Deposits",
+				0n,
+				deposit,
+				"Layaway deposit · " + r.reference,
+			);
+			if (r.resolution && ["Cancelled", "Completed"].includes(r.status)) {
+				const settled =
+					r.status === "Cancelled"
+						? deposit
+						: deposit - (layawaySpent.get(r.reference) || 0n);
+				if (settled > 0n) {
+					const when = { ...r, date: r.resolutionDate || r.date };
+					post(
+						when,
+						"Layaway Deposits",
+						settled,
+						0n,
+						"Layaway deposit " +
+							(r.resolution === "Refund"
+								? "refunded"
+								: "converted to credit") +
+							" · " +
+							r.reference,
+					);
+					post(
+						when,
+						r.resolution === "Refund"
+							? methodAccount(r.resolutionMethod, options)
+							: "Accounts Receivable",
+						0n,
+						settled,
+						"Layaway deposit " +
+							(r.resolution === "Refund"
+								? "refunded"
+								: "converted to credit") +
+							" · " +
+							r.customer,
+					);
+				}
+			}
+		} else if (r.kind === "Delivery") {
+			const charges = m(r.charges);
+			if (charges > 0n) {
+				post(
+					r,
+					methodAccount(r.method, options),
+					charges,
+					0n,
+					"Delivery charges · " + r.saleRef,
+				);
+				post(
+					r,
+					"Delivery Income",
+					0n,
+					charges,
+					"Delivery charges · " + r.saleRef,
+				);
+				if (r.status === "Cancelled") {
+					const when = { ...r, date: r.statusDate || r.date };
+					post(
+						when,
+						"Delivery Income",
+						charges,
+						0n,
+						"Delivery cancelled · " + r.saleRef,
+					);
+					post(
+						when,
+						methodAccount(r.method, options),
+						0n,
+						charges,
+						"Delivery charges refunded · " + r.saleRef,
+					);
+				}
+			}
+		} else if (r.kind === "Payroll") {
+			const amount = m(r.net);
+			const note = "Salary " + r.month + " · " + r.employee;
+			post(r, "Salaries Expense", amount, 0n, note);
+			post(
+				r,
+				r.method === "Payable"
+					? "Salaries Payable"
+					: methodAccount(r.method, options),
+				0n,
+				amount,
+				note,
+			);
+		} else if (r.kind === "Assets") {
+			const amount = m(r.cost);
+			const account = r.account || "Fixed Assets";
+			const when = { ...r, date: r.purchaseDate, reference: r.code };
+			const note = "Fixed asset · " + r.name;
+			post(when, account, amount, 0n, note);
+			post(
+				when,
+				r.method === "Payable"
+					? "Accounts Payable"
+					: r.method === "Opening"
+						? "Opening Balance Equity"
+						: methodAccount(r.method, options),
+				0n,
+				amount,
+				note,
+			);
+		} else if (r.kind === "Depreciation") {
+			const amount = m(r.amount);
+			const note = "Depreciation " + r.month + " · " + r.asset;
+			post(r, "Depreciation Expense", amount, 0n, note);
+			post(r, "Accumulated Depreciation", 0n, amount, note);
+		} else if (r.kind === "AssetDisposals") {
+			const asset = entries.find(
+				(e) => e.kind === "Assets" && key(e.code) === key(r.asset),
+			);
+			const cost = m(asset?.cost);
+			const accumulated = entries
+				.filter(
+					(e) =>
+						e.kind === "Depreciation" &&
+						key(e.asset) === key(r.asset),
+				)
+				.reduce((sum, e) => sum + m(e.amount), 0n);
+			const proceeds = m(r.proceeds);
+			const note = "Asset disposal · " + (asset?.name || r.asset);
+			post(r, methodAccount(r.method, options), proceeds, 0n, note);
+			post(r, "Accumulated Depreciation", accumulated, 0n, note);
+			post(r, asset?.account || "Fixed Assets", 0n, cost, note);
+			const gain = proceeds + accumulated - cost;
+			if (gain > 0n) post(r, "Gain on Asset Disposal", 0n, gain, note);
+			else if (gain < 0n)
+				post(r, "Loss on Asset Disposal", -gain, 0n, note);
+		} else if (r.kind === "Rentals") {
+			const deposit = m(r.deposit);
+			const note = "Rental " + r.reference + " · " + r.customer;
+			post(
+				{ ...r, date: r.startDate || r.date },
+				methodAccount(r.depositMethod, options),
+				deposit,
+				0n,
+				"Rental deposit · " + note,
+			);
+			post(
+				{ ...r, date: r.startDate || r.date },
+				"Rental Deposits",
+				0n,
+				deposit,
+				"Rental deposit · " + note,
+			);
+			if (r.status === "Cancelled") {
+				post(
+					r,
+					"Rental Deposits",
+					deposit,
+					0n,
+					"Rental cancelled · " + note,
+				);
+				post(
+					r,
+					methodAccount(r.depositMethod, options),
+					0n,
+					deposit,
+					"Rental deposit refunded · " + note,
+				);
+			} else if (r.status === "Returned") {
+				const when = { ...r, date: r.returnDate || r.date };
+				const charges = m(r.charges),
+					refund = m(r.refund),
+					extra = m(r.extraDue);
+				post(
+					when,
+					"Rental Deposits",
+					deposit,
+					0n,
+					"Rental return · " + note,
+				);
+				post(
+					when,
+					r.payMethod === "Credit"
+						? "Accounts Receivable"
+						: methodAccount(r.payMethod, options),
+					extra,
+					0n,
+					"Rental charges extra · " + note,
+				);
+				post(
+					when,
+					"Rental Income",
+					0n,
+					charges,
+					"Rental charges · " + note,
+				);
+				post(
+					when,
+					methodAccount(r.depositMethod, options),
+					0n,
+					refund,
+					"Rental deposit refunded · " + note,
+				);
 			}
 		} else if (r.kind === "Journals") {
 			const amount = m(r.amount);
@@ -669,6 +979,30 @@ export function auditTrail(entries, users = [], limit = 200) {
 				return `${r.partyType === "Supplier" ? "Paid" : "Received"} ${r.amount} · ${r.party} (${r.method})`;
 			case "Expenses":
 				return `Expense ${r.account} · ${r.amount} (${r.method})`;
+			case "GiftCards":
+				return `Gift card ${r.code} issued · ${r.amount} (${r.method})`;
+			case "Installments":
+				return `Installment plan ${r.reference} · ${r.customer} · total ${r.total} for ${r.saleRef}`;
+			case "Layaway":
+				return `Layaway ${r.reference} · ${r.customer} · deposit ${r.deposit} · ${r.status}`;
+			case "Delivery":
+				return `Delivery ${r.reference} for ${r.saleRef} · ${r.customer} · ${r.status}`;
+			case "DigitalInvoices":
+				return `${r.mode} digital invoice ${r.reference} · ${r.status}${r.authorityNumber ? " · " + r.authorityNumber : ""}`;
+			case "Employees":
+				return `Employee ${r.code} ${r.name} · ${r.designation || ""} · salary ${r.salary}`;
+			case "Attendance":
+				return `Attendance ${r.employee} · ${r.date} · ${r.status}`;
+			case "Payroll":
+				return `Payroll ${r.month} · ${r.employee} · net ${r.net} (${r.method})`;
+			case "Assets":
+				return `Fixed asset ${r.code} ${r.name} · cost ${r.cost}`;
+			case "Depreciation":
+				return `Depreciation ${r.month} · ${r.asset} · ${r.amount}`;
+			case "AssetDisposals":
+				return `Asset disposal ${r.asset} · proceeds ${r.proceeds}`;
+			case "Budgets":
+				return `Budget ${r.month} · ${r.account} · ${r.amount}`;
 			case "Journals":
 				return `Journal ${r.debitAccount} Dr / ${r.creditAccount} Cr · ${r.amount}`;
 			case "Accounts":
