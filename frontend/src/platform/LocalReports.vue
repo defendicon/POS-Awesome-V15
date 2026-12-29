@@ -527,7 +527,12 @@ const partyCsvRows = (rows: Record<string, any>[]) => rows.map((r) => ({ ...r, .
 					<div class="sa-stat sa-stat-label">
 						Output tax <strong>{{ format(tax.data.outputTax) }}</strong>
 					</div>
-					<div class="sa-stat sa-stat-label">Input tax <strong>Not recorded</strong></div>
+					<div class="sa-stat sa-stat-label">
+						Input tax
+						<strong>{{
+							tax.data.inputTax == null ? "Not recorded" : format(tax.data.inputTax)
+						}}</strong>
+					</div>
 					<div class="sa-stat sa-stat-label">
 						Net tax <strong>{{ format(tax.data.netTax) }}</strong>
 					</div>

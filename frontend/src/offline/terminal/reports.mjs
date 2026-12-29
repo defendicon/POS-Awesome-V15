@@ -45,21 +45,23 @@ function divide(numerator, denominator) {
 
 // Weighted-average purchase cost per item, over ALL purchases (the report
 // date range never narrows the cost basis). Items never purchased (e.g.
-// opening stock only) have no cost basis and report a zero cost.
-function averageCosts(entries, precision) {
+// opening stock only) have no cost basis and report a zero cost. The cost
+// basis excludes input tax recorded on the line (tax is recoverable, not
+// part of inventory value); lines without tax are unchanged.
+export function averageCosts(entries, precision) {
 	const costs = new Map();
 	for (const r of entries) {
 		if (r.kind !== "Purchases") continue;
 		const token = key(r.item);
 		const cost = costs.get(token) || { total: 0n, quantity: 0n };
-		cost.total += minor(r.total, precision);
+		cost.total += minor(r.total, precision) - minor(r.tax, precision);
 		cost.quantity += micro(r.received);
 		costs.set(token, cost);
 	}
 	return costs;
 }
 // Cost in minor units of `quantity` (micro) base units of an item.
-function costOf(costs, item, quantity) {
+export function costOf(costs, item, quantity) {
 	const cost = costs.get(key(item));
 	if (!cost || cost.quantity <= 0n || !quantity) return 0n;
 	return divide(quantity * cost.total, cost.quantity);
@@ -383,20 +385,35 @@ export function salesByItem(entries, precision, from = "", to = "") {
 }
 
 export function taxSummary(entries, precision, from = "", to = "") {
-	let outputTax = 0n;
+	let outputTax = 0n,
+		inputTax = 0n,
+		recorded = false;
 	for (const r of entries) {
-		if (!["Sale", "Return"].includes(r.kind) || !inRange(r.date, from, to))
-			continue;
-		outputTax += (r.kind === "Sale" ? 1n : -1n) * minor(r.tax, precision);
+		if (!inRange(r.date, from, to)) continue;
+		if (r.kind === "Sale" || r.kind === "Return")
+			outputTax +=
+				(r.kind === "Sale" ? 1n : -1n) * minor(r.tax, precision);
+		else if (r.kind === "Purchases" && r.tax) {
+			// Input tax is the tax amount included in the purchase line
+			// total, entered per line on the Purchases register.
+			recorded = true;
+			inputTax += minor(r.tax, precision);
+		}
 	}
 	const output = money(outputTax, precision);
+	if (!recorded)
+		return {
+			outputTax: output,
+			inputTax: null,
+			netTax: output,
+			note: "No input tax recorded on purchases in this range, so net tax equals output tax on sales less returns. Enter the tax included in each purchase line total to claim it.",
+		};
+	const input = money(inputTax, precision);
 	return {
 		outputTax: output,
-		// Purchases record no tax split, so input tax cannot be derived
-		// from the local book; net tax is therefore the output tax alone.
-		inputTax: null,
-		netTax: output,
-		note: "Input tax is not recorded on purchases in the standalone book, so net tax equals output tax on sales less returns.",
+		inputTax: input,
+		netTax: money(outputTax - inputTax, precision),
+		note: "Input tax is the tax included in purchase line totals. A negative net tax is a refund/credit carried forward.",
 	};
 }
 

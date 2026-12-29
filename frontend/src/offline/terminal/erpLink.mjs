@@ -14,6 +14,10 @@ export function recordsForERP(book, users) {
 	const invoices = new Map();
 	for (const r of book.entries) {
 		if (r.kind === "Adjustments" && r.origin === "ERPNext") continue;
+		// Local accounting registers the ERPNext inbox does not understand
+		// yet (khata payments, chart additions, manual journals). Sending
+		// them would fail the whole batch as an unsupported record.
+		if (["Payments", "Accounts", "Journals"].includes(r.kind)) continue;
 		if (r.kind !== "Purchases") {
 			output.push(r);
 			continue;

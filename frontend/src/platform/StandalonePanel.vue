@@ -5,6 +5,7 @@ import LocalDrawer from "./LocalDrawer.vue";
 import LocalBilling from "./LocalBilling.vue";
 import RegisterBook from "./RegisterBook.vue";
 import LocalDashboard from "./LocalDashboard.vue";
+import LocalAccounting from "./LocalAccounting.vue";
 import type { TerminalHost } from "./terminalHost";
 import { receiptText } from "../offline/terminal/billing.mjs";
 
@@ -61,7 +62,9 @@ const selected = ref(""),
 const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
-const page = ref<"overview" | "billing" | "shift" | "ERPNext" | "records" | "staff" | "settings">("overview");
+const page = ref<
+	"overview" | "billing" | "shift" | "ERPNext" | "records" | "accounting" | "staff" | "settings"
+>("overview");
 const password = ref(""),
 	confirmation = ref("");
 const reset = ref<Staff>();
@@ -221,6 +224,14 @@ onMounted(() => void send("status"));
 							@click="navigate('records')"
 						>
 							<v-icon icon="mdi-clipboard-list-outline" />records
+						</button>
+						<button
+							class="sa-nav-btn"
+							:class="{ active: page === 'accounting' }"
+							:aria-current="page === 'accounting' ? 'page' : undefined"
+							@click="navigate('accounting')"
+						>
+							<v-icon icon="mdi-book-open-page-variant-outline" />Accounting
 						</button>
 						<button
 							class="sa-nav-btn"
@@ -685,6 +696,12 @@ onMounted(() => void send("status"));
 					</div>
 					<div v-else-if="admin && page === 'records' && state.settings" style="margin-top: 20px">
 						<RegisterBook :host="host" :settings="state.settings" />
+					</div>
+					<div
+						v-else-if="admin && page === 'accounting' && state.settings"
+						style="margin-top: 20px"
+					>
+						<LocalAccounting :host="host" :settings="state.settings" :users="state.users" />
 					</div>
 
 					<template v-else-if="state.settings">

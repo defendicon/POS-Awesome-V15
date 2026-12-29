@@ -18,6 +18,7 @@ describe("standalone POS UI contract", () => {
 			"overview",
 			"shift",
 			"records",
+			"Accounting",
 			"ERPNext",
 			"settings",
 			"staff",
@@ -125,6 +126,23 @@ describe("standalone POS UI contract", () => {
 			"Start billing",
 		]) {
 			expect(dashboard, text).toContain(text);
+		}
+
+		const accounting = read("platform/LocalAccounting.vue");
+		for (const text of [
+			"Chart of Accounts",
+			"Day Book",
+			"Ledger",
+			"Trial Balance",
+			"Balance Sheet",
+			"Cash &amp; Bank",
+			"Audit Log",
+			"Journal voucher",
+			"Save journal voucher",
+			"Save account",
+			"Download CSV",
+		]) {
+			expect(accounting, text).toContain(text);
 		}
 
 		const drawer = read("platform/LocalDrawer.vue");

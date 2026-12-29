@@ -26,7 +26,7 @@ recent sales and alerts. Records → Reports adds Profit & Loss (revenue excl.
 tax, COGS at weighted-average purchase cost, expenses by account, net profit),
 stock valuation with low-stock flags (item reorder level, else 5), customer and
 supplier party balances with 0–30/31–60/61–90/90+ ageing, sales by item, a tax
-summary (output tax; purchase input tax is not recorded) and expenses by
+summary (output tax less recorded purchase input tax) and expenses by
 account. Each report downloads as CSV.
 
 Khata (credit) accounting: the append-only **Payments** register records money
@@ -38,6 +38,46 @@ enforced, and opening balances on customers/suppliers count from day one.
 Items gain optional reorder level and brand; customers gain address. Billing
 also supports hold/recall sales (kept on the device), receipt search, and
 keyboard shortcuts F2 discount, F4 customer, F6 hold, F9 pay.
+
+## Double-entry accounting
+
+The administrator **Accounting** page derives a full double-entry journal by
+replaying the local book; there is no stored journal and no migration, so
+older backups gain accounting automatically. Sales post Dr Cash/Bank/Mobile
+Wallet (JazzCash/Easypaisa/Raast methods) and Dr Accounts Receivable for the
+udhaar balance, Dr Discount Allowed, Cr Sales and Cr Tax Payable, plus
+Dr Cost of Goods Sold / Cr Inventory at weighted-average purchase cost.
+Returns mirror this through Sales Returns. Purchases post Dr Inventory and
+Dr Input Tax Receivable against Cr Accounts Payable, with the paid part
+settled to Cash/Bank; khata Payments settle receivable/payable; Expenses
+debit their named account (auto-added to the chart); opening stock and
+stock adjustments value at average cost against Opening Balance Equity /
+Stock Adjustment; customer, supplier and custom-account opening balances
+post against Opening Balance Equity. Shift open/close is a drawer count,
+not a posting.
+
+Tabs: **Chart of Accounts** (seeded retail chart plus custom accounts added
+on the page or via Records → Accounts; tap a row for its ledger), **Day
+Book** (every posting, date-filtered, with a journal-voucher form for
+drawings, capital, loans and corrections — contra/receipt/payment are
+covered by Payments and Journals), **Ledger** (running Dr/Cr balance),
+**Trial Balance**, **Profit & Loss** (from the journal, so manual journals
+and stock adjustments are included and it can differ from Records →
+Reports by those entries), **Balance Sheet** (retained profit in equity;
+Assets = Liabilities + Equity), **Cash & Bank** (daily closing balance per
+cash/bank/wallet account) and **Audit Log** (who recorded what, latest
+first, filterable by user, derived from the entries). Every tab downloads
+as CSV. Journal vouchers are append-only and both accounts must exist in
+the chart; correct mistakes with a reversing voucher.
+
+Purchase input tax: the optional `tax` column on each Purchases line is the
+tax amount **included in that line's total** (rate × quantity). Invoice
+total, paid and outstanding are unchanged; the tax is claimed in the tax
+report (net tax = output − input, negative means credit carried forward)
+and excluded from inventory cost, since it is recoverable. Leave it blank
+when the supplier charged no tax. ERPNext sync does not send Payments,
+Accounts or Journals yet — the integration inbox would reject them — so
+khata and manual journals stay local until server posting is added.
 
 ## Offline setup
 
@@ -67,9 +107,11 @@ Import a UTF-8 comma-separated CSV or the first sheet of an Excel .xlsx workbook
 | Customers | code,name,phone,list,address,creditLimit,openingBalance |
 | Units | item,unit,factor,barcode |
 | Prices | list,item,unit,rate |
-| Purchases | reference,date,supplier,item,unit,quantity,rate,paid,method |
+| Purchases | reference,date,supplier,item,unit,quantity,rate,paid,method,tax |
 | Expenses | reference,date,account,amount,method,remarks |
 | Payments | reference,date,partyType,party,amount,method,remarks |
+| Accounts | code,name,type,group,openingBalance |
+| Journals | reference,date,debitAccount,creditAccount,amount,narration |
 
 Category, phone, barcode and remarks may be blank. A blank list uses the company default. Use item and supplier codes. Add alternate units before their prices or purchases. Each barcode is unique. Use the payment method names configured in Settings. Enter zero paid for a credit purchase. In 0.36 purchases record one item per supplier reference, showing total, outstanding and quantity received in base units. Expenses require a unique reference. Both registers are append-only. Use sample data while testing.
 

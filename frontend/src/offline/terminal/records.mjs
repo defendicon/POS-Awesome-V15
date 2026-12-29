@@ -4,13 +4,90 @@ export const columns = {
 	Suppliers: "code name phone openingBalance",
 	Units: "item unit factor barcode",
 	Prices: "list item unit rate",
-	Purchases: "reference date supplier item unit quantity rate paid method",
+	// `tax` (appended last, optional) is the input tax included in the
+	// line total; blank keeps pre-tax books and imports unchanged.
+	Purchases:
+		"reference date supplier item unit quantity rate paid method tax",
 	Opening: "reference date item unit quantity",
 	Adjustments: "reference date item unit direction quantity reason",
 	Expenses: "reference date account amount method remarks",
 	// Khata: money received from customers / paid to suppliers, append-only.
 	Payments: "reference date partyType party amount method remarks",
+	// Chart-of-accounts additions; seeded accounts live in seededAccounts.
+	Accounts: "code name type group openingBalance",
+	// Manual journal voucher, append-only. Contra/receipt/payment vouchers
+	// are covered by Payments and Journals; do not add duplicates.
+	Journals: "reference date debitAccount creditAccount amount narration",
 };
+// Seeded retail chart of accounts. The derived journal in accounting.mjs
+// posts to these names; custom Accounts records extend the chart and may
+// not reuse a seeded name. Expense account names typed on Expenses rows
+// also join the chart automatically as Expense accounts.
+export const seededAccounts = [
+	{ code: "1000", name: "Cash in Hand", type: "Asset", group: "Cash & Bank" },
+	{ code: "1010", name: "Bank", type: "Asset", group: "Cash & Bank" },
+	{
+		code: "1020",
+		name: "Mobile Wallet",
+		type: "Asset",
+		group: "Cash & Bank",
+	},
+	{
+		code: "1100",
+		name: "Accounts Receivable",
+		type: "Asset",
+		group: "Receivables",
+	},
+	{
+		code: "1110",
+		name: "Input Tax Receivable",
+		type: "Asset",
+		group: "Receivables",
+	},
+	{ code: "1200", name: "Inventory", type: "Asset", group: "Stock" },
+	{
+		code: "2000",
+		name: "Accounts Payable",
+		type: "Liability",
+		group: "Payables",
+	},
+	{ code: "2100", name: "Tax Payable", type: "Liability", group: "Payables" },
+	{ code: "3000", name: "Capital", type: "Equity", group: "Equity" },
+	{ code: "3010", name: "Drawings", type: "Equity", group: "Equity" },
+	{
+		code: "3020",
+		name: "Opening Balance Equity",
+		type: "Equity",
+		group: "Equity",
+	},
+	{ code: "4000", name: "Sales", type: "Income", group: "Income" },
+	{ code: "4010", name: "Sales Returns", type: "Income", group: "Income" },
+	{
+		code: "5000",
+		name: "Cost of Goods Sold",
+		type: "Expense",
+		group: "Cost of Sales",
+	},
+	{
+		code: "5010",
+		name: "Discount Allowed",
+		type: "Expense",
+		group: "Cost of Sales",
+	},
+	{
+		code: "5020",
+		name: "Stock Adjustment",
+		type: "Expense",
+		group: "Cost of Sales",
+	},
+];
+export const accountTypes = [
+	"Asset",
+	"Liability",
+	"Equity",
+	"Income",
+	"Expense",
+];
 // Fields that may be left blank (also keeps older import files valid).
 export const optionalFields = [
 	"phone",
@@ -23,6 +100,9 @@ export const optionalFields = [
 	"address",
 	"creditLimit",
 	"openingBalance",
+	"tax",
+	"group",
+	"narration",
 ];
 const key = (...parts) => JSON.stringify(parts.map((x) => x.toLowerCase()));
 // Replay immutable movement snapshots, including receipts from 0.36.
@@ -166,6 +246,7 @@ export function applyRows(book, data, state, admin, now) {
 						"Opening",
 						"Adjustments",
 						"Payments",
+						"Journals",
 					].includes(kind)),
 			"Already recorded",
 		);
@@ -222,6 +303,12 @@ export function applyRows(book, data, state, admin, now) {
 							BigInt(Math.round(qty * 1e6)) *
 							BigInt(Math.round(rate * scale));
 						const total = Number((product + 500000n) / 1000000n);
+						if (r.tax) {
+							const tax = Math.round(
+								decimal("tax", cfg.precision) * scale,
+							);
+							check(tax <= total, "Input tax exceeds line total");
+						}
 						const paid = Math.round(
 							decimal("paid", cfg.precision) * scale,
 						);
@@ -255,6 +342,48 @@ export function applyRows(book, data, state, admin, now) {
 				index.has(key(master, r.party)) &&
 					!entries[index.get(key(master, r.party))].erpDisabled,
 				"Unknown " + r.partyType.toLowerCase(),
+			);
+			decimal("amount", cfg.precision, true);
+		}
+		if (kind === "Accounts") {
+			check(accountTypes.includes(r.type), "Choose account type");
+			check(
+				!seededAccounts.some(
+					(a) => a.name.toLowerCase() === r.name.toLowerCase(),
+				),
+				"Name is a seeded account",
+			);
+			check(
+				!entries.some(
+					(e) =>
+						e.kind === "Accounts" &&
+						e.name.toLowerCase() === r.name.toLowerCase() &&
+						key("Accounts", e.code) !== token,
+				),
+				"Account name already exists",
+			);
+		}
+		if (kind === "Journals") {
+			const known = new Set([
+				...seededAccounts.map((a) => a.name.toLowerCase()),
+				...entries
+					.filter((e) => e.kind === "Accounts")
+					.map((e) => e.name.toLowerCase()),
+				...entries
+					.filter((e) => e.kind === "Expenses" && e.account)
+					.map((e) => e.account.toLowerCase()),
+			]);
+			check(
+				known.has(r.debitAccount.toLowerCase()),
+				"Unknown debit account",
+			);
+			check(
+				known.has(r.creditAccount.toLowerCase()),
+				"Unknown credit account",
+			);
+			check(
+				r.debitAccount.toLowerCase() !== r.creditAccount.toLowerCase(),
+				"Debit and credit accounts must differ",
 			);
 			decimal("amount", cfg.precision, true);
 		}

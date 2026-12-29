@@ -3,6 +3,7 @@ import { computed, ref, onMounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import LocalReports from "./LocalReports.vue";
 import { columns, inventory, optionalFields } from "../offline/terminal/records.mjs";
+import { chartOfAccounts } from "../offline/terminal/accounting.mjs";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
 type Row = Record<string, string>;
 const views = {
@@ -58,7 +59,17 @@ const choices = computed<Record<string, string[]>>(() => ({
 	party: entries.value
 		.filter((r) => r.kind === (form.value.partyType === "Supplier" ? "Suppliers" : "Customers"))
 		.map((r) => r.code!),
-	account: [...new Set(entries.value.filter((r) => r.kind === "Expenses").map((r) => r.account!))],
+	account: [
+		...new Set([
+			...entries.value.filter((r) => r.kind === "Expenses").map((r) => r.account!),
+			...chartOfAccounts(entries.value)
+				.filter((a: any) => a.type === "Expense")
+				.map((a: any) => a.name),
+		]),
+	],
+	type: ["Asset", "Liability", "Equity", "Income", "Expense"],
+	debitAccount: chartOfAccounts(entries.value).map((a: any) => a.name),
+	creditAccount: chartOfAccounts(entries.value).map((a: any) => a.name),
 	brand: [...new Set(entries.value.filter((r) => r.brand).map((r) => r.brand!))],
 	method: [props.settings.cash, props.settings.bank].filter(Boolean),
 	supplier: entries.value.filter((r) => r.kind === "Suppliers").map((r) => r.code!),
@@ -187,6 +198,18 @@ onMounted(() => act(() => request()));
 					Optional: address, creditLimit (blank = unlimited, 0 = no credit) and openingBalance
 					(udhaar already owed when you start).
 				</p>
+				<p v-if="kind === 'Purchases'" class="sa-help">
+					Optional tax is the input tax included in the line total; it is claimed in the tax report
+					and excluded from stock cost. Leave blank if the supplier charged no tax.
+				</p>
+				<p v-if="kind === 'Accounts'" class="sa-help">
+					Custom chart-of-accounts entries for the Accounting page. Seeded accounts (Cash in Hand,
+					Bank, Sales, …) already exist; opening balance posts against Opening Balance Equity.
+				</p>
+				<p v-if="kind === 'Journals'" class="sa-help">
+					Manual journal vouchers for drawings, capital, loans and corrections. Accounts must exist
+					in the chart; vouchers cannot be edited.
+				</p>
 				<p v-if="kind === 'Items'" class="sa-help">
 					Optional: reorderLevel for low-stock alerts and brand.
 				</p>
@@ -251,7 +274,7 @@ onMounted(() => act(() => request()));
 							<label class="sa-field" v-for="field in fields" :key="field"
 								>{{ field }}
 								<select
-									v-if="['method', 'direction', 'partyType'].includes(field)"
+									v-if="['method', 'direction', 'partyType', 'type'].includes(field)"
 									v-model="form[field]"
 								>
 									<option v-for="m in choices[field]" :key="m">{{ m }}</option>
@@ -276,7 +299,7 @@ onMounted(() => act(() => request()));
 								<strong>Line {{ i + 2 }}</strong>
 								<label
 									class="sa-field"
-									v-for="f in ['item', 'unit', 'quantity', 'rate']"
+									v-for="f in ['item', 'unit', 'quantity', 'rate', 'tax']"
 									:key="f"
 									>{{ f }}
 									<input
@@ -296,7 +319,9 @@ onMounted(() => act(() => request()));
 								<button
 									type="button"
 									class="sa-btn sa-btn--soft"
-									@click="lines.push({ item: '', unit: '', quantity: '', rate: '' })"
+									@click="
+										lines.push({ item: '', unit: '', quantity: '', rate: '', tax: '' })
+									"
 								>
 									<v-icon icon="mdi-plus" />Add purchase line
 								</button>

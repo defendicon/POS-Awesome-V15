@@ -394,7 +394,34 @@ describe("standalone reports", () => {
 		expect(tax.outputTax).toBe(29.5);
 		expect(tax.inputTax).toBeNull();
 		expect(tax.netTax).toBe(29.5);
-		expect(tax.note).toMatch(/not recorded on purchases/);
+		expect(tax.note).toMatch(/No input tax recorded/);
+	});
+
+	it("nets recorded purchase input tax against output tax", () => {
+		const withTax = [
+			...entries,
+			{
+				kind: "Purchases",
+				reference: "P3",
+				date: "2026-12-10",
+				supplier: "S1",
+				item: "TEA",
+				unit: "Pc",
+				quantity: "10",
+				rate: "118",
+				paid: "1180",
+				method: "Cash",
+				tax: "180",
+				received: 10,
+				total: 1180,
+				invoiceTotal: 1180,
+				outstanding: 0,
+			},
+		];
+		const tax = taxSummary(withTax, precision, "2026-12-01", "2026-12-31");
+		expect(tax.outputTax).toBe(29.5);
+		expect(tax.inputTax).toBe(180);
+		expect(tax.netTax).toBe(-150.5);
 	});
 
 	it("builds a daily sales series ending today, oldest first", () => {
