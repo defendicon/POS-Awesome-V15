@@ -22,7 +22,7 @@ original.
 
 The administrator overview is a dashboard: today sales/net, receivables,
 payables, low-stock count, expenses this month, a 7-day sales chart, top items,
-recent sales and alerts. Records → Reports adds Profit & Loss (revenue excl.
+recent sales and alerts. Reports adds Profit & Loss (revenue excl.
 tax, COGS at weighted-average purchase cost, expenses by account, net profit),
 stock valuation with low-stock flags (item reorder level, else 5), customer and
 supplier party balances with 0–30/31–60/61–90/90+ ageing, sales by item, a tax
@@ -57,12 +57,12 @@ post against Opening Balance Equity. Shift open/close is a drawer count,
 not a posting.
 
 Tabs: **Chart of Accounts** (seeded retail chart plus custom accounts added
-on the page or via Records → Accounts; tap a row for its ledger), **Day
+on the page or via Accounting → Registers → Accounts; tap a row for its ledger), **Day
 Book** (every posting, date-filtered, with a journal-voucher form for
 drawings, capital, loans and corrections — contra/receipt/payment are
 covered by Payments and Journals), **Ledger** (running Dr/Cr balance),
 **Trial Balance**, **Profit & Loss** (from the journal, so manual journals
-and stock adjustments are included and it can differ from Records →
+and stock adjustments are included and it can differ from the Reports
 Reports by those entries), **Balance Sheet** (retained profit in equity;
 Assets = Liabilities + Equity), **Cash & Bank** (daily closing balance per
 cash/bank/wallet account) and **Audit Log** (who recorded what, latest
@@ -81,7 +81,7 @@ khata and manual journals stay local until server posting is added.
 
 ## Phase 3: labels, quotes, orders, cheques, promotions, loyalty
 
-- **Barcode labels** (Records → Labels): select items and copies, choose
+- **Barcode labels** (Inventory → Labels): select items and copies, choose
   38×25 mm, 50×30 mm or an A4 sheet grid (default from Settings →
   Loyalty/Promotions), optionally show the store name, and print. The
   barcode is the item barcode, or its code when none is set, encoded as
@@ -92,21 +92,21 @@ khata and manual journals stay local until server posting is added.
   Open quotes list under the catalog; **Convert to sale** loads the cart
   and marks the quote Converted, **Expire** closes it. Only the status can
   change after saving.
-- **Purchase orders** (Records → Orders): multi-line orders grouped by
+- **Purchase orders** (Purchases → Orders): multi-line orders grouped by
   supplier + reference; they do not move stock. **Receive order** creates
   the unpaid Purchases invoice and marks the order Received, adding stock.
   Only the status can change after saving.
-- **Purchase returns** (Records → PurchaseReturns): append-only goods sent
+- **Purchase returns** (Purchases → PurchaseReturns): append-only goods sent
   back to a supplier. Stock and the supplier payable both reduce, party
   balances show a Returns column, and accounting posts Dr Accounts
   Payable / Cr Inventory. Correct mistakes with a new purchase.
-- **Cheque register** (Records → Cheques): party, bank, cheque number,
+- **Cheque register** (Parties → Cheques): party, bank, cheque number,
   amount, due date and status Pending → Deposited → Cleared/Bounced.
   Amount and party lock after saving; status, due date and remarks can
   change. Cheques due within 7 days (or overdue) appear in dashboard
   alerts. Cheques are a register only — record the money itself in
   Payments when it clears.
-- **Promotions** (Records → Promotions): percent or amount offers with an
+- **Promotions** (Accounting → Registers → Promotions): percent or amount offers with an
   optional minimum subtotal and active Yes/No. Applying a promotion in
   Billing **replaces** the manual discount (they never stack).
 - **Loyalty** (Settings → Loyalty/Promotions): when enabled, named
@@ -173,9 +173,26 @@ reprints match; the `TOTAL <amount>` line format is unchanged.
 The app is modular: `frontend/src/platform/modules.ts` is the registry
 (id, label, icon, page, roles, order, optional, component) that drives
 the sidebar and routing. Settings → **Modules** switches optional
-modules (shift, records, Accounting, ERPNext, staff) off per store;
-Billing, overview and settings always stay on and disabled pages are
-blocked. To add a module: build its component under
+modules off per store; Overview, Billing and Settings always stay on
+and disabled pages are blocked. (A pre-split `records` toggle still
+maps to the register modules it split into.)
+
+Module map — every register has one home:
+
+| Module | Contents |
+| --- | --- |
+| Overview | Dashboard KPIs, chart, alerts, sample data |
+| Billing | Sales only; **Save quote** stays as an action |
+| Quotations | Quotes list, convert to sale, expire/cancel |
+| Purchases | Purchases, Orders, PurchaseReturns, Suppliers |
+| Inventory | Items, Units, Prices, Opening, Adjustments, Inventory, Ledger, Labels |
+| Parties | Customers, Suppliers, Payments (khata), Cheques |
+| Reports | P&L, stock valuation, party balances, tax, CSV export |
+| Accounting | Statements (chart/day book/ledger/trial/P&L/balance sheet/cash-bank/audit) + Expenses, Accounts, Journals, Promotions registers |
+| Shift | Drawer open/close and history |
+| ERPNext | Optional link, sync and reconciliation |
+| Settings | Store, tax, receipt, billing rules, payments, appearance, modules, loyalty, backup |
+| Staff | Cashiers, PINs, enable/disable | To add a module: build its component under
 `frontend/src/platform/`, add one registry entry, add any record kinds
 to `columns` in `records.mjs` (filtering them in `erpLink.mjs` if
 ERPNext does not understand them), and add any settings to the whitelist
@@ -184,6 +201,40 @@ in `standalone.mjs` with defaults plus a Settings section.
 Uninstall/installer polish (NSIS shortcuts and an uninstall entry in the
 app folder) is deferred to finalization; testing builds remain the
 ready-to-run zip.
+
+## Module roadmap: what remains for a complete app
+
+Done: Overview dashboard, Billing, Quotations, Purchases, Inventory,
+Parties (khata), Reports, Accounting (double-entry), Shift, ERPNext
+link, Settings customization, Staff, sample data, backup/restore.
+
+Remaining, in priority order for a proper retail accounting app:
+
+**Must-have next**
+1. **Bank reconciliation** — match bank statement lines to book entries; without it bank balances are unverified.
+2. **Batch/expiry tracking** — pharmacy/grocery table stakes; FEFO selling and expiry alerts.
+3. **FBR/PRA digital invoicing** — Pakistan tax compliance (POS ID, QR on receipt) for registered retailers.
+4. **Advanced permissions** — per-role limits beyond admin/cashier (discount/refund/void approvals exist; a permission matrix does not).
+5. **Backup scheduling + cloud copy** — automatic dated backups instead of manual only.
+6. **Data export center** — full-book Excel export (items/parties/ledgers) for accountant handover; reports already export CSV.
+
+**Nice-to-have**
+7. **HR/Payroll** — attendance, salary slips; shops often run this separately.
+8. **Fixed assets & depreciation** — asset register with monthly depreciation journals.
+9. **Budgets & targets** — monthly expense/sales budgets vs actual.
+10. **Multi-warehouse & transfers** — one warehouse today; godown transfers for larger stores.
+11. **Gift cards & installments/layaway** — stored-value and qist sales.
+12. **Delivery management** — home-delivery orders, rider assignment, delivery charges.
+13. **Service/repair jobs** — job cards for electronics/mobile shops.
+14. **CRM & campaigns** — customer segments, WhatsApp/SMS offers (reminders exist).
+15. **E-commerce / online store sync** — catalog and orders from a web shop.
+16. **Multi-branch** — branch-wise stock/books with consolidation.
+17. **Manufacturing/BOM** — production and raw-material consumption (different trade).
+18. **Serial numbers, rental, subscriptions** — niche verticals.
+19. **Customer/supplier portal** — online statements; needs a hosted service.
+
+ERPNext-side posting for khata Payments, Accounts, Journals and the
+Phase 3 registers also remains server work; local books are complete.
 
 ## Offline setup
 
@@ -202,7 +253,7 @@ Keep the administrator PIN safe. There is no remote reset or portable restore in
 
 ## Local records in Windows pilot 0.36.0
 
-Sign in as administrator and open **Records**. Select a register, enter a row and use **Save record**. Search matches codes, names, barcodes and other displayed values. Clear the search to see the latest 100 matches. Edit existing master rows by their fixed keys. Changing currency, precision or warehouse is blocked once records exist.
+Sign in as administrator and open **Inventory** (or Purchases/Parties for their registers). Select a register, enter a row and use **Save record**. Search matches codes, names, barcodes and other displayed values. Clear the search to see the latest 100 matches. Edit existing master rows by their fixed keys. Changing currency, precision or warehouse is blocked once records exist.
 
 Import a UTF-8 comma-separated CSV or the first sheet of an Excel .xlsx workbook. Use the headings below, including optional columns. Format codes, barcodes and phone numbers as text to preserve leading zeros. Use YYYY-MM-DD for dates. Review the first five rows and count before confirming. Files are limited to 2 MB, 10,000 rows and a 4 million character serialized request. Split larger files into smaller batches. Use trusted files only.
 

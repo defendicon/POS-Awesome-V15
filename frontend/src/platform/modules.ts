@@ -1,13 +1,16 @@
 import type { Component } from "vue";
 import LocalBilling from "./LocalBilling.vue";
+import LocalQuotations from "./LocalQuotations.vue";
 import LocalDrawer from "./LocalDrawer.vue";
 import RegisterBook from "./RegisterBook.vue";
-import LocalAccounting from "./LocalAccounting.vue";
+import LocalAccountingPage from "./LocalAccountingPage.vue";
 import LocalERP from "./LocalERP.vue";
 
 // Standalone module registry: the sidebar navigation and page routing
 // in StandalonePanel are driven from this list. To add a module:
-//   1. Build its component under frontend/src/platform/.
+//   1. Build its component under frontend/src/platform/ (or reuse
+//      RegisterBook with a `registerKinds` subset for register-style
+//      modules).
 //   2. Add one entry here (id, label, icon, page, roles, order).
 //   3. If it needs records, add the kind to
 //      frontend/src/offline/terminal/records.mjs `columns` (and filter
@@ -16,8 +19,19 @@ import LocalERP from "./LocalERP.vue";
 //      frontend/src/offline/terminal/standalone.mjs with defaults, and
 //      a section in the Settings tabs.
 // Optional modules can be switched off in Settings → Modules; the nav
-// entry disappears and the page is blocked. Billing, overview and
-// settings are always on so the store can never lock itself out.
+// entry disappears and the page is blocked. Overview, Billing and
+// Settings are always on so the store can never lock itself out.
+//
+// Module map (where every register lives):
+//   Billing     sales only (Save quote stays as an action)
+//   Quotations  quotes list, convert to sale, expire/cancel
+//   Purchases   Purchases, Orders, PurchaseReturns, Suppliers
+//   Inventory   Items, Units, Prices, Opening, Adjustments,
+//               Inventory stock view, Ledger, Labels
+//   Parties     Customers, Suppliers, Payments (khata), Cheques
+//   Reports     P&L, stock valuation, party balances, tax, CSV
+//   Accounting  statements + Expenses/Accounts/Journals/Promotions
+//               registers
 export interface StandaloneModule {
 	id: string;
 	label: string;
@@ -27,45 +41,91 @@ export interface StandaloneModule {
 	order: number;
 	optional?: boolean;
 	component?: Component;
+	// RegisterBook subset for register-style modules.
+	registerKinds?: string[];
 }
 
 export const standaloneModules: StandaloneModule[] = [
+	{
+		id: "overview",
+		label: "Overview",
+		icon: "mdi-view-dashboard-outline",
+		page: "overview",
+		roles: ["admin"],
+		order: 1,
+	},
 	{
 		id: "billing",
 		label: "Billing",
 		icon: "mdi-cash-register",
 		page: "billing",
 		roles: ["admin", "cashier"],
-		order: 1,
+		order: 2,
 		component: LocalBilling,
 	},
 	{
-		id: "overview",
-		label: "overview",
-		icon: "mdi-view-dashboard-outline",
-		page: "overview",
-		roles: ["admin"],
-		order: 2,
-	},
-	{
-		id: "shift",
-		label: "shift",
-		icon: "mdi-clock-outline",
-		page: "shift",
-		roles: ["admin"],
+		id: "quotations",
+		label: "Quotations",
+		icon: "mdi-file-document-outline",
+		page: "quotations",
+		// Quotes were cashier-accessible from Billing; keep that access.
+		roles: ["admin", "cashier"],
 		order: 3,
 		optional: true,
-		component: LocalDrawer,
+		component: LocalQuotations,
 	},
 	{
-		id: "records",
-		label: "records",
-		icon: "mdi-clipboard-list-outline",
-		page: "records",
+		id: "purchases",
+		label: "Purchases",
+		icon: "mdi-cart-arrow-down",
+		page: "purchases",
 		roles: ["admin"],
 		order: 4,
 		optional: true,
 		component: RegisterBook,
+		registerKinds: ["Purchases", "Orders", "PurchaseReturns", "Suppliers"],
+	},
+	{
+		id: "inventory",
+		label: "Inventory",
+		icon: "mdi-package-variant-closed",
+		page: "inventory",
+		roles: ["admin"],
+		order: 5,
+		optional: true,
+		component: RegisterBook,
+		registerKinds: [
+			"Items",
+			"Units",
+			"Prices",
+			"Opening",
+			"Adjustments",
+			"Inventory",
+			"Ledger",
+			"Labels",
+		],
+	},
+	{
+		id: "parties",
+		label: "Parties",
+		icon: "mdi-account-group-outline",
+		page: "parties",
+		roles: ["admin"],
+		order: 6,
+		optional: true,
+		component: RegisterBook,
+		registerKinds: ["Customers", "Suppliers", "Payments", "Cheques"],
+	},
+	{
+		id: "reports",
+		label: "Reports",
+		icon: "mdi-chart-box-outline",
+		page: "reports",
+		roles: ["admin"],
+		order: 7,
+		optional: true,
+		component: RegisterBook,
+		registerKinds: ["Reports"],
 	},
 	{
 		id: "accounting",
@@ -73,9 +133,19 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-book-open-page-variant-outline",
 		page: "accounting",
 		roles: ["admin"],
-		order: 5,
+		order: 8,
 		optional: true,
-		component: LocalAccounting,
+		component: LocalAccountingPage,
+	},
+	{
+		id: "shift",
+		label: "Shift",
+		icon: "mdi-clock-outline",
+		page: "shift",
+		roles: ["admin"],
+		order: 9,
+		optional: true,
+		component: LocalDrawer,
 	},
 	{
 		id: "erpnext",
@@ -83,35 +153,46 @@ export const standaloneModules: StandaloneModule[] = [
 		icon: "mdi-sync",
 		page: "ERPNext",
 		roles: ["admin"],
-		order: 6,
+		order: 10,
 		optional: true,
 		component: LocalERP,
 	},
 	{
 		id: "settings",
-		label: "settings",
+		label: "Settings",
 		icon: "mdi-cog-outline",
 		page: "settings",
 		roles: ["admin"],
-		order: 7,
+		order: 11,
 	},
 	{
 		id: "staff",
-		label: "staff",
+		label: "Staff",
 		icon: "mdi-account-multiple-outline",
 		page: "staff",
 		roles: ["admin"],
-		order: 8,
+		order: 12,
 		optional: true,
 	},
 ];
 
 export const optionalModules = standaloneModules.filter((m) => m.optional);
 
+// Stores created before the module split may have the old "records"
+// module disabled; that now covers the register modules it split into.
+const legacyDisabled: Record<string, string[]> = {
+	records: ["purchases", "inventory", "parties", "reports"],
+};
+
+export function expandDisabled(disabled: string[] = []) {
+	return [...new Set(disabled.flatMap((id) => legacyDisabled[id] || [id]))];
+}
+
 export function visibleModules(role: string, disabled: string[] = []) {
+	const off = expandDisabled(disabled);
 	return standaloneModules
 		.filter((m) => m.roles.includes(role as "admin" | "cashier"))
-		.filter((m) => !m.optional || !disabled.includes(m.id))
+		.filter((m) => !m.optional || !off.includes(m.id))
 		.sort((a, b) => a.order - b.order);
 }
 

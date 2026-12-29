@@ -2,7 +2,14 @@
 import { computed, ref, shallowRef, onMounted, onBeforeUnmount, nextTick } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import { catalogue, quote, receiptText } from "../offline/terminal/billing.mjs";
-const props = defineProps<{ admin: boolean; host: TerminalHost; settings: Record<string, any> }>();
+const props = defineProps<{
+	admin: boolean;
+	host: TerminalHost;
+	settings: Record<string, any>;
+	// Quote handed over from the Quotations module to load into the cart.
+	quoteLoad?: Record<string, any>;
+}>();
+const emit = defineEmits<{ quoteLoaded: [] }>();
 type Line = { item: string; unit: string; quantity: string };
 const blank = () => ({
 	customer: "",
@@ -75,9 +82,6 @@ const promotions = computed(() =>
 const activePromotion = computed(() => promotions.value.find((r: any) => r.code === sale.value.promotion));
 const loyaltyBalance = computed(() =>
 	sale.value.customer ? (book.value?.loyaltyBalances?.[sale.value.customer] ?? 0) : 0,
-);
-const openQuotes = computed(() =>
-	(book.value?.entries || []).filter((r: any) => r.kind === "Quotes" && r.status === "Open"),
 );
 const totals = computed(() => {
 	try {
@@ -441,9 +445,13 @@ function shortcuts(event: KeyboardEvent) {
 		payNow();
 	}
 }
-onMounted(() => {
+onMounted(async () => {
 	window.addEventListener("keydown", shortcuts);
-	void load();
+	await load();
+	if (props.quoteLoad) {
+		await convertQuote(props.quoteLoad);
+		emit("quoteLoaded");
+	}
 });
 onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 </script>
@@ -660,39 +668,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 										@click="deleteHeld(i)"
 									>
 										<v-icon icon="mdi-delete-outline" />
-									</button>
-								</span>
-							</div>
-						</div>
-					</section>
-
-					<section v-if="openQuotes.length" class="sa-card">
-						<div class="sa-card-head">
-							<h3 class="sa-section-title">
-								<v-icon icon="mdi-file-document-outline" />Quotes · {{ openQuotes.length }}
-							</h3>
-						</div>
-						<div class="sa-rows">
-							<div v-for="q in openQuotes" :key="q.reference" class="sa-row-item">
-								<span
-									>{{ q.reference }} · {{ q.date }} ·
-									{{ q.customer || settings.customer }}</span
-								>
-								<strong>{{ money(Number(q.total)) }}</strong>
-								<span class="sa-btn-row">
-									<button
-										type="button"
-										class="sa-btn sa-btn--soft sa-btn--sm"
-										@click="convertQuote(q)"
-									>
-										Convert to sale
-									</button>
-									<button
-										type="button"
-										class="sa-btn sa-btn--ghost sa-btn--sm"
-										@click="run(() => quoteStatus(q.reference, 'Expired'))"
-									>
-										Expire
 									</button>
 								</span>
 							</div>

@@ -17,13 +17,20 @@ describe("standalone POS UI contract", () => {
 			"sa-shell",
 			"sa-sidebar",
 			"Billing",
-			"overview",
-			"shift",
-			"records",
+			"Quotations",
+			"Purchases",
+			"Inventory",
+			"Parties",
+			"Reports",
+			"Overview",
+			"Shift",
 			"Accounting",
 			"ERPNext",
-			"settings",
-			"staff",
+			"Settings",
+			"Staff",
+			// Login/setup must never render below the signed-in shell:
+			// explicit condition, not a v-else captured by the palette.
+			'v-if="!account || !state" class="sa-auth-wrap"',
 			"Lock workspace",
 			"Switch to ERPNext",
 			"Unlock workspace",
@@ -76,7 +83,7 @@ describe("standalone POS UI contract", () => {
 		}
 	});
 
-	it("keeps billing, records, shift and ERPNext labels", () => {
+	it("keeps billing, inventory, shift and ERPNext labels", () => {
 		const billing = read("platform/LocalBilling.vue");
 		for (const text of [
 			"Item, name or barcode",
@@ -105,12 +112,21 @@ describe("standalone POS UI contract", () => {
 			"Search receipts by reference or customer",
 			// Phase 3 billing actions.
 			"Save quote",
-			"Convert to sale",
 			"Promotion",
 			"Loyalty",
 			"Admin PIN",
 		]) {
 			expect(billing, text).toContain(text);
+		}
+
+		const quotations = read("platform/LocalQuotations.vue");
+		for (const text of [
+			"Quotations",
+			"Convert to sale",
+			"Cancel quote",
+			"Search quotations",
+		]) {
+			expect(quotations, text).toContain(text);
 		}
 
 		const records = read("platform/RegisterBook.vue");
@@ -120,7 +136,7 @@ describe("standalone POS UI contract", () => {
 			"Add purchase line",
 			"Import Excel or CSV",
 			"Confirm import",
-			"Search records",
+			"Search list",
 			'class="extra"',
 			"Receive order",
 		]) {

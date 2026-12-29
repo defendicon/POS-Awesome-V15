@@ -1,21 +1,41 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import LocalReports from "./LocalReports.vue";
 import LocalLabels from "./LocalLabels.vue";
 import { columns, inventory, optionalFields } from "../offline/terminal/records.mjs";
 import { chartOfAccounts } from "../offline/terminal/accounting.mjs";
-const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
+const props = defineProps<{
+	host: TerminalHost;
+	settings: Record<string, any>;
+	title?: string;
+	icon?: string;
+	kinds?: string[];
+}>();
 type Row = Record<string, string>;
-const views = {
+const allViews: Record<string, string> = {
 	...columns,
 	Reports: "",
 	Labels: "",
 	Inventory: "item name unit barcode quantity",
 	Ledger: "date item unit type reference supplier change balance reason by",
 };
-const kind = ref<keyof typeof views>("Items"),
-	fields = computed(() => views[kind.value].split(" "));
+// Register-style modules show only their own subset of registers.
+const views = Object.fromEntries(
+	(props.kinds?.length ? props.kinds : Object.keys(allViews))
+		.filter((k) => k in allViews)
+		.map((k) => [k, allViews[k]!]),
+);
+const kind = ref<string>(Object.keys(views)[0] || "Items");
+// If the module subset changes under a reused component, never keep a
+// register kind that belongs to another module.
+watch(
+	() => props.kinds,
+	() => {
+		if (!(kind.value in views)) kind.value = Object.keys(views)[0] || "Items";
+	},
+);
+const fields = computed(() => (views[kind.value] || "").split(" ").filter(Boolean));
 const report = computed(() => kind.value === "Inventory" || kind.value === "Ledger");
 const lines = ref<Row[]>([]);
 const limit = ref(100);
@@ -135,7 +155,7 @@ async function request(rows?: Row[], preview = false) {
 		preview,
 		update: editing.value,
 	});
-	if (result.error || !result.value) throw Error(result.error || "Unable to open records");
+	if (result.error || !result.value) throw Error(result.error || "Unable to open this module");
 	if (preview) {
 		pending.value = rows!;
 		return;
@@ -227,7 +247,9 @@ onMounted(() => act(() => request()));
 			<div class="sa-card">
 				<div class="sa-card-head">
 					<div>
-						<h2 class="sa-section-title"><v-icon icon="mdi-clipboard-list-outline" />Records</h2>
+						<h2 class="sa-section-title">
+							<v-icon :icon="icon || 'mdi-clipboard-list-outline'" />{{ title || "Inventory" }}
+						</h2>
 						<p class="sa-help" style="margin-top: 6px">
 							{{ settings.warehouse }} · {{ settings.currency }} · Local only
 						</p>
@@ -449,7 +471,7 @@ onMounted(() => act(() => request()));
 					<div class="sa-toolbar">
 						<div class="sa-search-inline">
 							<v-icon icon="mdi-magnify" />
-							<input v-model="query" placeholder="Search records" type="search" />
+							<input v-model="query" placeholder="Search list" type="search" />
 						</div>
 						<span class="sa-chip"
 							>{{ history.length }} matches · {{ Math.min(history.length, limit) }} shown</span
@@ -502,13 +524,13 @@ onMounted(() => act(() => request()));
 					</div>
 					<div v-else class="sa-empty">
 						<v-icon icon="mdi-clipboard-list-outline" />
-						<p style="margin: 0">Nothing here yet. Add a record above or import a file.</p>
+						<p style="margin: 0">Nothing here yet. Add an entry above or import a file.</p>
 					</div>
 				</section>
 			</template>
 
 			<div v-else class="sa-card">
-				<p class="sa-loading" role="status"><span class="sa-spinner" />Opening records…</p>
+				<p class="sa-loading" role="status"><span class="sa-spinner" />Opening…</p>
 			</div>
 		</fieldset>
 	</section>

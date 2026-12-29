@@ -10,7 +10,7 @@ import {
 } from "../offline/terminal/reports.mjs";
 
 const props = defineProps<{ entries: any[]; settings: Record<string, any> }>();
-const emit = defineEmits<{ navigate: [page: "billing" | "records" | "shift"] }>();
+const emit = defineEmits<{ navigate: [page: "billing" | "inventory" | "shift"] }>();
 
 const precision = computed(() => {
 	const value = Number(props.settings?.precision);
@@ -175,8 +175,8 @@ const hasAlerts = computed(
 				<button class="sa-btn sa-btn--ghost sa-btn--lg" @click="emit('navigate', 'shift')">
 					<v-icon icon="mdi-clock-outline" />Open shift
 				</button>
-				<button class="sa-btn sa-btn--ghost sa-btn--lg" @click="emit('navigate', 'records')">
-					<v-icon icon="mdi-folder-outline" />Open records
+				<button class="sa-btn sa-btn--ghost sa-btn--lg" @click="emit('navigate', 'inventory')">
+					<v-icon icon="mdi-folder-outline" />Open inventory
 				</button>
 			</div>
 		</div>
@@ -377,7 +377,10 @@ const hasAlerts = computed(
 						<h3 class="sa-section-title">
 							<v-icon icon="mdi-receipt-text-outline" />Recent sales
 						</h3>
-						<button class="sa-btn sa-btn--ghost sa-btn--sm" @click="emit('navigate', 'records')">
+						<button
+							class="sa-btn sa-btn--ghost sa-btn--sm"
+							@click="emit('navigate', 'inventory')"
+						>
 							View all
 						</button>
 					</div>

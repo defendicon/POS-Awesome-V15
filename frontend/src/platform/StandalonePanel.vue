@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import LocalDashboard from "./LocalDashboard.vue";
-import { moduleForPage, optionalModules, visibleModules } from "./modules";
+import { expandDisabled, moduleForPage, optionalModules, visibleModules } from "./modules";
 import { plainPayload, type AppInfo, type TerminalHost } from "./terminalHost";
 import { receiptText } from "../offline/terminal/billing.mjs";
 
@@ -69,6 +69,7 @@ const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
 const page = ref("overview");
+const pendingQuote = ref<Record<string, unknown>>();
 const settingsTab = ref("Store profile");
 const settingsTabs = [
 	"Store profile",
@@ -157,9 +158,13 @@ async function openDataFolder() {
 		error.value = "Could not open the data folder.";
 	}
 }
+function convertQuote(quoteRow: Record<string, unknown>) {
+	pendingQuote.value = quoteRow;
+	navigate("billing");
+}
 function navigate(next: string) {
 	const target = moduleForPage(next);
-	const disabled = state.value?.settings?.disabledModules || [];
+	const disabled = expandDisabled(state.value?.settings?.disabledModules || []);
 	if (target?.optional && disabled.includes(target.id)) next = "overview";
 	page.value = next;
 	if (next === "overview" && account.value?.role === "admin") void loadDashboard();
@@ -757,8 +762,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 									>
 								</div>
 								<p class="sa-help">
-									Promotions are managed in Records → Promotions and replace the manual
-									discount. Barcode labels print from Records → Labels.
+									Promotions are managed in Accounting → Registers → Promotions and replace
+									the manual discount. Barcode labels print from Inventory → Labels.
 								</p>
 							</section>
 
@@ -1043,15 +1048,24 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 					</template>
 
 					<div
-						v-else-if="pageModule?.component && state.settings && (admin || page === 'billing')"
+						v-else-if="
+							pageModule?.component && state.settings && pageModule.roles.includes(account.role)
+						"
 						style="margin-top: 20px"
 					>
 						<component
+							:key="page"
 							:is="pageModule.component"
 							:admin="admin"
 							:host="host"
 							:settings="state.settings"
 							:users="state.users"
+							:title="pageModule.label"
+							:icon="pageModule.icon"
+							:kinds="pageModule.registerKinds"
+							:quote-load="pendingQuote"
+							@convert-quote="convertQuote"
+							@quote-loaded="pendingQuote = undefined"
 						/>
 					</div>
 
@@ -1101,7 +1115,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 							<div class="sa-btn-row sa-btn-row--between">
 								<p class="sa-help">
 									No items yet. Add sample data to try billing, or add your own items in
-									Records.
+									Inventory.
 								</p>
 								<button class="sa-btn" @click="addSampleData">
 									<v-icon icon="mdi-database-plus-outline" />Add sample data
@@ -1154,8 +1168,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 			</div>
 		</div>
 
-		<!-- Signed-out: setup / unlock -->
-		<div v-else class="sa-auth-wrap">
+		<!-- Signed-out: setup / unlock. Explicit condition (not v-else):
+		     the palette overlay above would otherwise capture the else
+		     and render login below the signed-in shell on scroll. -->
+		<div v-if="!account || !state" class="sa-auth-wrap">
 			<div class="sa-auth" :class="{ 'sa-auth--wide': state && !state.configured }">
 				<header class="sa-auth-head">
 					<span class="sa-logo"><v-icon icon="mdi-point-of-sale" /></span>

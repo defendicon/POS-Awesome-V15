@@ -158,7 +158,7 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
 				await fill("Admin PIN","728461");
 				await fill("Confirm PIN","728461");
 				await click("Create local company");
-				await click(/records/i);
+				await click(/^Inventory$/);
                 await page.locator('input[list="choices-code"]').fill("001");
                 await page.locator('input[list="choices-name"]').fill("Local Tea");
                 await page.locator('input[list="choices-barcode"]').fill("00001999");
@@ -173,12 +173,15 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 const saveRecord=async()=>{await click("Save record");await page.getByText(/saved locally/).waitFor()};
                 await enter({code:"002",name:"Coffee",unit:"Each"});
                 await saveRecord();
+                await click(/^Purchases$/);
                 await view("Suppliers");
                 await enter({code:"S",name:"Store"});
                 await saveRecord();
+                await click(/^Inventory$/);
                 await view("Opening");
                 await enter({reference:"start",item:"001",unit:"Each",quantity:"5"});
                 await saveRecord();
+                await click(/^Purchases$/);
                 await view("Purchases");
                 await enter({reference:"AB",supplier:"S",item:"001",unit:"Each",quantity:"10",rate:"5",paid:"60"});
                 await click("Add purchase line");
@@ -186,6 +189,7 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 for(const [i,val] of ["002","Each","2","12"].entries())await inputs.nth(i).fill(val);
                 await saveRecord();
                 await page.getByRole("cell",{name:"14",exact:true}).waitFor();
+                await click(/^Inventory$/);
                 await view("Inventory");
                 await page.getByRole("cell",{name:"15",exact:true}).waitFor();
                 await view("Ledger");
@@ -193,6 +197,7 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await view("Prices");
                 await enter({item:"001",unit:"Each",rate:"40"});
                 await saveRecord();
+                await click(/^Parties$/);
                 await view("Customers");
                 await page.getByText("Import Excel or CSV").click();
                 await page.getByLabel("Import file").setInputFiles({name:"customers.csv",mimeType:"text/csv",buffer:Buffer.from('code,name,phone,list\n007,"Jane, Doe",01234,Retail')});
@@ -258,7 +263,7 @@ test("standalone enrollment, cashier restart and switching back to ERPNext stay 
                 await page.locator("pre").filter({hasText:"TOTAL 20"}).waitFor();
                 await click("New sale");
                 await page.getByRole("button",{name:/Stock 14.5/}).waitFor();
-                await click(/records/i);
+                await click(/^Reports$/);
                 await page.getByLabel("Record type").selectOption({label:"Reports"});
                 await page.getByText("Net payments").getByText("-40.00",{exact:true}).waitFor();
                 await click(/^shift$/i);
