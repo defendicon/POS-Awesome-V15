@@ -1,4 +1,5 @@
 import { inventory } from "./records.mjs";
+import { encodeCode39 } from "./code39.mjs";
 const check = (ok, msg) => {
 	if (!ok) throw Error("Standalone: " + msg);
 };
@@ -51,6 +52,7 @@ export function catalogue(
 			options.push({
 				item: item.code,
 				name: item.name,
+				category: item.category || "",
 				barcode: u.barcode,
 				unit: u.unit,
 				base: item.unit,
@@ -84,7 +86,12 @@ function checkLines(lines) {
 		"Add 1–500 items.",
 	);
 }
-export function quote(catalog, cfg, input) {
+// extras: { promotion, loyaltyBalance } resolved by bill() from the
+// book; the UI passes the same shape so preview and posting agree.
+// A promotion replaces the manual discount (never stacks); loyalty
+// redemption is an extra discount before tax, capped at the amount
+// left after discount, and posts through Discount Allowed.
+export function quote(catalog, cfg, input, extras = {}) {
 	const p = cfg.precision,
 		scale = 10 ** p;
 	checkLines(input.lines);
@@ -115,9 +122,22 @@ export function quote(catalog, cfg, input) {
 			amount: amount / scale,
 		};
 	});
-	const discount = input.percent
+	let discount = input.percent
 		? ratio(gross, fixed(input.discount, 2), 10000)
 		: fixed(input.discount, p);
+	let promotionName = "";
+	if (extras.promotion) {
+		const promo = extras.promotion;
+		check(
+			gross >= fixed(promo.minSubtotal || "0", p),
+			"Promotion needs a higher subtotal.",
+		);
+		discount =
+			promo.type === "percent"
+				? ratio(gross, fixed(promo.value, 2), 10000)
+				: Math.min(gross, fixed(promo.value, p));
+		promotionName = promo.name;
+	}
 	const taxRate = fixed(input.tax, 2);
 	check(
 		discount <= gross &&
@@ -125,6 +145,25 @@ export function quote(catalog, cfg, input) {
 			(!input.percent || Number(input.discount) <= 100),
 		"Check discount and tax.",
 	);
+	let loyaltyRedeemed = 0,
+		loyaltyAmount = 0;
+	if (cfg.loyaltyEnabled && Number(input.loyaltyRedeem) > 0) {
+		check(catalog.customerCode, "Select a customer for loyalty points.");
+		loyaltyRedeemed = Math.floor(Number(input.loyaltyRedeem));
+		check(
+			Number.isSafeInteger(loyaltyRedeemed) &&
+				loyaltyRedeemed <= (extras.loyaltyBalance || 0),
+			"Not enough loyalty points.",
+		);
+		loyaltyAmount = Math.min(
+			gross - discount,
+			Math.round(
+				loyaltyRedeemed * Number(cfg.loyaltyPointValue || 0) * scale,
+			),
+		);
+		check(loyaltyAmount > 0, "Loyalty points have no value.");
+		discount += loyaltyAmount;
+	}
 	const tax = ratio(gross - discount, taxRate, 10000);
 	const total = gross - discount + tax;
 	check(total <= 1e9 * scale, "Invoice too large.");
@@ -139,6 +178,16 @@ export function quote(catalog, cfg, input) {
 		list: catalog.list,
 		gross: gross / scale,
 		discount: discount / scale,
+		promotion: promotionName,
+		loyaltyRedeemed,
+		loyaltyAmount: loyaltyAmount / scale,
+		loyaltyEarned:
+			cfg.loyaltyEnabled && catalog.customerCode
+				? Math.floor(
+						(total / scale / 100) *
+							Number(cfg.loyaltyPointsPer100 || 0),
+					)
+				: 0,
 		tax: tax / scale,
 		taxRate: taxRate / 100,
 		total: total / scale,
@@ -151,7 +200,10 @@ export function quote(catalog, cfg, input) {
 	};
 }
 export function refund(book, input, user, now, cfg) {
-	check(user.role === "admin", "Administrator access required.");
+	check(
+		user.role === "admin" || cfg.cashierCanRefund === true,
+		"Administrator access required.",
+	);
 	const original = book.entries.find(
 		(r) => r.kind === "Sale" && r.reference === input.original,
 	);
@@ -255,6 +307,29 @@ export function refund(book, input, user, now, cfg) {
 		bank: bank / scale,
 		balance: balance / scale,
 		change: 0,
+		// Loyalty reverses with the refund share: earned points are
+		// clawed back and redeemed points are given back.
+		loyaltyEarned:
+			-share(
+				Number(original.loyaltyEarned || 0),
+				cumulative,
+				minor(original.gross),
+			) + previous.reduce((n, r) => n - Number(r.loyaltyEarned || 0), 0),
+		loyaltyRedeemed:
+			-share(
+				Number(original.loyaltyRedeemed || 0),
+				cumulative,
+				minor(original.gross),
+			) +
+			previous.reduce((n, r) => n - Number(r.loyaltyRedeemed || 0), 0),
+		loyaltyAmount:
+			(share(
+				minor(original.loyaltyAmount || 0),
+				cumulative,
+				minor(original.gross),
+			) -
+				sum("loyaltyAmount")) /
+			scale,
 	};
 }
 // Outstanding khata balance per customer code: opening balance plus
@@ -276,13 +351,34 @@ export function customerBalances(entries, precision) {
 	for (const code of Object.keys(balances)) balances[code] /= scale;
 	return balances;
 }
+// Loyalty points per customer code, derived from sales and returns
+// (return entries carry negative earned/redeemed shares).
+export function loyaltyBalances(entries) {
+	const balances = {};
+	for (const r of entries) {
+		if (!["Sale", "Return"].includes(r.kind) || !r.customerCode) continue;
+		balances[r.customerCode] =
+			(balances[r.customerCode] || 0) +
+			Number(r.loyaltyEarned || 0) -
+			Number(r.loyaltyRedeemed || 0);
+	}
+	return balances;
+}
 export function bill(book, data, state, user, now) {
 	const cfg = state.settings;
-	if (!data.sale && !data.refund)
+	if (!data.sale && !data.refund && !data.quote && !data.quoteStatus)
 		return {
 			entries: book.entries.filter((r) =>
-				["Items", "Units", "Customers", "Prices"].includes(r.kind),
+				[
+					"Items",
+					"Units",
+					"Customers",
+					"Prices",
+					"Quotes",
+					"Promotions",
+				].includes(r.kind),
 			),
+			loyaltyBalances: loyaltyBalances(book.entries),
 			balances: inventory(book.entries).Inventory,
 			history: book.entries.filter(
 				(r) =>
@@ -297,6 +393,76 @@ export function bill(book, data, state, user, now) {
 		data.revision === book.revision,
 		"Register changed. Reload and check receipts before retrying.",
 	);
+	if (data.quote || data.quoteStatus) {
+		const date = new Intl.DateTimeFormat("sv-SE", {
+			timeZone: cfg.timezone,
+		}).format(new Date(now));
+		if (data.quoteStatus) {
+			const { reference, status } = data.quoteStatus;
+			check(
+				["Converted", "Expired", "Cancelled"].includes(status),
+				"Choose a quote status.",
+			);
+			let found = false;
+			const entries = book.entries.map((r) => {
+				if (r.kind === "Quotes" && r.reference === reference) {
+					found = true;
+					return { ...r, status };
+				}
+				return r;
+			});
+			check(found, "Quote not found.");
+			return {
+				entries,
+				company: state.id,
+				revision: book.revision + 1,
+				quote: true,
+			};
+		}
+		const input = data.quote;
+		checkLines(input.lines);
+		const requestedQ = new Set(
+			input.lines.map((line) => String(line.item).toLowerCase()),
+		);
+		const subsetQ = book.entries.filter((row) => {
+			if (row.kind === "Customers") return row.code === input.customer;
+			if (row.kind === "Items")
+				return requestedQ.has(row.code.toLowerCase());
+			return (
+				(row.kind === "Prices" || row.kind === "Units") &&
+				requestedQ.has(row.item.toLowerCase())
+			);
+		});
+		const priced = quote(catalogue(subsetQ, cfg, input.customer, []), cfg, {
+			...input,
+			cash: "",
+			bank: "0",
+			loyaltyRedeem: 0,
+		});
+		const entry = {
+			kind: "Quotes",
+			reference: "Q-" + (book.revision + 1),
+			date,
+			customer: priced.customerCode || "",
+			total: String(priced.total),
+			status: "Open",
+			data: JSON.stringify({
+				lines: input.lines,
+				discount: input.discount,
+				percent: !!input.percent,
+				tax: input.tax,
+				customerName: priced.customer,
+			}),
+			by: user.id,
+			created: now,
+		};
+		return {
+			entries: [...book.entries, entry],
+			company: state.id,
+			revision: book.revision + 1,
+			quote: entry,
+		};
+	}
 	if (data.refund) {
 		const receipt = refund(book, data.refund, user, now, cfg);
 		const entries = [...book.entries, receipt];
@@ -324,18 +490,30 @@ export function bill(book, data, state, user, now) {
 	});
 	if (cfg.requireShift)
 		check(drawer(book, cfg).active, "Open a shift before billing.");
+	const promotion = input.promotion
+		? book.entries.find(
+				(r) =>
+					r.kind === "Promotions" &&
+					r.code === input.promotion &&
+					r.active === "Yes",
+			)
+		: undefined;
+	check(!input.promotion || promotion, "Promotion is not active.");
 	const result = quote(
 		catalogue(subset, cfg, input.customer, []),
 		cfg,
 		input,
+		{
+			promotion,
+			loyaltyBalance: loyaltyBalances(book.entries)[input.customer] || 0,
+		},
 	);
-	if (user.role !== "admin" && result.discount > 0) {
+	if (user.role !== "admin" && !input.promotion && result.discount > 0) {
 		const limit = cfg.maxCashierDiscountPercent ?? 100;
-		const percent = result.gross
-			? (result.discount / result.gross) * 100
-			: 0;
+		const manual = result.discount - Number(result.loyaltyAmount || 0);
+		const percent = result.gross ? (manual / result.gross) * 100 : 0;
 		check(
-			percent <= limit + 1e-9,
+			percent <= limit + 1e-9 || input.adminApproved === true,
 			"Discount above your limit (" + limit + "%). Ask an administrator.",
 		);
 	}
@@ -396,6 +574,10 @@ export function bill(book, data, state, user, now) {
 			showCustomerOnReceipt: cfg.showCustomerOnReceipt !== false,
 			showCashierOnReceipt: cfg.showCashierOnReceipt !== false,
 			currencySymbol: cfg.currencySymbol || "",
+			receiptDesign: cfg.receiptDesign || "classic",
+			receiptFontSize: cfg.receiptFontSize || "normal",
+			showInvoiceBarcode: cfg.showInvoiceBarcode === true,
+			receiptLogoText: cfg.receiptLogoText || "",
 		},
 	};
 	const entries = [...book.entries, receipt];
@@ -406,7 +588,12 @@ export function receiptText(r, cfg) {
 	const profile = { ...(cfg || {}), ...(r.profile || {}) };
 	const money = (n) => Number(n).toFixed(r.precision);
 	const width = String(profile.paperWidth) === "58" ? 32 : 48;
-	const rule = "-".repeat(width);
+	const design = ["modern", "compact", "detailed", "minimal"].includes(
+		profile.receiptDesign,
+	)
+		? profile.receiptDesign
+		: "classic";
+	const rule = (design === "modern" ? "=" : "-").repeat(width);
 	const wrap = (text) => {
 		const lines = [];
 		for (const part of String(text).split("\n")) {
@@ -421,52 +608,149 @@ export function receiptText(r, cfg) {
 		}
 		return lines;
 	};
+	const center = (text) => {
+		const t = String(text).slice(0, width);
+		return " ".repeat(Math.max(0, Math.floor((width - t.length) / 2))) + t;
+	};
+	const row = (left, right) => {
+		const l = String(left).slice(
+			0,
+			Math.max(1, width - String(right).length - 1),
+		);
+		return (
+			l +
+			" ".repeat(Math.max(1, width - l.length - String(right).length)) +
+			right
+		);
+	};
 	const taxName = profile.taxName || "Tax";
 	const balance = Number(r.balance || 0);
-	const lines = [
-		...wrap(r.company),
+	const logo = profile.receiptLogoText
+		? [center(profile.receiptLogoText)]
+		: [];
+	const header = [
+		...logo,
+		...(design === "modern" || design === "minimal"
+			? [center(String(r.company).toUpperCase())]
+			: wrap(r.company)),
 		...(profile.receiptHeader ? wrap(profile.receiptHeader) : []),
-		...(profile.address ? wrap(profile.address) : []),
-		profile.phone ? "Phone " + profile.phone : "",
-		profile.taxId ? "NTN " + profile.taxId : "",
-		r.warehouse,
-		rule,
+		...(design === "minimal"
+			? []
+			: profile.address
+				? wrap(profile.address)
+				: []),
+		design !== "minimal" && profile.phone ? "Phone " + profile.phone : "",
+		design !== "minimal" && profile.taxId ? "NTN " + profile.taxId : "",
+		design === "minimal" ? "" : r.warehouse,
+	];
+	const meta = [
 		r.kind + " " + r.reference + "  " + r.date,
 		r.original ? "Refund for " + r.original + " · " + r.reason : "",
-		profile.showCashierOnReceipt === false ? "" : "Cashier " + r.cashier,
-		profile.showCustomerOnReceipt === false ? "" : "Customer " + r.customer,
-		r.list + " · " + (profile.currencySymbol || r.currency),
-		rule,
-		...r.lines.flatMap((l) => [
-			...wrap(l.item + " " + l.name),
-			l.quantity +
-				" " +
-				l.unit +
-				" × " +
-				l.rate +
-				" = " +
-				money(l.amount),
-		]),
-		rule,
-		"Subtotal " + money(r.gross),
-		r.discount ? "Discount " + money(r.discount) : "",
-		r.tax || r.taxRate
-			? taxName + " " + r.taxRate + "% " + money(r.tax)
+		profile.showCashierOnReceipt === false || design === "minimal"
+			? ""
+			: "Cashier " + r.cashier,
+		profile.showCustomerOnReceipt === false || design === "minimal"
+			? ""
+			: "Customer " + r.customer,
+		design === "minimal"
+			? ""
+			: r.list + " · " + (profile.currencySymbol || r.currency),
+	];
+	const itemLines =
+		design === "compact" || design === "minimal"
+			? r.lines.map((l) =>
+					row(
+						design === "compact"
+							? `${l.quantity} x ${l.name}`
+							: l.name,
+						money(l.amount),
+					),
+				)
+			: design === "modern"
+				? r.lines.flatMap((l) => [
+						row(l.name, money(l.amount)),
+						`  ${l.quantity} ${l.unit} × ${l.rate}`,
+					])
+				: r.lines.flatMap((l) => [
+						...wrap(l.item + " " + l.name),
+						l.quantity +
+							" " +
+							l.unit +
+							" × " +
+							l.rate +
+							" = " +
+							money(l.amount),
+						...(design === "detailed"
+							? [
+									`  Code ${l.item} · Unit ${l.unit} · Rate ${l.rate}`,
+								]
+							: []),
+					]);
+	const totals = [
+		design === "detailed"
+			? row(
+					"Items",
+					String(r.lines.reduce((n, l) => n + Number(l.quantity), 0)),
+				)
 			: "",
+		design === "minimal" ? "" : row("Subtotal", money(r.gross)),
+		r.discount ? row("Discount", "-" + money(r.discount)) : "",
+		r.promotion ? "Promotion " + r.promotion : "",
+		r.loyaltyRedeemed
+			? "Loyalty redeemed " + Math.abs(r.loyaltyRedeemed) + " pts"
+			: "",
+		r.loyaltyEarned ? "Loyalty earned " + r.loyaltyEarned + " pts" : "",
+		r.tax || r.taxRate
+			? row(taxName + " " + r.taxRate + "%", money(r.tax))
+			: "",
+		design === "modern" ? rule : "",
 		"TOTAL " + money(r.total),
-		rule,
-		r.cashMethod +
-			" " +
-			money(balance > 0 ? Math.min(r.cash, r.due) : r.cash),
-		r.bank ? r.bankMethod + " " + money(r.bank) : "",
-		balance > 0 ? "Paid " + money(r.total - balance) : "",
-		balance > 0
-			? "Balance due " + money(balance)
-			: "Change " + money(r.change),
-		...(profile.returnPolicy ? [rule, ...wrap(profile.returnPolicy)] : []),
-		...(profile.receiptFooter
-			? [rule, ...wrap(profile.receiptFooter)]
+		design === "modern" ? rule : "",
+	];
+	const payment =
+		design === "minimal"
+			? []
+			: [
+					row(
+						r.cashMethod,
+						money(balance > 0 ? Math.min(r.cash, r.due) : r.cash),
+					),
+					r.bank ? row(r.bankMethod, money(r.bank)) : "",
+					balance > 0 ? row("Paid", money(r.total - balance)) : "",
+					balance > 0
+						? row("Balance due", money(balance))
+						: row("Change", money(r.change)),
+				];
+	const barcode = profile.showInvoiceBarcode
+		? (() => {
+				const encoded = encodeCode39(r.reference);
+				const scale = Math.max(1, Math.floor(width / encoded.width));
+				let line = "";
+				let cursor = 0;
+				for (const bar of encoded.bars) {
+					line += " ".repeat((bar.x - cursor) * scale);
+					line += "█".repeat(bar.width * scale);
+					cursor = bar.x + bar.width;
+				}
+				return [line, line, center(r.reference)];
+			})()
+		: [];
+	const lines = [
+		...header,
+		design === "minimal" ? "" : rule,
+		...meta,
+		design === "compact" || design === "minimal" ? "" : rule,
+		...itemLines,
+		design === "compact" || design === "minimal" ? "" : rule,
+		...totals,
+		...(payment.length ? [rule, ...payment] : []),
+		...(profile.returnPolicy && design !== "minimal"
+			? [rule, ...wrap(profile.returnPolicy)]
 			: []),
+		...(profile.receiptFooter
+			? [design === "minimal" ? "" : rule, ...wrap(profile.receiptFooter)]
+			: []),
+		...barcode,
 	];
 	return lines.filter(Boolean).join("\n");
 }
@@ -491,6 +775,7 @@ export function summary(entries, precision, from = "", to = "") {
 		tax = 0n,
 		discount = 0n,
 		purchases = 0n,
+		purchaseReturns = 0n,
 		paid = 0n,
 		expenses = 0n,
 		credit = 0n,
@@ -531,6 +816,17 @@ export function summary(entries, precision, from = "", to = "") {
 				operator: r.by,
 				amount: -money(total),
 			});
+		} else if (r.kind === "PurchaseReturns" && r.invoiceTotal != null) {
+			const total = units(r.invoiceTotal);
+			purchaseReturns += total;
+			rows.push({
+				date: r.date,
+				reference: r.reference,
+				type: "Purchase return",
+				party: r.supplier,
+				operator: r.by,
+				amount: money(total),
+			});
 		} else if (r.kind === "Payments") {
 			const amount = units(r.amount);
 			if (r.partyType === "Customer") {
@@ -569,6 +865,7 @@ export function summary(entries, precision, from = "", to = "") {
 			"Net discount": money(discount),
 			"Net tax": money(tax),
 			Purchases: money(purchases),
+			"Purchase returns": money(purchaseReturns),
 			"Purchase payments": money(paid),
 			"Unpaid at purchase": money(purchases - paid),
 			Expenses: money(expenses),

@@ -10,7 +10,11 @@ import {
 	expensesByAccount,
 	toCsv,
 } from "../offline/terminal/reports.mjs";
-const props = defineProps<{ entries: Record<string, unknown>[]; precision: number }>();
+const props = defineProps<{
+	entries: Record<string, unknown>[];
+	precision: number;
+	settings?: Record<string, any>;
+}>();
 const from = ref(""),
 	to = ref(""),
 	limit = ref(100);
@@ -100,6 +104,20 @@ const ageingColumns = [
 	{ key: "over90", label: "90+" },
 ];
 const partyCsvRows = (rows: Record<string, any>[]) => rows.map((r) => ({ ...r, ...r.ageing }));
+// WhatsApp khata reminder: wa.me link with a Roman Urdu template.
+// Local numbers starting with 0 are treated as Pakistani (+92).
+function whatsappLink(row: Record<string, any>) {
+	const customer = props.entries.find((r: any) => r.kind === "Customers" && r.code === row.code) as any;
+	let phone = String(customer?.phone || "").replace(/\D/g, "");
+	if (!phone) return "";
+	if (phone.startsWith("0")) phone = "92" + phone.slice(1);
+	const store = props.settings?.company || "hamari dukaan";
+	const text =
+		`Assalam o Alaikum ${row.name}, ${store} ki taraf se yaad dehani hai ke aap ke khate mein ` +
+		`${format(row.balance)} ${props.settings?.currency || ""} baqaya hain. ` +
+		`Meharbani karke jald adaigi kar dein. Shukriya!`;
+	return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+}
 </script>
 <template>
 	<div class="sa-form">
@@ -369,6 +387,7 @@ const partyCsvRows = (rows: Record<string, any>[]) => rows.map((r) => ({ ...r, .
 									<th class="sa-num">31–60</th>
 									<th class="sa-num">61–90</th>
 									<th class="sa-num">90+</th>
+									<th>Reminder</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -387,6 +406,17 @@ const partyCsvRows = (rows: Record<string, any>[]) => rows.map((r) => ({ ...r, .
 									<td class="sa-num">{{ format(r.ageing.d31_60) }}</td>
 									<td class="sa-num">{{ format(r.ageing.d61_90) }}</td>
 									<td class="sa-num">{{ format(r.ageing.over90) }}</td>
+									<td>
+										<a
+											v-if="r.balance > 0 && whatsappLink(r)"
+											class="sa-btn sa-btn--soft sa-btn--sm"
+											:href="whatsappLink(r)"
+											target="_blank"
+											rel="noopener"
+										>
+											<v-icon icon="mdi-whatsapp" />WhatsApp reminder
+										</a>
+									</td>
 								</tr>
 							</tbody>
 						</table>

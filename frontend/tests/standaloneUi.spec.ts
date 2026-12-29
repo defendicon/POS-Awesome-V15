@@ -10,7 +10,9 @@ const read = (path: string) =>
 
 describe("standalone POS UI contract", () => {
 	it("keeps the shell, navigation and auth labels", () => {
-		const panel = read("platform/StandalonePanel.vue");
+		// Nav labels live in the module registry; the panel renders them.
+		const panel =
+			read("platform/StandalonePanel.vue") + read("platform/modules.ts");
 		for (const text of [
 			"sa-shell",
 			"sa-sidebar",
@@ -58,6 +60,13 @@ describe("standalone POS UI contract", () => {
 			"Density",
 			"Receipt preview",
 			"Save settings",
+			// Settings sub-tabs, receipt designs, modules, sample data.
+			"Billing rules",
+			"Loyalty/Promotions",
+			"Backup & data",
+			"Receipt design",
+			"Add sample data",
+			"Ctrl+K",
 		]) {
 			expect(panel, text).toContain(text);
 		}
@@ -90,6 +99,12 @@ describe("standalone POS UI contract", () => {
 			"Hold sale",
 			"Held sales",
 			"Search receipts by reference or customer",
+			// Phase 3 billing actions.
+			"Save quote",
+			"Convert to sale",
+			"Promotion",
+			"Loyalty",
+			"Admin PIN",
 		]) {
 			expect(billing, text).toContain(text);
 		}
@@ -103,6 +118,7 @@ describe("standalone POS UI contract", () => {
 			"Confirm import",
 			"Search records",
 			'class="extra"',
+			"Receive order",
 		]) {
 			expect(records, text).toContain(text);
 		}
@@ -113,6 +129,7 @@ describe("standalone POS UI contract", () => {
 			"Party balances",
 			"Sales by item",
 			"Download CSV",
+			"WhatsApp reminder",
 		]) {
 			expect(reports, text).toContain(text);
 		}

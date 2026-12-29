@@ -17,7 +17,19 @@ export function recordsForERP(book, users) {
 		// Local accounting registers the ERPNext inbox does not understand
 		// yet (khata payments, chart additions, manual journals). Sending
 		// them would fail the whole batch as an unsupported record.
-		if (["Payments", "Accounts", "Journals"].includes(r.kind)) continue;
+		if (
+			[
+				"Payments",
+				"Accounts",
+				"Journals",
+				"Quotes",
+				"Orders",
+				"PurchaseReturns",
+				"Cheques",
+				"Promotions",
+			].includes(r.kind)
+		)
+			continue;
 		if (r.kind !== "Purchases") {
 			output.push(r);
 			continue;

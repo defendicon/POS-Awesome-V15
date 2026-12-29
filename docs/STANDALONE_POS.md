@@ -79,6 +79,86 @@ when the supplier charged no tax. ERPNext sync does not send Payments,
 Accounts or Journals yet — the integration inbox would reject them — so
 khata and manual journals stay local until server posting is added.
 
+## Phase 3: labels, quotes, orders, cheques, promotions, loyalty
+
+- **Barcode labels** (Records → Labels): select items and copies, choose
+  38×25 mm, 50×30 mm or an A4 sheet grid (default from Settings →
+  Loyalty/Promotions), optionally show the store name, and print. The
+  barcode is the item barcode, or its code when none is set, encoded as
+  Code 39 with a mod-43 checksum by a dependency-free encoder
+  (`frontend/src/offline/terminal/code39.mjs`).
+- **Quotations**: **Save quote** in Billing stores an estimate (customer,
+  lines, discount, tax, total). Quotes never move stock, money or reports.
+  Open quotes list under the catalog; **Convert to sale** loads the cart
+  and marks the quote Converted, **Expire** closes it. Only the status can
+  change after saving.
+- **Purchase orders** (Records → Orders): multi-line orders grouped by
+  supplier + reference; they do not move stock. **Receive order** creates
+  the unpaid Purchases invoice and marks the order Received, adding stock.
+  Only the status can change after saving.
+- **Purchase returns** (Records → PurchaseReturns): append-only goods sent
+  back to a supplier. Stock and the supplier payable both reduce, party
+  balances show a Returns column, and accounting posts Dr Accounts
+  Payable / Cr Inventory. Correct mistakes with a new purchase.
+- **Cheque register** (Records → Cheques): party, bank, cheque number,
+  amount, due date and status Pending → Deposited → Cleared/Bounced.
+  Amount and party lock after saving; status, due date and remarks can
+  change. Cheques due within 7 days (or overdue) appear in dashboard
+  alerts. Cheques are a register only — record the money itself in
+  Payments when it clears.
+- **Promotions** (Records → Promotions): percent or amount offers with an
+  optional minimum subtotal and active Yes/No. Applying a promotion in
+  Billing **replaces** the manual discount (they never stack).
+- **Loyalty** (Settings → Loyalty/Promotions): when enabled, named
+  customers earn points per 100 spent and can redeem points as a discount
+  before tax at the configured point value. Earn/redeem are stored on the
+  sale, balances are derived from sales/returns, and redemption posts
+  through Discount Allowed so the journal always balances.
+- **Billing extras**: category filter chips above the product grid,
+  **Ctrl+K** search over items/customers/receipts/pages (arrow keys +
+  Enter), **Add sample data** on an empty overview, and a **WhatsApp
+  reminder** button on customer party balances (Roman Urdu template;
+  local numbers starting with 0 are treated as Pakistani +92).
+- **Staff permissions**: a cashier discount above the limit now asks for
+  the **admin PIN** in the discount panel instead of a hard block; the PIN
+  is verified server-side with the same lockout as unlock and re-verified
+  on posting. **Cashiers can process refunds** is a setting (default off,
+  admin-only as before).
+- ERPNext sync does not send Quotes, Orders, PurchaseReturns, Cheques or
+  Promotions yet, like Payments/Accounts/Journals.
+
+## Responsive layout, receipt designs, modules, settings tabs
+
+The workspace is fluid: content uses the full window width, the product
+grid gains columns on large screens, the cart scales with viewport
+width/height (`clamp`/`dvh`) and Pay stays visible without page scroll on
+desktop sizes; on tablet/mobile the layout stacks with an always-visible
+pay bar. Verified at 1920×1080, 1440×900, 1280×720, 1024×768 and 390 px
+with zero horizontal overflow.
+
+Settings are organized into sub-tabs (Store profile, Tax, Receipt,
+Billing rules, Payments, Appearance, Modules, Loyalty/Promotions,
+Backup & data) with one **Save settings** for all tabs. The Receipt tab
+has design picker cards — **classic, modern, compact, detailed, minimal**
+— with a live preview, font size, optional logo text and an optional
+Code 39 invoice barcode. The design is snapshotted on each sale so
+reprints match; the `TOTAL <amount>` line format is unchanged.
+
+The app is modular: `frontend/src/platform/modules.ts` is the registry
+(id, label, icon, page, roles, order, optional, component) that drives
+the sidebar and routing. Settings → **Modules** switches optional
+modules (shift, records, Accounting, ERPNext, staff) off per store;
+Billing, overview and settings always stay on and disabled pages are
+blocked. To add a module: build its component under
+`frontend/src/platform/`, add one registry entry, add any record kinds
+to `columns` in `records.mjs` (filtering them in `erpLink.mjs` if
+ERPNext does not understand them), and add any settings to the whitelist
+in `standalone.mjs` with defaults plus a Settings section.
+
+Uninstall/installer polish (NSIS shortcuts and an uninstall entry in the
+app folder) is deferred to finalization; testing builds remain the
+ready-to-run zip.
+
 ## Offline setup
 
 1. Open the Windows pilot. If an ERPNext register is open, use **Lock terminal** to reach the sign-in screen.
@@ -112,6 +192,11 @@ Import a UTF-8 comma-separated CSV or the first sheet of an Excel .xlsx workbook
 | Payments | reference,date,partyType,party,amount,method,remarks |
 | Accounts | code,name,type,group,openingBalance |
 | Journals | reference,date,debitAccount,creditAccount,amount,narration |
+| Quotes | reference,date,customer,total,status,data |
+| Orders | reference,date,supplier,item,unit,quantity,rate,status |
+| PurchaseReturns | reference,date,supplier,item,unit,quantity,rate,reason |
+| Cheques | reference,date,partyType,party,bank,chequeNumber,amount,dueDate,status,remarks |
+| Promotions | code,name,type,value,minSubtotal,active |
 
 Category, phone, barcode and remarks may be blank. A blank list uses the company default. Use item and supplier codes. Add alternate units before their prices or purchases. Each barcode is unique. Use the payment method names configured in Settings. Enter zero paid for a credit purchase. In 0.36 purchases record one item per supplier reference, showing total, outstanding and quantity received in base units. Expenses require a unique reference. Both registers are append-only. Use sample data while testing.
 

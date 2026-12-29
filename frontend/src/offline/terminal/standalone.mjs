@@ -22,6 +22,7 @@ function optText(input, field, max, fallback = "") {
 	if (!value) return fallback;
 	requireLocal(
 		value.length <= max &&
+			// eslint-disable-next-line no-control-regex
 			!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value),
 		"Check " + field + ".",
 	);
@@ -33,6 +34,15 @@ function optPercent(input, field, fallback) {
 	requireLocal(
 		Number.isFinite(value) && value >= 0 && value <= 100,
 		"Check " + field + " (0 to 100).",
+	);
+	return Math.round(value * 100) / 100;
+}
+function optNumber(input, field, fallback, max) {
+	if (input == null || input === "") return fallback;
+	const value = Number(input);
+	requireLocal(
+		Number.isFinite(value) && value >= 0 && value <= max,
+		"Check " + field + ".",
 	);
 	return Math.round(value * 100) / 100;
 }
@@ -85,6 +95,33 @@ function settings(input) {
 		["comfortable", "compact"].includes(density),
 		"Check density.",
 	);
+	const receiptDesign = optText(
+		input.receiptDesign,
+		"receipt design",
+		12,
+		"classic",
+	);
+	requireLocal(
+		["classic", "modern", "compact", "detailed", "minimal"].includes(
+			receiptDesign,
+		),
+		"Check receipt design.",
+	);
+	const receiptFontSize = optText(
+		input.receiptFontSize,
+		"receipt font size",
+		12,
+		"normal",
+	);
+	requireLocal(
+		["small", "normal", "large"].includes(receiptFontSize),
+		"Check receipt font size.",
+	);
+	const labelSize = optText(input.labelSize, "label size", 12, "50x30");
+	requireLocal(
+		["38x25", "50x30", "A4"].includes(labelSize),
+		"Check label size.",
+	);
 	return {
 		phone: optText(input.phone, "phone", 40),
 		address: optText(input.address, "address", 200),
@@ -105,6 +142,29 @@ function settings(input) {
 			100,
 		),
 		requireShift: input.requireShift === true,
+		labelSize,
+		loyaltyEnabled: input.loyaltyEnabled === true,
+		loyaltyPointsPer100: optNumber(
+			input.loyaltyPointsPer100,
+			"loyalty points per 100",
+			1,
+			1000,
+		),
+		loyaltyPointValue: optNumber(
+			input.loyaltyPointValue,
+			"loyalty point value",
+			1,
+			1000,
+		),
+		cashierCanRefund: input.cashierCanRefund === true,
+		receiptDesign,
+		receiptFontSize,
+		showInvoiceBarcode: input.showInvoiceBarcode === true,
+		receiptLogoText: optText(
+			input.receiptLogoText,
+			"receipt logo text",
+			24,
+		),
 		accent,
 		density,
 		currencySymbol: optText(input.currencySymbol, "currency symbol", 6),
@@ -388,17 +448,59 @@ export function standalone({
 				return view(state, user);
 			}
 			const admin = find(active);
+			// Manager approval: a signed-in cashier can verify the admin
+			// PIN (e.g. discount above limit) without unlocking as admin.
+			// Same failure lockout as unlock, on the admin record.
+			const verifyAdmin = async (pin) => {
+				const boss = state.users.find(
+					(u) => u.role === "admin" && u.enabled,
+				);
+				requireLocal(admin?.enabled && boss, "Unlock the workspace.");
+				requireLocal(
+					boss.until <= now(),
+					"Too many attempts. Try again in a minute.",
+				);
+				checkPin(pin);
+				if (!(await verifyPin(pin, boss.pin))) {
+					if (++boss.failures >= 5) {
+						boss.until = now() + 60000;
+						boss.failures = 0;
+					}
+					await persist();
+					throw Error("Standalone: Incorrect admin PIN.");
+				}
+				boss.failures = boss.until = 0;
+				await persist();
+				return true;
+			};
+			if (op === "verifyAdminPin") {
+				await verifyAdmin(data.pin);
+				return { verified: true };
+			}
 			if (op === "billing") {
 				requireLocal(admin?.enabled, "Unlock the workspace.");
+				if (data.sale) delete data.sale.adminApproved;
+				if (data.sale?.adminPin) {
+					await verifyAdmin(data.sale.adminPin);
+					data.sale.adminApproved = true;
+					delete data.sale.adminPin;
+				}
 				const book = await readBook(state.id);
 				check();
 				const result = bill(book, data, state, admin, now());
-				if (!data.sale && !data.refund) return result;
+				if (
+					!data.sale &&
+					!data.refund &&
+					!data.quote &&
+					!data.quoteStatus
+				)
+					return result;
 				if (data.preview) return { receipt: result.entries.at(-1) };
 				await writeBook(result, check, book);
 				check();
 				return {
 					receipt: result.entries.at(-1),
+					quote: result.quote,
 					revision: result.revision,
 				};
 			}

@@ -20,6 +20,7 @@ import { averageCosts, costOf } from "./reports.mjs";
 // - Purchase: Dr Inventory (line totals less input tax), Dr Input Tax
 //            Receivable, Cr Accounts Payable (invoice total); then
 //            Dr Accounts Payable, Cr Cash/Bank for the amount paid.
+// - Purchase return: Dr Accounts Payable, Cr Inventory at line total.
 // - Payments: customer receipt Dr Cash/Bank Cr Accounts Receivable;
 //            supplier payment Dr Accounts Payable Cr Cash/Bank.
 // - Expenses: Dr the named expense account, Cr Cash/Bank by method.
@@ -121,7 +122,7 @@ function journalLines(entries, precision, options) {
 	const m = (value) => minor(value, precision);
 	const purchases = new Map();
 	for (const r of entries) {
-		if (r.kind === "Purchases") {
+		if (["Purchases", "PurchaseReturns"].includes(r.kind)) {
 			const id = key(r.supplier) + "|" + key(r.reference);
 			if (!purchases.has(id)) purchases.set(id, []);
 			purchases.get(id).push(r);
@@ -211,11 +212,13 @@ function journalLines(entries, precision, options) {
 				post(r, "Inventory", cogs, 0n, "Stock returned" + who);
 				post(r, "Cost of Goods Sold", 0n, cogs, "Cost reversed" + who);
 			}
-		} else if (r.kind === "Purchases") {
-			const id = key(r.supplier) + "|" + key(r.reference);
+		} else if (["Purchases", "PurchaseReturns"].includes(r.kind)) {
+			const id = r.kind + "|" + key(r.supplier) + "|" + key(r.reference);
 			if (postedPurchases.has(id)) continue;
 			postedPurchases.add(id);
-			const rows = purchases.get(id);
+			const rows = purchases
+				.get(key(r.supplier) + "|" + key(r.reference))
+				.filter((x) => x.kind === r.kind);
 			const first = rows[0];
 			const lineTotal = rows.reduce((sum, x) => sum + m(x.total), 0n);
 			const inputTax = rows.reduce((sum, x) => sum + m(x.tax), 0n);
@@ -223,6 +226,17 @@ function journalLines(entries, precision, options) {
 				first.invoiceTotal != null ? m(first.invoiceTotal) : lineTotal;
 			const paid = m(first.paid);
 			const who = " · " + first.supplier;
+			if (r.kind === "PurchaseReturns") {
+				post(
+					first,
+					"Accounts Payable",
+					total,
+					0n,
+					"Purchase return" + who,
+				);
+				post(first, "Inventory", 0n, total, "Purchase return" + who);
+				continue;
+			}
 			post(
 				first,
 				"Inventory",
@@ -643,6 +657,14 @@ export function auditTrail(entries, users = [], limit = 200) {
 				return `Return ${r.reference} for ${r.original} · total ${r.total}`;
 			case "Purchases":
 				return `Purchase ${r.reference} · ${r.supplier} · ${r.item}`;
+			case "PurchaseReturns":
+				return `Purchase return ${r.reference} · ${r.supplier} · ${r.item}`;
+			case "Quotes":
+				return `Quote ${r.reference} · ${r.status} · total ${r.total}`;
+			case "Orders":
+				return `Purchase order ${r.reference} · ${r.supplier} · ${r.status}`;
+			case "Cheques":
+				return `Cheque ${r.chequeNumber} · ${r.party} · ${r.amount} · ${r.status}`;
 			case "Payments":
 				return `${r.partyType === "Supplier" ? "Paid" : "Received"} ${r.amount} · ${r.party} (${r.method})`;
 			case "Expenses":

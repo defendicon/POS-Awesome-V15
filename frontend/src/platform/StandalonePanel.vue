@@ -1,11 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import LocalERP from "./LocalERP.vue";
-import LocalDrawer from "./LocalDrawer.vue";
-import LocalBilling from "./LocalBilling.vue";
-import RegisterBook from "./RegisterBook.vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import LocalDashboard from "./LocalDashboard.vue";
-import LocalAccounting from "./LocalAccounting.vue";
+import { moduleForPage, optionalModules, visibleModules } from "./modules";
 import type { TerminalHost } from "./terminalHost";
 import { receiptText } from "../offline/terminal/billing.mjs";
 
@@ -46,6 +42,16 @@ const blankConfig = () => ({
 	accent: "#14a091",
 	density: "comfortable",
 	currencySymbol: "",
+	labelSize: "50x30",
+	loyaltyEnabled: false,
+	loyaltyPointsPer100: 1,
+	loyaltyPointValue: 1,
+	cashierCanRefund: false,
+	receiptDesign: "classic",
+	receiptFontSize: "normal",
+	showInvoiceBarcode: false,
+	receiptLogoText: "",
+	disabledModules: [] as string[],
 });
 const config = ref(blankConfig());
 type View = {
@@ -62,9 +68,23 @@ const selected = ref(""),
 const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
-const page = ref<
-	"overview" | "billing" | "shift" | "ERPNext" | "records" | "accounting" | "staff" | "settings"
->("overview");
+const page = ref("overview");
+const settingsTab = ref("Store profile");
+const settingsTabs = [
+	"Store profile",
+	"Tax",
+	"Receipt",
+	"Billing rules",
+	"Payments",
+	"Appearance",
+	"Modules",
+	"Loyalty/Promotions",
+	"Backup & data",
+];
+const navModules = computed(() =>
+	visibleModules(account.value?.role || "cashier", state.value?.settings?.disabledModules || []),
+);
+const pageModule = computed(() => moduleForPage(page.value));
 const password = ref(""),
 	confirmation = ref("");
 const reset = ref<Staff>();
@@ -121,7 +141,10 @@ async function loadDashboard() {
 		dashboardEntries.value = [];
 	}
 }
-function navigate(next: typeof page.value) {
+function navigate(next: string) {
+	const target = moduleForPage(next);
+	const disabled = state.value?.settings?.disabledModules || [];
+	if (target?.optional && disabled.includes(target.id)) next = "overview";
 	page.value = next;
 	if (next === "overview" && account.value?.role === "admin") void loadDashboard();
 	if (state.value?.settings) config.value = { ...blankConfig(), ...state.value.settings };
@@ -173,7 +196,172 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 		pin.value = repeat.value = "";
 	}
 }
-onMounted(() => void send("status"));
+const hasItems = computed(() => (dashboardEntries.value || []).some((r: any) => r.kind === "Items"));
+async function addSampleData() {
+	if (
+		!window.confirm(
+			"Add sample items, customers, prices and opening stock? You can edit or ignore them later.",
+		)
+	)
+		return;
+	busy.value = true;
+	error.value = notice.value = "";
+	try {
+		const today = new Intl.DateTimeFormat("sv-SE").format(new Date());
+		const list = config.value.priceList || "Retail";
+		const batches: [string, Record<string, string>[]][] = [
+			[
+				"Items",
+				[
+					{
+						code: "DEMO-ATTA",
+						name: "Atta 10kg",
+						category: "Grocery",
+						unit: "Each",
+						barcode: "DEMO001",
+						reorderLevel: "5",
+						brand: "",
+					},
+					{
+						code: "DEMO-CHAI",
+						name: "Chai Patti 950g",
+						category: "Grocery",
+						unit: "Each",
+						barcode: "DEMO002",
+						reorderLevel: "5",
+						brand: "",
+					},
+					{
+						code: "DEMO-MILK",
+						name: "Fresh Milk 1L",
+						category: "Dairy",
+						unit: "Each",
+						barcode: "DEMO003",
+						reorderLevel: "10",
+						brand: "",
+					},
+					{
+						code: "DEMO-DRINK",
+						name: "Cold Drink 1.5L",
+						category: "Drinks",
+						unit: "Each",
+						barcode: "DEMO004",
+						reorderLevel: "10",
+						brand: "",
+					},
+				],
+			],
+			[
+				"Customers",
+				[
+					{
+						code: "DEMO-C1",
+						name: "Demo Customer",
+						phone: "03001234567",
+						list,
+						address: "",
+						creditLimit: "",
+						openingBalance: "",
+					},
+				],
+			],
+			["Suppliers", [{ code: "DEMO-S1", name: "Demo Supplier", phone: "", openingBalance: "" }]],
+			[
+				"Prices",
+				[
+					{ list, item: "DEMO-ATTA", unit: "Each", rate: "1450" },
+					{ list, item: "DEMO-CHAI", unit: "Each", rate: "1120" },
+					{ list, item: "DEMO-MILK", unit: "Each", rate: "280" },
+					{ list, item: "DEMO-DRINK", unit: "Each", rate: "180" },
+				],
+			],
+			[
+				"Opening",
+				["DEMO-ATTA", "DEMO-CHAI", "DEMO-MILK", "DEMO-DRINK"].map((item, i) => ({
+					reference: "DEMO-OPEN-" + (i + 1),
+					date: today,
+					item,
+					unit: "Each",
+					quantity: "50",
+				})),
+			],
+		];
+		let revision: number | undefined;
+		for (const [kind, rows] of batches) {
+			if (revision === undefined) {
+				const book = await props.host.standalone!({ op: "records" });
+				revision = (book.value as { revision: number }).revision;
+			}
+			const result = await props.host.standalone!({ op: "records", kind, rows, revision });
+			if (result.error || !result.value) throw Error(result.error || "Sample data failed.");
+			revision = (result.value as { revision: number }).revision;
+		}
+		notice.value = "Sample data added. Open Billing to try a sale.";
+		await loadDashboard();
+	} catch (e) {
+		error.value = e instanceof Error ? e.message : "Sample data failed.";
+	} finally {
+		busy.value = false;
+	}
+}
+
+// Ctrl+K global search palette: items, customers, receipts, pages.
+const paletteOpen = ref(false);
+const paletteQuery = ref("");
+const paletteIndex = ref(0);
+const paletteResults = computed(() => {
+	const term = paletteQuery.value.trim().toLowerCase();
+	const entries = dashboardEntries.value || [];
+	const rows: { label: string; hint: string; page: string }[] = [];
+	for (const mod of navModules.value) rows.push({ label: mod.label, hint: "Page", page: mod.page });
+	for (const r of entries as any[]) {
+		if (rows.length > 40) break;
+		if (r.kind === "Items")
+			rows.push({ label: `${r.name} · ${r.code}`, hint: "Item · open Billing", page: "billing" });
+		else if (r.kind === "Customers")
+			rows.push({ label: `${r.name} · ${r.code}`, hint: "Customer · open Billing", page: "billing" });
+		else if (r.kind === "Sale" || r.kind === "Return")
+			rows.push({
+				label: `${r.reference} · ${r.customer}`,
+				hint: "Receipt · open Billing",
+				page: "billing",
+			});
+	}
+	return rows.filter((r) => !term || (r.label + " " + r.hint).toLowerCase().includes(term)).slice(0, 12);
+});
+async function openPalette() {
+	paletteOpen.value = true;
+	paletteQuery.value = "";
+	paletteIndex.value = 0;
+	if (admin.value) await loadDashboard();
+}
+function paletteKey(event: KeyboardEvent) {
+	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+		event.preventDefault();
+		if (account.value) void openPalette();
+		return;
+	}
+	if (!paletteOpen.value) return;
+	if (event.key === "Escape") paletteOpen.value = false;
+	else if (event.key === "ArrowDown") {
+		event.preventDefault();
+		paletteIndex.value = Math.min(paletteResults.value.length - 1, paletteIndex.value + 1);
+	} else if (event.key === "ArrowUp") {
+		event.preventDefault();
+		paletteIndex.value = Math.max(0, paletteIndex.value - 1);
+	} else if (event.key === "Enter") {
+		const row = paletteResults.value[paletteIndex.value];
+		if (row) {
+			paletteOpen.value = false;
+			navigate(row.page);
+		}
+	}
+}
+onMounted(() => {
+	window.addEventListener("keydown", paletteKey);
+	void send("status");
+});
+onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 </script>
 <template>
 	<div
@@ -193,71 +381,15 @@ onMounted(() => void send("status"));
 				</div>
 				<nav class="sa-nav" aria-label="Standalone">
 					<button
+						v-for="mod in navModules"
+						:key="mod.id"
 						class="sa-nav-btn"
-						:class="{ active: page === 'billing' }"
-						:aria-current="page === 'billing' ? 'page' : undefined"
-						@click="navigate('billing')"
+						:class="{ active: page === mod.page }"
+						:aria-current="page === mod.page ? 'page' : undefined"
+						@click="navigate(mod.page)"
 					>
-						<v-icon icon="mdi-cash-register" />Billing
+						<v-icon :icon="mod.icon" />{{ mod.label }}
 					</button>
-					<template v-if="admin">
-						<button
-							class="sa-nav-btn"
-							:class="{ active: page === 'overview' }"
-							:aria-current="page === 'overview' ? 'page' : undefined"
-							@click="navigate('overview')"
-						>
-							<v-icon icon="mdi-view-dashboard-outline" />overview
-						</button>
-						<button
-							class="sa-nav-btn"
-							:class="{ active: page === 'shift' }"
-							:aria-current="page === 'shift' ? 'page' : undefined"
-							@click="navigate('shift')"
-						>
-							<v-icon icon="mdi-clock-outline" />shift
-						</button>
-						<button
-							class="sa-nav-btn"
-							:class="{ active: page === 'records' }"
-							:aria-current="page === 'records' ? 'page' : undefined"
-							@click="navigate('records')"
-						>
-							<v-icon icon="mdi-clipboard-list-outline" />records
-						</button>
-						<button
-							class="sa-nav-btn"
-							:class="{ active: page === 'accounting' }"
-							:aria-current="page === 'accounting' ? 'page' : undefined"
-							@click="navigate('accounting')"
-						>
-							<v-icon icon="mdi-book-open-page-variant-outline" />Accounting
-						</button>
-						<button
-							class="sa-nav-btn"
-							:class="{ active: page === 'ERPNext' }"
-							:aria-current="page === 'ERPNext' ? 'page' : undefined"
-							@click="navigate('ERPNext')"
-						>
-							<v-icon icon="mdi-sync" />ERPNext
-						</button>
-						<button
-							class="sa-nav-btn"
-							:class="{ active: page === 'settings' }"
-							:aria-current="page === 'settings' ? 'page' : undefined"
-							@click="navigate('settings')"
-						>
-							<v-icon icon="mdi-cog-outline" />settings
-						</button>
-						<button
-							class="sa-nav-btn"
-							:class="{ active: page === 'staff' }"
-							:aria-current="page === 'staff' ? 'page' : undefined"
-							@click="navigate('staff')"
-						>
-							<v-icon icon="mdi-account-multiple-outline" />staff
-						</button>
-					</template>
 				</nav>
 				<div class="sa-side-foot">
 					<div class="sa-user">
@@ -336,8 +468,20 @@ onMounted(() => void send("status"));
 						@submit.prevent="send('settings', { settings: { ...config }, name, pin })"
 						style="margin-top: 20px"
 					>
+						<nav class="sa-settings-nav" aria-label="Settings sections">
+							<button
+								v-for="tab in settingsTabs"
+								:key="tab"
+								type="button"
+								class="sa-settings-tab"
+								:class="{ active: settingsTab === tab }"
+								@click="settingsTab = tab"
+							>
+								{{ tab }}
+							</button>
+						</nav>
 						<div class="sa-form">
-							<section class="sa-card sa-form">
+							<section v-if="settingsTab === 'Store profile'" class="sa-card sa-form">
 								<div class="sa-card-head">
 									<h2 class="sa-section-title">
 										<v-icon icon="mdi-storefront-outline" />Store profile
@@ -378,7 +522,7 @@ onMounted(() => void send("status"));
 								</label>
 							</section>
 
-							<section class="sa-card sa-form">
+							<section v-if="settingsTab === 'Receipt'" class="sa-card sa-form">
 								<h2 class="sa-section-title">
 									<v-icon icon="mdi-receipt-text-outline" />Receipt
 								</h2>
@@ -396,6 +540,61 @@ onMounted(() => void send("status"));
 											<option value="58">58 mm</option>
 										</select></label
 									>
+								</div>
+								<div class="sa-field">
+									Receipt design
+									<div
+										class="sa-design-picker"
+										role="radiogroup"
+										aria-label="Receipt design"
+									>
+										<button
+											v-for="design in [
+												'classic',
+												'modern',
+												'compact',
+												'detailed',
+												'minimal',
+											]"
+											:key="design"
+											type="button"
+											class="sa-design-card"
+											:class="{ active: config.receiptDesign === design }"
+											@click="config.receiptDesign = design"
+										>
+											<strong>{{ design }}</strong>
+											<small>{{
+												design === "classic"
+													? "Traditional two-line items"
+													: design === "modern"
+														? "Centered header, boxed total"
+														: design === "compact"
+															? "Single-line items, less paper"
+															: design === "detailed"
+																? "Codes, rates and full split"
+																: "Name, items and total only"
+											}}</small>
+										</button>
+									</div>
+								</div>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Receipt font size<select v-model="config.receiptFontSize">
+											<option value="small">Small</option>
+											<option value="normal">Normal</option>
+											<option value="large">Large</option>
+										</select></label
+									>
+									<label class="sa-field"
+										>Logo text (optional)<input
+											v-model.trim="config.receiptLogoText"
+											maxlength="24"
+											placeholder="e.g. AN"
+									/></label>
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.showInvoiceBarcode" type="checkbox" /> Print
+										invoice barcode on receipt
+									</label>
 								</div>
 								<label class="sa-field"
 									>Receipt header<textarea
@@ -436,11 +635,14 @@ onMounted(() => void send("status"));
 								</div>
 							</section>
 
-							<section class="sa-card sa-form">
+							<section
+								v-if="['Tax', 'Billing rules'].includes(settingsTab)"
+								class="sa-card sa-form"
+							>
 								<h2 class="sa-section-title">
 									<v-icon icon="mdi-percent-outline" />Tax &amp; billing rules
 								</h2>
-								<div class="sa-grid">
+								<div v-if="settingsTab === 'Tax'" class="sa-grid">
 									<label class="sa-field"
 										>Tax name<input
 											v-model.trim="config.taxName"
@@ -455,6 +657,8 @@ onMounted(() => void send("status"));
 											max="100"
 											step="0.01"
 									/></label>
+								</div>
+								<div v-if="settingsTab === 'Billing rules'" class="sa-grid">
 									<label class="sa-field"
 										>Max cashier discount %<input
 											v-model.number="config.maxCashierDiscountPercent"
@@ -468,7 +672,7 @@ onMounted(() => void send("status"));
 									Default tax applies to every new sale automatically. Cashiers cannot
 									discount beyond the limit; administrators are unlimited.
 								</p>
-								<div class="sa-grid">
+								<div v-if="settingsTab === 'Billing rules'" class="sa-grid">
 									<label class="sa-check sa-check--plain">
 										<input v-model="config.requireShift" type="checkbox" /> Require open
 										shift to bill
@@ -477,10 +681,14 @@ onMounted(() => void send("status"));
 										<input v-model="config.allowNegativeStock" type="checkbox" /> Allow
 										negative stock
 									</label>
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.cashierCanRefund" type="checkbox" /> Cashiers
+										can process refunds
+									</label>
 								</div>
 							</section>
 
-							<section class="sa-card sa-form">
+							<section v-if="settingsTab === 'Payments'" class="sa-card sa-form">
 								<h2 class="sa-section-title">
 									<v-icon icon="mdi-wallet-outline" />Payments &amp; defaults
 								</h2>
@@ -536,7 +744,46 @@ onMounted(() => void send("status"));
 								</div>
 							</section>
 
-							<section class="sa-card sa-form">
+							<section v-if="settingsTab === 'Loyalty/Promotions'" class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-star-outline" />Loyalty, promotions &amp; labels
+								</h2>
+								<div class="sa-grid">
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.loyaltyEnabled" type="checkbox" /> Enable
+										loyalty points
+									</label>
+									<label class="sa-field"
+										>Points per 100 spent<input
+											v-model.number="config.loyaltyPointsPer100"
+											type="number"
+											min="0"
+											max="1000"
+											step="0.5"
+									/></label>
+									<label class="sa-field"
+										>Value of 1 point<input
+											v-model.number="config.loyaltyPointValue"
+											type="number"
+											min="0"
+											max="1000"
+											step="0.5"
+									/></label>
+									<label class="sa-field"
+										>Default label size<select v-model="config.labelSize">
+											<option value="38x25">38 × 25 mm</option>
+											<option value="50x30">50 × 30 mm</option>
+											<option value="A4">A4 sheet grid</option>
+										</select></label
+									>
+								</div>
+								<p class="sa-help">
+									Promotions are managed in Records → Promotions and replace the manual
+									discount. Barcode labels print from Records → Labels.
+								</p>
+							</section>
+
+							<section v-if="settingsTab === 'Appearance'" class="sa-card sa-form">
 								<h2 class="sa-section-title">
 									<v-icon icon="mdi-palette-outline" />Appearance
 								</h2>
@@ -578,13 +825,61 @@ onMounted(() => void send("status"));
 								</div>
 							</section>
 
+							<section v-if="settingsTab === 'Modules'" class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-view-module-outline" />Modules
+								</h2>
+								<p class="sa-help">
+									Switch optional modules on or off for this store. Billing, overview and
+									settings always stay on. Save settings to apply.
+								</p>
+								<div class="sa-grid">
+									<label
+										v-for="mod in optionalModules"
+										:key="mod.id"
+										class="sa-check sa-check--plain"
+									>
+										<input
+											type="checkbox"
+											:checked="!config.disabledModules.includes(mod.id)"
+											@change="
+												config.disabledModules = ($event.target as HTMLInputElement)
+													.checked
+													? config.disabledModules.filter((id) => id !== mod.id)
+													: [...config.disabledModules, mod.id]
+											"
+										/>
+										{{ mod.label }}
+									</label>
+								</div>
+							</section>
+
+							<section v-if="settingsTab === 'Backup & data'" class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-backup-restore" />Backup &amp; data
+								</h2>
+								<p class="sa-help">
+									Encrypted copy on this PC. Keep this Windows profile for recovery.
+									Portable backup for moving PCs is on the overview page.
+								</p>
+								<div class="sa-btn-row">
+									<button
+										type="button"
+										class="sa-btn sa-btn--ghost"
+										@click="send('backup')"
+									>
+										<v-icon icon="mdi-backup-restore" />Back up standalone data
+									</button>
+								</div>
+							</section>
+
 							<div class="sa-btn-row sa-btn-row--end">
 								<button class="sa-btn">
 									<v-icon icon="mdi-content-save-outline" />Save settings
 								</button>
 							</div>
 						</div>
-						<aside class="sa-settings-preview">
+						<aside v-if="settingsTab === 'Receipt'" class="sa-settings-preview">
 							<div class="sa-card">
 								<h2 class="sa-section-title">
 									<v-icon icon="mdi-eye-outline" />Receipt preview
@@ -685,23 +980,17 @@ onMounted(() => void send("status"));
 						</form>
 					</template>
 
-					<div v-else-if="admin && page === 'ERPNext' && state.settings" style="margin-top: 20px">
-						<LocalERP :settings="state.settings" :host="host" />
-					</div>
-					<div v-else-if="admin && page === 'shift' && state.settings" style="margin-top: 20px">
-						<LocalDrawer :settings="state.settings" :host="host" />
-					</div>
-					<div v-else-if="page === 'billing' && state.settings" style="margin-top: 20px">
-						<LocalBilling :admin="admin" :host="host" :settings="state.settings" />
-					</div>
-					<div v-else-if="admin && page === 'records' && state.settings" style="margin-top: 20px">
-						<RegisterBook :host="host" :settings="state.settings" />
-					</div>
 					<div
-						v-else-if="admin && page === 'accounting' && state.settings"
+						v-else-if="pageModule?.component && state.settings && (admin || page === 'billing')"
 						style="margin-top: 20px"
 					>
-						<LocalAccounting :host="host" :settings="state.settings" :users="state.users" />
+						<component
+							:is="pageModule.component"
+							:admin="admin"
+							:host="host"
+							:settings="state.settings"
+							:users="state.users"
+						/>
 					</div>
 
 					<template v-else-if="state.settings">
@@ -742,6 +1031,21 @@ onMounted(() => void send("status"));
 								</button>
 							</div>
 						</section>
+						<section
+							v-if="admin && dashboardEntries && !hasItems"
+							class="sa-card"
+							style="margin-top: 20px"
+						>
+							<div class="sa-btn-row sa-btn-row--between">
+								<p class="sa-help">
+									No items yet. Add sample data to try billing, or add your own items in
+									Records.
+								</p>
+								<button class="sa-btn" @click="addSampleData">
+									<v-icon icon="mdi-database-plus-outline" />Add sample data
+								</button>
+							</div>
+						</section>
 						<section v-if="admin" class="sa-card" style="margin-top: 20px">
 							<div class="sa-btn-row sa-btn-row--between">
 								<p class="sa-help">
@@ -755,6 +1059,37 @@ onMounted(() => void send("status"));
 					</template>
 				</fieldset>
 			</main>
+		</div>
+
+		<div v-if="paletteOpen" class="sa-palette-backdrop" @click.self="paletteOpen = false">
+			<div class="sa-palette" role="dialog" aria-label="Search">
+				<input
+					v-model="paletteQuery"
+					type="search"
+					placeholder="Search items, customers, receipts, pages…"
+					aria-label="Search"
+					autofocus
+					@input="paletteIndex = 0"
+				/>
+				<div class="sa-palette-rows">
+					<button
+						v-for="(row, i) in paletteResults"
+						:key="row.label + row.hint"
+						type="button"
+						class="sa-palette-row"
+						:class="{ active: i === paletteIndex }"
+						@click="
+							paletteOpen = false;
+							navigate(row.page);
+						"
+					>
+						<span>{{ row.label }}</span
+						><small>{{ row.hint }}</small>
+					</button>
+					<p v-if="!paletteResults.length" class="sa-help">No matches.</p>
+				</div>
+				<p class="sa-help">↑↓ navigate · Enter open · Esc close · Ctrl+K search</p>
+			</div>
 		</div>
 
 		<!-- Signed-out: setup / unlock -->

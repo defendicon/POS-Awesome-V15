@@ -14,6 +14,9 @@ const blank = () => ({
 	cash: "",
 	bank: "0",
 	credit: false,
+	promotion: "",
+	loyaltyRedeem: 0,
+	adminPin: "",
 });
 const sale = ref(blank()),
 	book = shallowRef<any>(),
@@ -51,19 +54,39 @@ const customerChoices = computed(() => {
 const catalog = computed(() =>
 	catalogue(book.value.entries, props.settings, sale.value.customer, book.value.balances),
 );
+const category = ref("");
+const categories = computed(() => [
+	...new Set(catalog.value.options.map((r: any) => r.category).filter(Boolean)),
+]);
 const matches = computed(() => {
 	const query = search.value.trim().toLowerCase();
 	const hits: typeof catalog.value.options = [];
 	for (const row of catalog.value.options) {
+		if (category.value && (row as any).category !== category.value) continue;
 		if (!query || [row.item, row.name, row.barcode].some((value) => value?.toLowerCase().includes(query)))
 			hits.push(row);
-		if (hits.length === 30) break;
+		if (hits.length === 60) break;
 	}
 	return hits;
 });
+const promotions = computed(() =>
+	(book.value?.entries || []).filter((r: any) => r.kind === "Promotions" && r.active === "Yes"),
+);
+const activePromotion = computed(() => promotions.value.find((r: any) => r.code === sale.value.promotion));
+const loyaltyBalance = computed(() =>
+	sale.value.customer ? (book.value?.loyaltyBalances?.[sale.value.customer] ?? 0) : 0,
+);
+const openQuotes = computed(() =>
+	(book.value?.entries || []).filter((r: any) => r.kind === "Quotes" && r.status === "Open"),
+);
 const totals = computed(() => {
 	try {
-		return { value: quote(catalog.value, props.settings, sale.value) };
+		return {
+			value: quote(catalog.value, props.settings, sale.value, {
+				promotion: activePromotion.value,
+				loyaltyBalance: loyaltyBalance.value,
+			}),
+		};
 	} catch (e) {
 		return { error: (e as Error).message };
 	}
@@ -104,14 +127,18 @@ function step(line: Line, delta: number) {
 // (the Square/Shopify/Lightspeed pattern): a chip opens a small panel,
 // and the result shows as a line in the totals. The sale fields and the
 // quote maths underneath are unchanged.
-const panel = ref<"" | "discount" | "tax" | "split">("");
+const panel = ref<"" | "discount" | "tax" | "split" | "promotion" | "loyalty">("");
+const draftLoyalty = ref("");
+const adminPinInput = ref("");
+const needsAdminPin = ref(false);
+const notice = ref("");
 const draftDiscount = ref("0");
 const draftPercent = ref(false);
 const draftTax = ref("0");
 const hasDiscount = computed(() => Number.parseFloat(sale.value.discount) > 0);
 const hasTax = computed(() => Number.parseFloat(sale.value.tax) > 0);
 const hasBank = computed(() => Number.parseFloat(sale.value.bank) > 0);
-function togglePanel(name: "discount" | "tax" | "split") {
+function togglePanel(name: "discount" | "tax" | "split" | "promotion" | "loyalty") {
 	if (panel.value === name) {
 		panel.value = "";
 		return;
@@ -121,22 +148,91 @@ function togglePanel(name: "discount" | "tax" | "split") {
 	draftTax.value = hasTax.value ? sale.value.tax : "";
 	panel.value = name;
 }
-function applyDiscount() {
+async function applyDiscount() {
 	const value = Number.parseFloat(draftDiscount.value) || 0;
 	const gross = (totals.value as { value?: { gross: number } }).value?.gross || 0;
 	const percent = draftPercent.value ? value : gross ? (value / gross) * 100 : 0;
 	const limit = props.settings.maxCashierDiscountPercent ?? 100;
-	if (!props.admin && percent > limit + 1e-9) {
-		error.value = `Discount above your limit (${limit}%). Ask an administrator.`;
-		return;
+	if (!props.admin && percent > limit + 1e-9 && !sale.value.adminPin) {
+		if (!needsAdminPin.value) {
+			needsAdminPin.value = true;
+			error.value = `Discount above your limit (${limit}%). Enter the admin PIN to approve.`;
+			return;
+		}
+		const result = await props.host.standalone!({ op: "verifyAdminPin", pin: adminPinInput.value });
+		if (result.error || !result.value) {
+			error.value = result.error || "Incorrect admin PIN.";
+			return;
+		}
+		sale.value.adminPin = adminPinInput.value;
+		adminPinInput.value = "";
+		needsAdminPin.value = false;
 	}
 	error.value = "";
 	sale.value.discount = draftDiscount.value.trim() || "0";
 	sale.value.percent = draftPercent.value;
+	sale.value.promotion = "";
 	panel.value = "";
+}
+function applyPromotion(code: string) {
+	sale.value.promotion = code;
+	panel.value = "";
+}
+function applyLoyalty() {
+	sale.value.loyaltyRedeem = Math.max(0, Math.floor(Number(draftLoyalty.value) || 0));
+	panel.value = "";
+}
+async function saveQuote() {
+	if (!sale.value.lines.length) return;
+	await run(async () => {
+		const result = await props.host.standalone!({
+			op: "billing",
+			revision: book.value.revision,
+			quote: JSON.parse(JSON.stringify(sale.value)),
+		});
+		if (result.error || !result.value) throw Error(result.error || "Unable to save quote.");
+		notice.value = "Quote " + (result.value as any).quote.reference + " saved.";
+		const fresh = await props.host.standalone!({ op: "billing" });
+		if (fresh.value) book.value = fresh.value;
+		sale.value = blank();
+		panel.value = "";
+	});
+}
+async function quoteStatus(reference: string, status: string) {
+	const result = await props.host.standalone!({
+		op: "billing",
+		revision: book.value.revision,
+		quoteStatus: { reference, status },
+	});
+	if (result.error || !result.value) throw Error(result.error || "Unable to update quote.");
+	book.value.revision = (result.value as any).revision;
+	const entry = book.value.entries.find((r: any) => r.kind === "Quotes" && r.reference === reference);
+	if (entry) entry.status = status;
+}
+async function convertQuote(quoteRow: any) {
+	if (sale.value.lines.length) {
+		error.value = "Current cart is not empty. Hold or clear it before converting a quote.";
+		return;
+	}
+	await run(async () => {
+		const data = JSON.parse(quoteRow.data);
+		sale.value = {
+			...blank(),
+			customer: quoteRow.customer || "",
+			lines: data.lines,
+			discount: data.discount || "0",
+			percent: !!data.percent,
+			tax: data.tax || "0",
+		};
+		await quoteStatus(quoteRow.reference, "Converted");
+		notice.value = "Quote " + quoteRow.reference + " loaded into the cart.";
+		focusSearch();
+	});
 }
 function removeDiscount() {
 	sale.value.discount = "0";
+	sale.value.promotion = "";
+	sale.value.loyaltyRedeem = 0;
 	panel.value = "";
 }
 function applyTax() {
@@ -353,6 +449,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 </script>
 <template>
 	<fieldset :disabled="busy" class="billing">
+		<p role="status" class="sa-notice" v-if="notice">{{ notice }}</p>
 		<p role="alert" class="sa-alert" v-if="error">
 			<v-icon icon="mdi-alert-circle-outline" />{{ error }}
 		</p>
@@ -360,7 +457,18 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 		<!-- Receipt / refund -->
 		<template v-if="receipt">
 			<div class="sa-receipt-wrap">
-				<pre class="sa-receipt">{{ receiptText(receipt) }}</pre>
+				<pre
+					class="sa-receipt"
+					:style="{
+						fontSize:
+							(receipt.profile?.receiptFontSize || settings.receiptFontSize) === 'small'
+								? '11px'
+								: (receipt.profile?.receiptFontSize || settings.receiptFontSize) === 'large'
+									? '15px'
+									: '13px',
+					}"
+					>{{ receiptText(receipt) }}</pre
+				>
 				<section class="sa-card">
 					<div class="sa-card-head">
 						<h2 class="sa-section-title"><v-icon icon="mdi-receipt-text-outline" />Receipt</h2>
@@ -388,7 +496,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 							<option v-for="p in printers" :key="p">{{ p }}</option>
 						</select></label
 					>
-					<details v-if="admin && receipt.kind === 'Sale'" class="sa-details">
+					<details
+						v-if="(admin || settings.cashierCanRefund) && receipt.kind === 'Sale'"
+						class="sa-details"
+					>
 						<summary><v-icon icon="mdi-undo-variant" />Return items</summary>
 						<div class="sa-details-body">
 							<template v-if="!preview">
@@ -457,6 +568,27 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 						<span class="sa-help">{{ matches.length }} shown · scan or tap an item</span>
 					</div>
 
+					<div v-if="categories.length" class="sa-action-chips" aria-label="Categories">
+						<button
+							type="button"
+							class="sa-action-chip"
+							:class="{ 'sa-action-chip--active': !category }"
+							@click="category = ''"
+						>
+							All
+						</button>
+						<button
+							v-for="name in categories"
+							:key="name"
+							type="button"
+							class="sa-action-chip"
+							:class="{ 'sa-action-chip--active': category === name }"
+							@click="category = category === name ? '' : name"
+						>
+							{{ name }}
+						</button>
+					</div>
+
 					<div v-if="matches.length" class="sa-products">
 						<button
 							v-for="r in matches"
@@ -512,6 +644,39 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 										@click="deleteHeld(i)"
 									>
 										<v-icon icon="mdi-delete-outline" />
+									</button>
+								</span>
+							</div>
+						</div>
+					</section>
+
+					<section v-if="openQuotes.length" class="sa-card">
+						<div class="sa-card-head">
+							<h3 class="sa-section-title">
+								<v-icon icon="mdi-file-document-outline" />Quotes · {{ openQuotes.length }}
+							</h3>
+						</div>
+						<div class="sa-rows">
+							<div v-for="q in openQuotes" :key="q.reference" class="sa-row-item">
+								<span
+									>{{ q.reference }} · {{ q.date }} ·
+									{{ q.customer || settings.customer }}</span
+								>
+								<strong>{{ money(Number(q.total)) }}</strong>
+								<span class="sa-btn-row">
+									<button
+										type="button"
+										class="sa-btn sa-btn--soft sa-btn--sm"
+										@click="convertQuote(q)"
+									>
+										Convert to sale
+									</button>
+									<button
+										type="button"
+										class="sa-btn sa-btn--ghost sa-btn--sm"
+										@click="run(() => quoteStatus(q.reference, 'Expired'))"
+									>
+										Expire
 									</button>
 								</span>
 							</div>
@@ -726,6 +891,40 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 							>
 								<v-icon icon="mdi-pause-circle-outline" />Hold sale
 							</button>
+							<button
+								v-if="promotions.length"
+								type="button"
+								class="sa-action-chip"
+								:class="{
+									'sa-action-chip--active': !!sale.promotion || panel === 'promotion',
+								}"
+								:disabled="!sale.lines.length"
+								@click="togglePanel('promotion')"
+							>
+								<v-icon icon="mdi-ticket-percent-outline" />{{
+									activePromotion ? activePromotion.name : "Promotion"
+								}}
+							</button>
+							<button
+								v-if="settings.loyaltyEnabled && sale.customer"
+								type="button"
+								class="sa-action-chip"
+								:class="{
+									'sa-action-chip--active': sale.loyaltyRedeem > 0 || panel === 'loyalty',
+								}"
+								:disabled="!sale.lines.length"
+								@click="togglePanel('loyalty')"
+							>
+								<v-icon icon="mdi-star-outline" />Loyalty · {{ loyaltyBalance }} pts
+							</button>
+							<button
+								type="button"
+								class="sa-action-chip"
+								:disabled="!sale.lines.length"
+								@click="saveQuote"
+							>
+								<v-icon icon="mdi-file-document-outline" />Save quote
+							</button>
 						</div>
 
 						<div v-if="panel === 'discount'" class="sa-panel">
@@ -773,6 +972,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 									v-model="draftDiscount"
 									:placeholder="draftPercent ? '0 %' : '0'"
 									@keydown.enter.prevent="applyDiscount"
+							/></label>
+							<label v-if="needsAdminPin" class="sa-field"
+								>Admin PIN<input
+									v-model="adminPinInput"
+									type="password"
+									inputmode="numeric"
+									autocomplete="off"
+									placeholder="Manager approval PIN"
 							/></label>
 							<p v-if="draftSaving > 0" class="sa-panel-note">
 								Customer saves <strong>−{{ money(draftSaving) }}</strong>
@@ -874,13 +1081,119 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 							</div>
 						</div>
 
+						<div v-else-if="panel === 'promotion'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Promotion</strong>
+								<button
+									type="button"
+									class="sa-panel-close"
+									aria-label="Close promotion"
+									@click="panel = ''"
+								>
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<p class="sa-panel-note">A promotion replaces the manual discount.</p>
+							<div class="sa-rows">
+								<button
+									v-for="promo in promotions"
+									:key="promo.code"
+									type="button"
+									class="sa-btn sa-btn--soft sa-btn--block"
+									@click="applyPromotion(promo.code)"
+								>
+									{{ promo.name }} ·
+									{{
+										promo.type === "percent"
+											? promo.value + "% off"
+											: money(Number(promo.value)) + " off"
+									}}
+									<template v-if="promo.minSubtotal">
+										· min {{ money(Number(promo.minSubtotal)) }}</template
+									>
+								</button>
+							</div>
+							<div class="sa-panel-actions">
+								<button
+									v-if="sale.promotion"
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="
+										sale.promotion = '';
+										panel = '';
+									"
+								>
+									Remove
+								</button>
+								<button
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="panel = ''"
+								>
+									Cancel
+								</button>
+							</div>
+						</div>
+
+						<div v-else-if="panel === 'loyalty'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Loyalty points</strong>
+								<button
+									type="button"
+									class="sa-panel-close"
+									aria-label="Close loyalty"
+									@click="panel = ''"
+								>
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<p class="sa-panel-note">
+								Balance <strong>{{ loyaltyBalance }} pts</strong> · 1 pt =
+								{{ money(Number(settings.loyaltyPointValue || 0)) }}
+							</p>
+							<label class="sa-field"
+								>Redeem points<input
+									v-model="draftLoyalty"
+									inputmode="numeric"
+									placeholder="0"
+									@keydown.enter.prevent="applyLoyalty"
+							/></label>
+							<div class="sa-panel-actions">
+								<button
+									v-if="sale.loyaltyRedeem"
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="
+										sale.loyaltyRedeem = 0;
+										panel = '';
+									"
+								>
+									Remove
+								</button>
+								<button
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="panel = ''"
+								>
+									Cancel
+								</button>
+								<button type="button" class="sa-btn sa-btn--sm" @click="applyLoyalty">
+									Apply points
+								</button>
+							</div>
+						</div>
+
 						<div v-if="totals.value" class="sa-totals">
 							<div>
 								<span>Subtotal</span><strong>{{ money(totals.value.gross) }}</strong>
 							</div>
 							<div v-if="totals.value.discount > 0" class="sa-totals-discount">
 								<span>
-									Discount{{ sale.percent ? ` (${sale.discount}%)` : "" }}
+									{{
+										activePromotion
+											? activePromotion.name
+											: "Discount" + (sale.percent ? ` (${sale.discount}%)` : "")
+									}}{{ sale.loyaltyRedeem ? ` · ${sale.loyaltyRedeem} pts` : "" }}
 									<button
 										type="button"
 										class="sa-line-remove"

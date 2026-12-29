@@ -2,6 +2,7 @@
 import { computed, ref, onMounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import LocalReports from "./LocalReports.vue";
+import LocalLabels from "./LocalLabels.vue";
 import { columns, inventory, optionalFields } from "../offline/terminal/records.mjs";
 import { chartOfAccounts } from "../offline/terminal/accounting.mjs";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
@@ -9,6 +10,7 @@ type Row = Record<string, string>;
 const views = {
 	...columns,
 	Reports: "",
+	Labels: "",
 	Inventory: "item name unit barcode quantity",
 	Ledger: "date item unit type reference supplier change balance reason by",
 };
@@ -18,6 +20,7 @@ const report = computed(() => kind.value === "Inventory" || kind.value === "Ledg
 const lines = ref<Row[]>([]);
 const limit = ref(100);
 const purchaseRows = computed(() => [form.value, ...lines.value.map((line) => ({ ...form.value, ...line }))]);
+const multiLine = computed(() => ["Purchases", "Orders", "PurchaseReturns"].includes(kind.value));
 
 const entries = ref<Row[]>([]),
 	revision = ref(-1),
@@ -47,15 +50,34 @@ const history = computed(() =>
 const headers = computed(() =>
 	kind.value === "Purchases"
 		? [...fields.value, "total", "invoiceTotal", "outstanding", "received"]
-		: fields.value,
+		: ["Orders", "PurchaseReturns"].includes(kind.value)
+			? [...fields.value, "total", "invoiceTotal", "received"]
+			: fields.value,
 );
 const transaction = computed(
 	() =>
-		report.value || ["Purchases", "Expenses", "Opening", "Adjustments", "Payments"].includes(kind.value),
+		report.value ||
+		[
+			"Purchases",
+			"Expenses",
+			"Opening",
+			"Adjustments",
+			"Payments",
+			"Journals",
+			"PurchaseReturns",
+		].includes(kind.value),
 );
 const choices = computed<Record<string, string[]>>(() => ({
 	direction: ["In", "Out"],
 	partyType: ["Customer", "Supplier"],
+	status:
+		kind.value === "Quotes"
+			? ["Open", "Converted", "Expired", "Cancelled"]
+			: kind.value === "Orders"
+				? ["Open", "Received", "Cancelled"]
+				: ["Pending", "Deposited", "Cleared", "Bounced"],
+	active: ["Yes", "No"],
+	customer: entries.value.filter((r) => r.kind === "Customers").map((r) => r.code!),
 	party: entries.value
 		.filter((r) => r.kind === (form.value.partyType === "Supplier" ? "Suppliers" : "Customers"))
 		.map((r) => r.code!),
@@ -67,7 +89,10 @@ const choices = computed<Record<string, string[]>>(() => ({
 				.map((a: any) => a.name),
 		]),
 	],
-	type: ["Asset", "Liability", "Equity", "Income", "Expense"],
+	type:
+		kind.value === "Promotions"
+			? ["percent", "amount"]
+			: ["Asset", "Liability", "Equity", "Income", "Expense"],
 	debitAccount: chartOfAccounts(entries.value).map((a: any) => a.name),
 	creditAccount: chartOfAccounts(entries.value).map((a: any) => a.name),
 	brand: [...new Set(entries.value.filter((r) => r.brand).map((r) => r.brand!))],
@@ -91,6 +116,8 @@ function clear() {
 		list: props.settings.priceList,
 		paid: "0",
 		partyType: "Customer",
+		status: kind.value === "Cheques" ? "Pending" : "Open",
+		active: "Yes",
 	};
 	lines.value = [];
 	limit.value = 100;
@@ -130,6 +157,36 @@ async function act(fn: () => Promise<void>) {
 	} finally {
 		busy.value = false;
 	}
+}
+// Receive a purchase order: create the Purchases invoice (unpaid, edit
+// paid later via Payments) and mark every order line Received.
+async function receiveOrder(reference: string, supplier: string) {
+	const orderLines = entries.value.filter(
+		(r) => r.kind === "Orders" && r.reference === reference && r.supplier === supplier,
+	);
+	if (!orderLines.length) return;
+	const date = new Intl.DateTimeFormat("sv-SE", { timeZone: props.settings.timezone }).format(new Date());
+	kind.value = "Purchases";
+	editing.value = false;
+	await request(
+		orderLines.map((r) => ({
+			reference,
+			date,
+			supplier,
+			item: r.item!,
+			unit: r.unit!,
+			quantity: r.quantity!,
+			rate: r.rate!,
+			paid: "0",
+			method: props.settings.cash,
+			tax: "",
+		})),
+	);
+	kind.value = "Orders";
+	editing.value = true;
+	await request(orderLines.map((r) => ({ ...r, status: "Received" })));
+	editing.value = false;
+	message.value = "Order " + reference + " received into stock.";
 }
 async function upload(event: Event) {
 	const input = event.target as HTMLInputElement,
@@ -222,6 +279,26 @@ onMounted(() => act(() => request()));
 				<p v-if="kind === 'Adjustments'" class="sa-help">
 					Choose In to increase or Out to decrease stock. Enter a positive quantity and a reason.
 				</p>
+				<p v-if="kind === 'Quotes'" class="sa-help">
+					Estimates saved from Billing. Quotes do not move stock or money until converted to a sale.
+					Only the status can change here.
+				</p>
+				<p v-if="kind === 'Orders'" class="sa-help">
+					Purchase orders do not move stock. Use Receive order when goods arrive to create the
+					purchase and add stock. Only the status can change after saving.
+				</p>
+				<p v-if="kind === 'PurchaseReturns'" class="sa-help">
+					Goods sent back to a supplier: stock and the amount you owe both reduce. Append-only, like
+					purchases.
+				</p>
+				<p v-if="kind === 'Cheques'" class="sa-help">
+					Cheque register with due dates. Amount and party lock after saving; update status (Pending
+					→ Deposited → Cleared/Bounced) as the cheque moves.
+				</p>
+				<p v-if="kind === 'Promotions'" class="sa-help">
+					Offers applied from Billing. A promotion replaces the manual discount; minSubtotal is
+					optional. Set active to No to switch an offer off.
+				</p>
 				<p v-if="report" class="sa-help">
 					Base units · all posted dates ·
 					{{ kind === "Ledger" ? "Running balance per item, newest first" : "Current quantities" }}
@@ -235,10 +312,12 @@ onMounted(() => act(() => request()));
 				</p>
 			</div>
 
+			<LocalLabels v-if="revision >= 0 && kind === 'Labels'" :entries="entries" :settings="settings" />
 			<LocalReports
-				v-if="revision >= 0 && kind === 'Reports'"
+				v-else-if="revision >= 0 && kind === 'Reports'"
 				:entries="entries"
 				:precision="settings.precision"
+				:settings="settings"
 			/>
 
 			<template v-else-if="revision >= 0">
@@ -263,7 +342,7 @@ onMounted(() => act(() => request()));
 				<template v-else-if="!report">
 					<form
 						class="sa-card sa-form"
-						@submit.prevent="act(() => request(kind === 'Purchases' ? purchaseRows : [form]))"
+						@submit.prevent="act(() => request(multiLine ? purchaseRows : [form]))"
 					>
 						<h3 class="sa-section-title">
 							<v-icon :icon="editing ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline'" />{{
@@ -274,7 +353,16 @@ onMounted(() => act(() => request()));
 							<label class="sa-field" v-for="field in fields" :key="field"
 								>{{ field }}
 								<select
-									v-if="['method', 'direction', 'partyType', 'type'].includes(field)"
+									v-if="
+										[
+											'method',
+											'direction',
+											'partyType',
+											'type',
+											'status',
+											'active',
+										].includes(field)
+									"
 									v-model="form[field]"
 								>
 									<option v-for="m in choices[field]" :key="m">{{ m }}</option>
@@ -282,7 +370,7 @@ onMounted(() => act(() => request()));
 								<template v-else
 									><input
 										v-model="form[field]"
-										:type="field === 'date' ? 'date' : 'text'"
+										:type="field === 'date' || field === 'dueDate' ? 'date' : 'text'"
 										:list="'choices-' + field"
 										:disabled="
 											editing &&
@@ -294,12 +382,14 @@ onMounted(() => act(() => request()));
 								></template>
 							</label>
 						</div>
-						<template v-if="kind === 'Purchases'">
+						<template v-if="multiLine">
 							<div v-for="(line, i) in lines" :key="i" class="extra">
 								<strong>Line {{ i + 2 }}</strong>
 								<label
 									class="sa-field"
-									v-for="f in ['item', 'unit', 'quantity', 'rate', 'tax']"
+									v-for="f in kind === 'Purchases'
+										? ['item', 'unit', 'quantity', 'rate', 'tax']
+										: ['item', 'unit', 'quantity', 'rate']"
 									:key="f"
 									>{{ f }}
 									<input
@@ -323,7 +413,9 @@ onMounted(() => act(() => request()));
 										lines.push({ item: '', unit: '', quantity: '', rate: '', tax: '' })
 									"
 								>
-									<v-icon icon="mdi-plus" />Add purchase line
+									<v-icon icon="mdi-plus" />{{
+										kind === "Purchases" ? "Add purchase line" : "Add line"
+									}}
 								</button>
 							</div>
 						</template>
@@ -374,24 +466,34 @@ onMounted(() => act(() => request()));
 						<table class="sa-table">
 							<thead>
 								<tr>
-									<th v-if="!transaction">Action</th>
+									<th v-if="!transaction || kind === 'Orders'">Action</th>
 									<th v-for="h in headers" :key="h">{{ h }}</th>
 								</tr>
 							</thead>
 							<tbody>
 								<tr v-for="(r, i) in history.slice(0, limit)" :key="i">
-									<td v-if="!transaction">
-										<button
-											class="sa-btn sa-btn--soft"
-											:disabled="!!pending.length"
-											@click="
-												form = { ...r };
-												editing = true;
-												message = '';
-											"
-										>
-											Edit
-										</button>
+									<td v-if="!transaction || kind === 'Orders'">
+										<span class="sa-btn-row">
+											<button
+												v-if="!transaction"
+												class="sa-btn sa-btn--soft"
+												:disabled="!!pending.length"
+												@click="
+													form = { ...r };
+													editing = true;
+													message = '';
+												"
+											>
+												Edit
+											</button>
+											<button
+												v-if="kind === 'Orders' && r.status === 'Open'"
+												class="sa-btn sa-btn--soft"
+												@click="act(() => receiveOrder(r.reference!, r.supplier!))"
+											>
+												Receive order
+											</button>
+										</span>
 									</td>
 									<td v-for="h in headers" :key="h">{{ r[h] }}</td>
 								</tr>

@@ -346,6 +346,7 @@ describe("standalone reports", () => {
 			name: "Supplier One",
 			opening: 50,
 			purchases: 1250,
+			returns: 0,
 			paid: 800,
 			payments: 300,
 			balance: 200,

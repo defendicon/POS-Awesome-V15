@@ -120,8 +120,18 @@ const data = computed(() => {
 				null,
 			);
 
+		const dueCheques = entries
+			.filter(
+				(r: any) =>
+					r.kind === "Cheques" &&
+					["Pending", "Deposited"].includes(r.status) &&
+					r.dueDate <= shiftDays(day, 7),
+			)
+			.sort((a: any, b: any) => String(a.dueDate).localeCompare(String(b.dueDate)))
+			.slice(0, 5);
 		return {
 			error: "",
+			dueCheques,
 			todaySales: todayTotals.Sales ?? 0,
 			todayNet: todayTotals["Net sales incl. tax"] ?? 0,
 			receivables: balances.totalReceivables ?? 0,
@@ -147,7 +157,11 @@ const data = computed(() => {
 });
 
 const hasAlerts = computed(
-	() => !!data.value.lowStock?.length || !!data.value.biggestCustomer || !!data.value.biggestSupplier,
+	() =>
+		!!data.value.lowStock?.length ||
+		!!data.value.biggestCustomer ||
+		!!data.value.biggestSupplier ||
+		!!data.value.dueCheques?.length,
 );
 </script>
 <template>
@@ -289,6 +303,20 @@ const hasAlerts = computed(
 							<strong :class="{ 'dash-danger': Number(row.quantity) <= 0 }">
 								{{ quantity(row.quantity) }}{{ row.unit ? ` ${row.unit}` : "" }} left
 							</strong>
+						</div>
+						<div
+							v-for="cheque in data.dueCheques"
+							:key="cheque.reference"
+							class="sa-row-item dash-row"
+						>
+							<span class="dash-row-main">
+								<v-icon icon="mdi-bank-outline" class="dash-warn-icon" />
+								<span class="dash-row-text">
+									Cheque {{ cheque.chequeNumber }} · {{ cheque.party }}
+									<small>{{ cheque.status }} · due {{ cheque.dueDate }}</small>
+								</span>
+							</span>
+							<strong>{{ money(Number(cheque.amount)) }}</strong>
 						</div>
 						<div v-if="data.biggestCustomer" class="sa-row-item dash-row">
 							<span class="dash-row-main">

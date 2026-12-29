@@ -51,11 +51,13 @@ function divide(numerator, denominator) {
 export function averageCosts(entries, precision) {
 	const costs = new Map();
 	for (const r of entries) {
-		if (r.kind !== "Purchases") continue;
+		if (!["Purchases", "PurchaseReturns"].includes(r.kind)) continue;
+		const sign = r.kind === "Purchases" ? 1n : -1n;
 		const token = key(r.item);
 		const cost = costs.get(token) || { total: 0n, quantity: 0n };
-		cost.total += minor(r.total, precision) - minor(r.tax, precision);
-		cost.quantity += micro(r.received);
+		cost.total +=
+			sign * (minor(r.total, precision) - minor(r.tax, precision));
+		cost.quantity += sign * micro(r.received);
 		costs.set(token, cost);
 	}
 	return costs;
@@ -239,6 +241,7 @@ export function partyBalances(entries, precision, today = "") {
 				opening: 0n,
 				credit: 0n, // customers: net credit sales; suppliers: purchases
 				paid: 0n, // suppliers only: paid at purchase
+				returns: 0n, // suppliers only: purchase returns
 				payments: 0n,
 				returned: 0n, // customers only: credit cancelled by returns
 				documents: [],
@@ -281,6 +284,10 @@ export function partyBalances(entries, precision, today = "") {
 			row.credit += total;
 			row.paid += minor(r.paid, precision);
 			row.documents.push({ date: r.date || "", amount: total });
+		} else if (r.kind === "PurchaseReturns" && r.invoiceTotal != null) {
+			const row = party(suppliers, r.supplier);
+			row.active = true;
+			row.returns += minor(r.invoiceTotal, precision);
 		} else if (r.kind === "Payments") {
 			const row = party(
 				r.partyType === "Supplier" ? suppliers : customers,
@@ -319,18 +326,21 @@ export function partyBalances(entries, precision, today = "") {
 		};
 	});
 	const supplierRows = finish(suppliers, (row) => {
-		const balance = row.opening + row.credit - row.paid - row.payments;
+		const balance =
+			row.opening + row.credit - row.returns - row.paid - row.payments;
 		return {
 			code: row.code,
 			name: row.name,
 			opening: money(row.opening, precision),
 			purchases: money(row.credit, precision),
+			returns: money(row.returns, precision),
 			paid: money(row.paid, precision),
 			payments: money(row.payments, precision),
 			balance: money(balance, precision),
 			ageing: ageing(
 				row.documents,
 				row.paid +
+					row.returns +
 					row.payments +
 					(row.opening < 0n ? -row.opening : 0n),
 				asOf,

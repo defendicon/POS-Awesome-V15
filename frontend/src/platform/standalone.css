@@ -1934,3 +1934,260 @@
 	flex: 1;
 	white-space: normal;
 }
+
+/* Ctrl+K search palette */
+.sa-palette-backdrop {
+	position: fixed;
+	inset: 0;
+	background: rgba(8, 20, 24, 0.45);
+	display: grid;
+	justify-items: center;
+	align-items: start;
+	padding: 10dvh 16px 16px;
+	z-index: 60;
+}
+.sa-palette {
+	width: min(560px, 100%);
+	background: var(--sa-surface, #fff);
+	color: var(--sa-text, #14201d);
+	border: 1px solid var(--sa-border);
+	border-radius: 16px;
+	box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+	padding: 14px;
+	display: grid;
+	gap: 10px;
+}
+.sa-palette input {
+	width: 100%;
+}
+.sa-palette-rows {
+	display: grid;
+	gap: 2px;
+	max-height: 50dvh;
+	overflow-y: auto;
+}
+.sa-palette-row {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	text-align: left;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	padding: 10px 12px;
+	border-radius: 10px;
+	cursor: pointer;
+}
+.sa-palette-row small {
+	color: var(--sa-muted);
+	white-space: nowrap;
+}
+.sa-palette-row.active,
+.sa-palette-row:hover {
+	background: var(--sa-primary-soft);
+}
+
+/* ---------- Fluid responsive layout ----------
+   The workspace uses the whole window: content width is fluid (no
+   fixed 1280px column), the catalog gains columns on large screens,
+   the cart scales with viewport width/height, and Pay stays visible
+   without page scroll on desktop sizes. */
+.sa-main {
+	max-width: none;
+	margin: 0;
+	padding: clamp(16px, 2.2vw, 36px);
+}
+.sa-layout {
+	grid-template-columns: clamp(196px, 15vw, 248px) minmax(0, 1fr);
+}
+.sa-billing {
+	grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 460px);
+	gap: clamp(14px, 1.6vw, 26px);
+}
+.sa-products {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(150px, 11.5vw, 212px)), 1fr));
+	max-height: max(300px, calc(100dvh - 320px));
+}
+.sa-cart {
+	top: clamp(12px, 2dvh, 22px);
+	max-height: calc(100dvh - clamp(118px, 15dvh, 168px));
+}
+.sa-stats {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, clamp(160px, 13vw, 230px)), 1fr));
+}
+.sa-grid {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, clamp(200px, 16vw, 280px)), 1fr));
+}
+@media (min-width: 1800px) {
+	.sa-product-name {
+		font-size: 16px;
+	}
+	.sa-title {
+		font-size: 34px;
+	}
+}
+@media (max-width: 1240px) {
+	.sa-billing {
+		grid-template-columns: minmax(0, 1fr) clamp(330px, 34vw, 400px);
+	}
+}
+@media (max-width: 1080px) {
+	.sa-billing {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.sa-cart {
+		position: static;
+		max-height: none;
+	}
+	.sa-cart-body {
+		max-height: 44dvh;
+	}
+	.sa-products {
+		max-height: 52dvh;
+	}
+	/* Sticky pay bar while the stacked cart scrolls past on tablet. */
+	.sa-pay-row {
+		position: sticky;
+		bottom: 0;
+		background: var(--sa-surface);
+		padding: 8px 0;
+		z-index: 2;
+	}
+}
+@media (max-width: 860px) {
+	.sa-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.sa-main {
+		padding: 16px 12px 24px;
+	}
+}
+@media (max-width: 640px) {
+	.sa-products {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		max-height: none;
+	}
+	.sa-cart-body {
+		max-height: 40dvh;
+	}
+}
+
+/* Receipt design picker */
+.sa-design-picker {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+	gap: 10px;
+}
+.sa-design-card {
+	display: grid;
+	gap: 3px;
+	text-align: left;
+	padding: 12px;
+	border: 1px solid var(--sa-border);
+	border-radius: 12px;
+	background: var(--sa-surface);
+	color: var(--sa-text);
+	font: inherit;
+	cursor: pointer;
+	text-transform: capitalize;
+}
+.sa-design-card small {
+	color: var(--sa-muted);
+	text-transform: none;
+	font-size: 11.5px;
+	line-height: 1.35;
+}
+.sa-design-card.active {
+	border-color: var(--sa-primary);
+	background: var(--sa-primary-soft);
+	box-shadow: inset 0 0 0 1px var(--sa-primary);
+}
+
+/* Settings sub-tabs: left sub-navigation, chips on small screens */
+.sa-settings-layout {
+	grid-template-columns: 192px minmax(0, 1fr) minmax(280px, 360px);
+}
+.sa-settings-nav {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	position: sticky;
+	top: 20px;
+}
+.sa-settings-tab {
+	text-align: left;
+	border: 0;
+	background: transparent;
+	color: var(--sa-text);
+	font: inherit;
+	font-weight: 600;
+	padding: 10px 14px;
+	border-radius: 10px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.sa-settings-tab.active {
+	background: var(--sa-primary-soft);
+	color: var(--sa-primary);
+}
+@media (max-width: 1100px) {
+	.sa-settings-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.sa-settings-nav {
+		flex-direction: row;
+		overflow-x: auto;
+		position: static;
+		padding-bottom: 4px;
+	}
+}
+
+.sa-products {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(160px, 10.5vw, 196px)), 1fr));
+}
+.sa-receipt--preview {
+	font-size: 11.5px;
+	letter-spacing: -0.02em;
+	white-space: pre;
+}
+@media (max-height: 780px) and (min-width: 1081px) {
+	.sa-action-chip {
+		padding: 5px 9px;
+		font-size: 12px;
+	}
+	.sa-cart-head {
+		padding: 10px 18px 8px;
+	}
+	.sa-cart-customer {
+		padding: 8px 18px 0;
+	}
+	.sa-cart-foot {
+		gap: 8px;
+		padding: 10px 18px 12px;
+	}
+}
+@media (max-width: 1080px) {
+	/* Always-visible pay bar on tablet/mobile while browsing items. */
+	.sa-pay-row {
+		position: fixed;
+		left: 12px;
+		right: 12px;
+		bottom: 12px;
+		z-index: 40;
+		background: var(--sa-surface);
+		border: 1px solid var(--sa-border);
+		border-radius: 16px;
+		box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+		padding: 10px 12px;
+	}
+	.sa-billing {
+		padding-bottom: 96px;
+	}
+}
+@media print {
+	.sa-pay-row {
+		position: static;
+		box-shadow: none;
+	}
+}
