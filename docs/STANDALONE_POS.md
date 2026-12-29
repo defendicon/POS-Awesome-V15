@@ -6,6 +6,39 @@ This first milestone supports one local company per Windows app profile. It cove
 
 The standalone workspace uses one shared, minimal design system (`frontend/src/platform/standalone.css`) across setup, unlock, billing, records, reports, shift, staff, settings and the ERPNext link panel. Signed-in screens share the deep-navy sidebar of the ERPNext-connected register, billing shows tappable product cards beside a cart panel whose Pay button stays on screen, and colours follow the light/dark theme. Discount, tax and split payment are chip actions that open a small panel (percentage/amount with quick values) and then appear as lines in the totals, instead of permanent form fields under the cart items. The redesign is presentation-only: local storage, billing maths, sync and every button/label name are unchanged.
 
+
+## Professional POS + accounting features
+
+Settings are grouped into Store profile (phone, address, tax ID/NTN), Receipt
+(invoice prefix, 58/80 mm paper width, header, footer, return policy,
+auto-print, customer/cashier visibility), Tax & billing rules (tax name such as
+GST, default tax rate applied to every sale, maximum cashier discount percent,
+require an open shift to bill), Payments & defaults (including an optional
+currency symbol) and Appearance (accent colour and comfortable/compact
+density, applied live). A live receipt preview updates while editing. Every
+new setting is optional with a default, so older portable backups restore
+unchanged; each sale snapshots the receipt profile so reprints match the
+original.
+
+The administrator overview is a dashboard: today sales/net, receivables,
+payables, low-stock count, expenses this month, a 7-day sales chart, top items,
+recent sales and alerts. Records → Reports adds Profit & Loss (revenue excl.
+tax, COGS at weighted-average purchase cost, expenses by account, net profit),
+stock valuation with low-stock flags (item reorder level, else 5), customer and
+supplier party balances with 0–30/31–60/61–90/90+ ageing, sales by item, a tax
+summary (output tax; purchase input tax is not recorded) and expenses by
+account. Each report downloads as CSV.
+
+Khata (credit) accounting: the append-only **Payments** register records money
+received from customers and paid to suppliers by payment method, moving drawer
+expected cash and net payments. In Billing, selecting a named customer enables
+**Credit sale**: part-payment (including zero) saves the balance due on the
+receipt, the customer's outstanding and optional credit limit are shown and
+enforced, and opening balances on customers/suppliers count from day one.
+Items gain optional reorder level and brand; customers gain address. Billing
+also supports hold/recall sales (kept on the device), receipt search, and
+keyboard shortcuts F2 discount, F4 customer, F6 hold, F9 pay.
+
 ## Offline setup
 
 1. Open the Windows pilot. If an ERPNext register is open, use **Lock terminal** to reach the sign-in screen.
@@ -29,13 +62,14 @@ Import a UTF-8 comma-separated CSV or the first sheet of an Excel .xlsx workbook
 
 | Register | Headers |
 | --- | --- |
-| Items | code,name,category,unit,barcode |
-| Suppliers | code,name,phone |
-| Customers | code,name,phone,list |
+| Items | code,name,category,unit,barcode,reorderLevel,brand |
+| Suppliers | code,name,phone,openingBalance |
+| Customers | code,name,phone,list,address,creditLimit,openingBalance |
 | Units | item,unit,factor,barcode |
 | Prices | list,item,unit,rate |
 | Purchases | reference,date,supplier,item,unit,quantity,rate,paid,method |
 | Expenses | reference,date,account,amount,method,remarks |
+| Payments | reference,date,partyType,party,amount,method,remarks |
 
 Category, phone, barcode and remarks may be blank. A blank list uses the company default. Use item and supplier codes. Add alternate units before their prices or purchases. Each barcode is unique. Use the payment method names configured in Settings. Enter zero paid for a credit purchase. In 0.36 purchases record one item per supplier reference, showing total, outstanding and quantity received in base units. Expenses require a unique reference. Both registers are append-only. Use sample data while testing.
 

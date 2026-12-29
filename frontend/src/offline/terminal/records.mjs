@@ -1,14 +1,29 @@
 export const columns = {
-	Items: "code name category unit barcode",
-	Customers: "code name phone list",
-	Suppliers: "code name phone",
+	Items: "code name category unit barcode reorderLevel brand",
+	Customers: "code name phone list address creditLimit openingBalance",
+	Suppliers: "code name phone openingBalance",
 	Units: "item unit factor barcode",
 	Prices: "list item unit rate",
 	Purchases: "reference date supplier item unit quantity rate paid method",
 	Opening: "reference date item unit quantity",
 	Adjustments: "reference date item unit direction quantity reason",
 	Expenses: "reference date account amount method remarks",
+	// Khata: money received from customers / paid to suppliers, append-only.
+	Payments: "reference date partyType party amount method remarks",
 };
+// Fields that may be left blank (also keeps older import files valid).
+export const optionalFields = [
+	"phone",
+	"category",
+	"barcode",
+	"remarks",
+	"list",
+	"reorderLevel",
+	"brand",
+	"address",
+	"creditLimit",
+	"openingBalance",
+];
 const key = (...parts) => JSON.stringify(parts.map((x) => x.toLowerCase()));
 // Replay immutable movement snapshots, including receipts from 0.36.
 export function inventory(entries, allowNegative = true, previousCount = 0) {
@@ -36,11 +51,13 @@ export function inventory(entries, allowNegative = true, previousCount = 0) {
 					reason: r.reason,
 					source: r,
 				});
-		if (["Opening", "Purchases", "Adjustments"].includes(r.kind)) movements.push(r);
+		if (["Opening", "Purchases", "Adjustments"].includes(r.kind))
+			movements.push(r);
 	}
 	movements.sort(
 		(a, b) =>
-			a.date.localeCompare(b.date) || Number(b.kind === "Opening") - Number(a.kind === "Opening"),
+			a.date.localeCompare(b.date) ||
+			Number(b.kind === "Opening") - Number(a.kind === "Opening"),
 	);
 	const balances = new Map();
 	// A later policy change must still allow restocking after historical shortages.
@@ -51,13 +68,19 @@ export function inventory(entries, allowNegative = true, previousCount = 0) {
 			item = items.get(token);
 		if (!item) throw Error("Standalone: Unknown stock item.");
 		if (r.kind === "Opening" && balances.has(token))
-			throw Error("Standalone: Opening must be the first movement for " + r.item);
-		const delta = Math.round(r.received * 1e6) * (r.direction === "Out" ? -1 : 1);
+			throw Error(
+				"Standalone: Opening must be the first movement for " + r.item,
+			);
+		const delta =
+			Math.round(r.received * 1e6) * (r.direction === "Out" ? -1 : 1);
 		const balance = (balances.get(token) ?? 0) + delta;
-		if (!Number.isSafeInteger(balance)) throw Error("Standalone: Stock quantity exceeds precision.");
+		if (!Number.isSafeInteger(balance))
+			throw Error("Standalone: Stock quantity exceeds precision.");
 		if (added.has(r.source || r) && delta < 0) affected.add(token);
 		if (balance < 0 && !allowNegative && affected.has(token))
-			throw Error("Standalone: Negative stock for " + r.item + " on " + r.date);
+			throw Error(
+				"Standalone: Negative stock for " + r.item + " on " + r.date,
+			);
 		balances.set(token, balance);
 		item.quantity = balance / 1e6;
 		ledger.push({
@@ -80,7 +103,12 @@ export function applyRows(book, data, state, admin, now) {
 	const fail = (msg) => {
 		throw Error("Standalone: " + msg);
 	};
-	if (!Object.hasOwn(columns, kind) || !Array.isArray(rows) || !rows.length || rows.length > 10000)
+	if (
+		!Object.hasOwn(columns, kind) ||
+		!Array.isArray(rows) ||
+		!rows.length ||
+		rows.length > 10000
+	)
 		fail("Choose 1–10000 rows.");
 	const entries = book.entries.slice(),
 		index = new Map(),
@@ -113,7 +141,7 @@ export function applyRows(book, data, state, admin, now) {
 		for (const field of columns[kind].split(" ")) {
 			const val = String(input?.[field] ?? "").trim();
 			check(
-				(val || ["phone", "category", "barcode", "remarks", "list"].includes(field)) &&
+				(val || optionalFields.includes(field)) &&
 					val.length <= 120 &&
 					!/\p{Cc}/u.test(val),
 				"Check " + field,
@@ -123,7 +151,8 @@ export function applyRows(book, data, state, admin, now) {
 		if (kind === "Prices" || kind === "Customers") r.list ||= cfg.priceList;
 		const token = id(kind, r),
 			existing = index.get(token);
-		const unique = kind === "Purchases" ? key(token, r.item, r.unit) : token;
+		const unique =
+			kind === "Purchases" ? key(token, r.item, r.unit) : token;
 		check(!seen.has(unique), "Duplicate row");
 		seen.add(unique);
 		const old = entries[existing];
@@ -131,10 +160,17 @@ export function applyRows(book, data, state, admin, now) {
 		check(
 			!old ||
 				(data.update === true &&
-					!["Purchases", "Expenses", "Opening", "Adjustments"].includes(kind)),
+					![
+						"Purchases",
+						"Expenses",
+						"Opening",
+						"Adjustments",
+						"Payments",
+					].includes(kind)),
 			"Already recorded",
 		);
-		if (old && kind === "Items") check(old.unit === r.unit, "Base unit cannot change");
+		if (old && kind === "Items")
+			check(old.unit === r.unit, "Base unit cannot change");
 		if (r.barcode && (!old?.barcode || key(old.barcode) !== key(r.barcode)))
 			check(!bars.has(key(r.barcode)), "Duplicate barcode");
 		const decimal = (field, places, positive = false) => {
@@ -159,27 +195,40 @@ export function applyRows(book, data, state, admin, now) {
 				if (kind === "Prices") decimal("rate", cfg.precision);
 				else {
 					const qty = decimal("quantity", 6, true);
-					const micro = BigInt(Math.round(qty * 1e6)) * BigInt(Math.round(factor * 1e6));
+					const micro =
+						BigInt(Math.round(qty * 1e6)) *
+						BigInt(Math.round(factor * 1e6));
 					check(
-						micro % 1000000n === 0n && Number.isSafeInteger(Number(micro / 1000000n)),
+						micro % 1000000n === 0n &&
+							Number.isSafeInteger(Number(micro / 1000000n)),
 						"Check base quantity (6 decimals)",
 					);
 					r.received = Number(micro / 1000000n) / 1e6;
 					if (kind === "Adjustments")
-						check(["In", "Out"].includes(r.direction), "Choose In or Out");
+						check(
+							["In", "Out"].includes(r.direction),
+							"Choose In or Out",
+						);
 					if (kind === "Purchases") {
 						check(
 							index.has(key("Suppliers", r.supplier)) &&
-								!entries[index.get(key("Suppliers", r.supplier))].erpDisabled,
+								!entries[
+									index.get(key("Suppliers", r.supplier))
+								].erpDisabled,
 							"Unknown or disabled supplier",
 						);
 						const rate = decimal("rate", cfg.precision);
-						const product = BigInt(Math.round(qty * 1e6)) * BigInt(Math.round(rate * scale));
+						const product =
+							BigInt(Math.round(qty * 1e6)) *
+							BigInt(Math.round(rate * scale));
 						const total = Number((product + 500000n) / 1000000n);
-						const paid = Math.round(decimal("paid", cfg.precision) * scale);
+						const paid = Math.round(
+							decimal("paid", cfg.precision) * scale,
+						);
 						r.total = total / scale;
 						const invoice = invoices.get(token);
-						if (!invoice) invoices.set(token, { first: r, total, paid });
+						if (!invoice)
+							invoices.set(token, { first: r, total, paid });
 						else {
 							check(
 								invoice.first.date === r.date &&
@@ -195,8 +244,29 @@ export function applyRows(book, data, state, admin, now) {
 			}
 		}
 		if (kind === "Expenses") decimal("amount", cfg.precision, true);
+		if (kind === "Payments") {
+			check(
+				["Customer", "Supplier"].includes(r.partyType),
+				"Choose Customer or Supplier",
+			);
+			const master =
+				r.partyType === "Customer" ? "Customers" : "Suppliers";
+			check(
+				index.has(key(master, r.party)) &&
+					!entries[index.get(key(master, r.party))].erpDisabled,
+				"Unknown " + r.partyType.toLowerCase(),
+			);
+			decimal("amount", cfg.precision, true);
+		}
+		if (r.creditLimit) decimal("creditLimit", cfg.precision);
+		if (r.openingBalance) decimal("openingBalance", cfg.precision);
+		if (r.reorderLevel) decimal("reorderLevel", 6);
 		if ("date" in r) {
-			if ("method" in r) check([cfg.cash, cfg.bank].includes(r.method), "Unknown payment method");
+			if ("method" in r)
+				check(
+					[cfg.cash, cfg.bank].includes(r.method),
+					"Unknown payment method",
+				);
 			check(
 				/^\d{4}-\d\d-\d\d$/.test(r.date) &&
 					Number.isFinite(Date.parse(r.date)) &&
@@ -215,6 +285,10 @@ export function applyRows(book, data, state, admin, now) {
 		first.outstanding = (total - paid) / scale;
 	}
 	if (["Opening", "Adjustments", "Purchases"].includes(kind))
-		inventory(entries, cfg.allowNegativeStock === true, book.entries.length);
+		inventory(
+			entries,
+			cfg.allowNegativeStock === true,
+			book.entries.length,
+		);
 	return { company: state.id, revision: book.revision + 1, entries };
 }

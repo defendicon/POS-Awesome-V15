@@ -37,6 +37,26 @@ describe("standalone POS UI contract", () => {
 			"Choose backup file",
 			"Add cashier",
 			"Cashier name",
+			// Settings customization sections + live receipt preview.
+			"Store profile",
+			"Tax ID (NTN)",
+			"Receipt header",
+			"Receipt footer",
+			"Return policy",
+			"Invoice prefix",
+			"Paper width",
+			"Auto-print",
+			"Tax &amp; billing rules",
+			"Default tax rate %",
+			"Max cashier discount %",
+			"Require open",
+			"Payments &amp; defaults",
+			"Currency symbol",
+			"Appearance",
+			"Accent colour",
+			"Density",
+			"Receipt preview",
+			"Save settings",
 		]) {
 			expect(panel, text).toContain(text);
 		}
@@ -61,6 +81,14 @@ describe("standalone POS UI contract", () => {
 			"Split payment",
 			"sa-action-chip",
 			'aria-label="Quantity"',
+			// Khata, hold and shortcuts.
+			"Credit sale",
+			"Save credit sale",
+			"Balance due (udhaar)",
+			"Outstanding (udhaar)",
+			"Hold sale",
+			"Held sales",
+			"Search receipts by reference or customer",
 		]) {
 			expect(billing, text).toContain(text);
 		}
@@ -76,6 +104,27 @@ describe("standalone POS UI contract", () => {
 			'class="extra"',
 		]) {
 			expect(records, text).toContain(text);
+		}
+
+		const reports = read("platform/LocalReports.vue");
+		for (const text of [
+			"Profit & Loss",
+			"Party balances",
+			"Sales by item",
+			"Download CSV",
+		]) {
+			expect(reports, text).toContain(text);
+		}
+
+		const dashboard = read("platform/LocalDashboard.vue");
+		for (const text of [
+			"Today sales",
+			"Receivables",
+			"Payables",
+			"Low stock",
+			"Start billing",
+		]) {
+			expect(dashboard, text).toContain(text);
 		}
 
 		const drawer = read("platform/LocalDrawer.vue");

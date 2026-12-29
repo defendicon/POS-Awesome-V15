@@ -2,7 +2,7 @@
 import { computed, ref, onMounted } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import LocalReports from "./LocalReports.vue";
-import { columns, inventory } from "../offline/terminal/records.mjs";
+import { columns, inventory, optionalFields } from "../offline/terminal/records.mjs";
 const props = defineProps<{ host: TerminalHost; settings: Record<string, any> }>();
 type Row = Record<string, string>;
 const views = {
@@ -49,10 +49,17 @@ const headers = computed(() =>
 		: fields.value,
 );
 const transaction = computed(
-	() => report.value || ["Purchases", "Expenses", "Opening", "Adjustments"].includes(kind.value),
+	() =>
+		report.value || ["Purchases", "Expenses", "Opening", "Adjustments", "Payments"].includes(kind.value),
 );
 const choices = computed<Record<string, string[]>>(() => ({
 	direction: ["In", "Out"],
+	partyType: ["Customer", "Supplier"],
+	party: entries.value
+		.filter((r) => r.kind === (form.value.partyType === "Supplier" ? "Suppliers" : "Customers"))
+		.map((r) => r.code!),
+	account: [...new Set(entries.value.filter((r) => r.kind === "Expenses").map((r) => r.account!))],
+	brand: [...new Set(entries.value.filter((r) => r.brand).map((r) => r.brand!))],
 	method: [props.settings.cash, props.settings.bank].filter(Boolean),
 	supplier: entries.value.filter((r) => r.kind === "Suppliers").map((r) => r.code!),
 	item: entries.value.filter((r) => r.kind === "Items").map((r) => r.code!),
@@ -67,7 +74,13 @@ const choices = computed<Record<string, string[]>>(() => ({
 }));
 function clear() {
 	const date = new Intl.DateTimeFormat("sv-SE", { timeZone: props.settings.timezone }).format(new Date());
-	form.value = { method: props.settings.cash, date, list: props.settings.priceList, paid: "0" };
+	form.value = {
+		method: props.settings.cash,
+		date,
+		list: props.settings.priceList,
+		paid: "0",
+		partyType: "Customer",
+	};
 	lines.value = [];
 	limit.value = 100;
 	pending.value = [];
@@ -122,7 +135,8 @@ async function upload(event: Event) {
 					skip_empty_lines: true,
 				});
 		const head = table.shift()?.map((x) => String(x).trim().toLowerCase()) || [];
-		if (head.length !== fields.value.length || !fields.value.every((f) => head.includes(f)))
+		const required = fields.value.filter((f) => !optionalFields.includes(f));
+		if (!head.every((h) => fields.value.includes(h)) || !required.every((f) => head.includes(f)))
 			throw Error("Use the column headings shown below.");
 		await request(
 			table.map((row) =>
@@ -164,6 +178,17 @@ onMounted(() => act(() => request()));
 				<p v-if="kind === 'Purchases'" class="sa-help">
 					Enter payment once for the entire invoice. Total is per line. Received is in base units.
 					For imports repeat the same payment, supplier, reference and date on each line.
+				</p>
+				<p v-if="kind === 'Payments'" class="sa-help">
+					Khata payments: money received from a customer or paid to a supplier. Party is the
+					customer/supplier code. Payments cannot be edited; record a correcting payment instead.
+				</p>
+				<p v-if="kind === 'Customers'" class="sa-help">
+					Optional: address, creditLimit (blank = unlimited, 0 = no credit) and openingBalance
+					(udhaar already owed when you start).
+				</p>
+				<p v-if="kind === 'Items'" class="sa-help">
+					Optional: reorderLevel for low-stock alerts and brand.
 				</p>
 				<p v-if="kind === 'Units'" class="sa-help">
 					Factor is the number of base units in one alternate unit.
@@ -226,7 +251,7 @@ onMounted(() => act(() => request()));
 							<label class="sa-field" v-for="field in fields" :key="field"
 								>{{ field }}
 								<select
-									v-if="field === 'method' || field === 'direction'"
+									v-if="['method', 'direction', 'partyType'].includes(field)"
 									v-model="form[field]"
 								>
 									<option v-for="m in choices[field]" :key="m">{{ m }}</option>

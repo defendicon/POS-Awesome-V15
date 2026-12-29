@@ -7,14 +7,45 @@ function requireLocal(condition, message) {
 }
 function label(input, field) {
 	const value = typeof input === "string" ? input.trim() : "";
-	requireLocal(value && value.length <= 80 && !/\p{Cc}/u.test(value), "Check " + field + ".");
+	requireLocal(
+		value && value.length <= 80 && !/\p{Cc}/u.test(value),
+		"Check " + field + ".",
+	);
 	return value;
+}
+// Optional store-profile / customization settings. Every field defaults
+// when undefined so backups created before these settings existed still
+// restore, and unknown keys are dropped by this whitelist.
+function optText(input, field, max, fallback = "") {
+	if (input == null || input === "") return fallback;
+	const value = String(input).replace(/\r/g, "").trim();
+	if (!value) return fallback;
+	requireLocal(
+		value.length <= max &&
+			!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value),
+		"Check " + field + ".",
+	);
+	return value;
+}
+function optPercent(input, field, fallback) {
+	if (input == null || input === "") return fallback;
+	const value = Number(input);
+	requireLocal(
+		Number.isFinite(value) && value >= 0 && value <= 100,
+		"Check " + field + " (0 to 100).",
+	);
+	return Math.round(value * 100) / 100;
 }
 function settings(input) {
 	const currency = label(input?.currency, "currency").toUpperCase();
-	requireLocal(/^[A-Z]{3}$/.test(currency), "Enter a three-letter currency code.");
 	requireLocal(
-		Number.isInteger(input.precision) && input.precision >= 0 && input.precision <= 4,
+		/^[A-Z]{3}$/.test(currency),
+		"Enter a three-letter currency code.",
+	);
+	requireLocal(
+		Number.isInteger(input.precision) &&
+			input.precision >= 0 &&
+			input.precision <= 4,
 		"Use 0 to 4 decimal places.",
 	);
 	const timezone = label(input.timezone, "time zone");
@@ -25,8 +56,58 @@ function settings(input) {
 	}
 	const cash = label(input.cash, "cash payment method");
 	const bank = input.bank ? label(input.bank, "second payment method") : "";
-	requireLocal(cash.toLowerCase() !== bank.toLowerCase(), "Payment methods must be different.");
+	requireLocal(
+		cash.toLowerCase() !== bank.toLowerCase(),
+		"Payment methods must be different.",
+	);
+	const invoicePrefix = optText(
+		input.invoicePrefix,
+		"invoice prefix",
+		6,
+		"S",
+	);
+	requireLocal(
+		/^[A-Za-z0-9]{1,6}$/.test(invoicePrefix),
+		"Check invoice prefix.",
+	);
+	const paperWidth = String(input.paperWidth ?? "80");
+	requireLocal(
+		["58", "80"].includes(paperWidth),
+		"Paper width must be 58 or 80 mm.",
+	);
+	const accent = optText(input.accent, "accent colour", 7, "#14a091");
+	requireLocal(
+		/^#[0-9a-fA-F]{6}$/.test(accent),
+		"Accent colour must be a hex colour.",
+	);
+	const density = optText(input.density, "density", 12, "comfortable");
+	requireLocal(
+		["comfortable", "compact"].includes(density),
+		"Check density.",
+	);
 	return {
+		phone: optText(input.phone, "phone", 40),
+		address: optText(input.address, "address", 200),
+		taxId: optText(input.taxId, "tax ID", 40),
+		receiptHeader: optText(input.receiptHeader, "receipt header", 240),
+		receiptFooter: optText(input.receiptFooter, "receipt footer", 240),
+		returnPolicy: optText(input.returnPolicy, "return policy", 300),
+		taxName: optText(input.taxName, "tax name", 30, "Tax"),
+		defaultTaxRate: optPercent(input.defaultTaxRate, "default tax rate", 0),
+		invoicePrefix,
+		paperWidth,
+		autoPrint: input.autoPrint === true,
+		showCustomerOnReceipt: input.showCustomerOnReceipt !== false,
+		showCashierOnReceipt: input.showCashierOnReceipt !== false,
+		maxCashierDiscountPercent: optPercent(
+			input.maxCashierDiscountPercent,
+			"max cashier discount",
+			100,
+		),
+		requireShift: input.requireShift === true,
+		accent,
+		density,
+		currencySymbol: optText(input.currencySymbol, "currency symbol", 6),
 		company: label(input.company, "company name"),
 		warehouse: label(input.warehouse, "warehouse"),
 		priceList: label(input.priceList, "price list"),
@@ -40,7 +121,10 @@ function settings(input) {
 	};
 }
 function checkPin(pin) {
-	requireLocal(typeof pin === "string" && /^\d{6,12}$/.test(pin), "Enter a PIN of 6 to 12 digits.");
+	requireLocal(
+		typeof pin === "string" && /^\d{6,12}$/.test(pin),
+		"Enter a PIN of 6 to 12 digits.",
+	);
 }
 const identity = ({ id, name, role, enabled }) => ({ id, name, role, enabled });
 
@@ -67,7 +151,9 @@ export function standalone({
 		epoch = 0;
 	function lock() {
 		epoch++;
-		void link.disconnect().catch(() => console.warn("ERPNext logout failed"));
+		void link
+			.disconnect()
+			.catch(() => console.warn("ERPNext logout failed"));
 		active = undefined;
 	}
 	async function run(data) {
@@ -86,13 +172,17 @@ export function standalone({
 			check();
 			if (row)
 				requireLocal(
-					state?.version === 1 && state.users?.some((u) => u.role === "admin" && u.enabled),
+					state?.version === 1 &&
+						state.users?.some(
+							(u) => u.role === "admin" && u.enabled,
+						),
 					"Storage needs recovery. Keep your database.",
 				);
 			const status = () => ({
 				configured: !!state,
 				local: state?.local === true,
-				users: state?.users.filter((u) => u.enabled).map(identity) ?? [],
+				users:
+					state?.users.filter((u) => u.enabled).map(identity) ?? [],
 			});
 			if (op === "status") return status();
 			if (op === "exportPortable" || op === "importPortable") {
@@ -106,10 +196,18 @@ export function standalone({
 				if (op === "exportPortable") {
 					requireLocal(
 						state?.local &&
-							state.users.some((u) => u.id === active && u.enabled && u.role === "admin"),
+							state.users.some(
+								(u) =>
+									u.id === active &&
+									u.enabled &&
+									u.role === "admin",
+							),
 						"Administrator access required.",
 					);
-					requireLocal(exportPortable, "Portable backup unavailable.");
+					requireLocal(
+						exportPortable,
+						"Portable backup unavailable.",
+					);
 					const book = await readBook(state.id);
 					check();
 					const result = await exportPortable(
@@ -126,12 +224,19 @@ export function standalone({
 					return result;
 				}
 				requireLocal(!row, "Restore requires an empty workspace.");
-				requireLocal(importPortable && confirmRestore && restoreEmpty, "Restore unavailable.");
+				requireLocal(
+					importPortable && confirmRestore && restoreEmpty,
+					"Restore unavailable.",
+				);
 				const payload = await importPortable(password, check);
 				if (!payload) return { cancelled: true };
 				const { workspace, book } = payload,
 					company = workspace?.value;
-				const valid = (ok) => requireLocal(ok, "Invalid or incompatible portable backup.");
+				const valid = (ok) =>
+					requireLocal(
+						ok,
+						"Invalid or incompatible portable backup.",
+					);
 				valid(
 					payload.version === 1 &&
 						Number.isSafeInteger(payload.created) &&
@@ -144,9 +249,14 @@ export function standalone({
 						typeof company.id === "string" &&
 						company.id &&
 						Array.isArray(company.users) &&
-						company.users.filter((u) => u.role === "admin" && u.enabled).length === 1,
+						company.users.filter(
+							(u) => u.role === "admin" && u.enabled,
+						).length === 1,
 				);
-				valid(new Set(company.users.map((u) => u.id)).size === company.users.length);
+				valid(
+					new Set(company.users.map((u) => u.id)).size ===
+						company.users.length,
+				);
 				for (const u of company.users) {
 					label(u.name, "user name");
 					valid(
@@ -170,7 +280,9 @@ export function standalone({
 					book.entries.every(
 						(r) =>
 							Object.hasOwn(columns, r.kind) ||
-							["Open", "Close", "Sale", "Return"].includes(r.kind),
+							["Open", "Close", "Sale", "Return"].includes(
+								r.kind,
+							),
 					),
 				);
 				inventory(book.entries);
@@ -193,13 +305,18 @@ export function standalone({
 			if (op === "erp" || op === "local") {
 				lock();
 				if (state && state.local !== (op === "local"))
-					await save(row.revision, { ...state, local: op === "local" });
+					await save(row.revision, {
+						...state,
+						local: op === "local",
+					});
 				return { ...status(), local: op === "local" };
 			}
 			const account = async (role) => {
 				const name = label(data.name, "user name");
 				requireLocal(
-					!state?.users.some((u) => u.name.toLowerCase() === name.toLowerCase()),
+					!state?.users.some(
+						(u) => u.name.toLowerCase() === name.toLowerCase(),
+					),
 					"User already exists.",
 				);
 				checkPin(data.pin);
@@ -217,7 +334,8 @@ export function standalone({
 				local: true,
 				configured: true,
 				account: identity(user),
-				settings: company.settings,
+				// Fill customization defaults for workspaces created before them.
+				settings: settings(company.settings),
 				companyId: company.id,
 				users: user.role === "admin" ? company.users.map(identity) : [],
 			});
@@ -247,8 +365,14 @@ export function standalone({
 			};
 			if (op === "unlock") {
 				const user = find(data.id);
-				requireLocal(!active && user?.enabled, "Select an enabled user.");
-				requireLocal(user.until <= now(), "Too many attempts. Try again in a minute.");
+				requireLocal(
+					!active && user?.enabled,
+					"Select an enabled user.",
+				);
+				requireLocal(
+					user.until <= now(),
+					"Too many attempts. Try again in a minute.",
+				);
 				checkPin(data.pin);
 				if (!(await verifyPin(data.pin, user.pin))) {
 					if (++user.failures >= 5) {
@@ -273,15 +397,24 @@ export function standalone({
 				if (data.preview) return { receipt: result.entries.at(-1) };
 				await writeBook(result, check, book);
 				check();
-				return { receipt: result.entries.at(-1), revision: result.revision };
+				return {
+					receipt: result.entries.at(-1),
+					revision: result.revision,
+				};
 			}
-			requireLocal(admin?.enabled && admin.role === "admin", "Administrator access required.");
+			requireLocal(
+				admin?.enabled && admin.role === "admin",
+				"Administrator access required.",
+			);
 			if (op === "erpDisable") {
 				await background.disable();
 				return background.status();
 			}
 			if (op === "erpRetry") {
-				requireLocal(background?.enabled(), "Enable background sync first.");
+				requireLocal(
+					background?.enabled(),
+					"Enable background sync first.",
+				);
 				background.wake(0);
 				return { queued: true };
 			}
@@ -295,8 +428,10 @@ export function standalone({
 				};
 			}
 			if (op === "erpTrial") return await link.trial(state, data, check);
-			if (op === "erpAudit") return await link.audit(state, await readBook(state.id), check);
-			if (op === "erpInspect") return await link.inspect(data, state, check);
+			if (op === "erpAudit")
+				return await link.audit(state, await readBook(state.id), check);
+			if (op === "erpInspect")
+				return await link.inspect(data, state, check);
 			if (op === "erpPush") {
 				const book = await readBook(state.id);
 				check();
@@ -342,7 +477,11 @@ export function standalone({
 				requireLocal(backup, "Backup unavailable on this host.");
 				const book = await readBook(state.id);
 				check();
-				const result = await backup(state.id, row.revision, book.revision);
+				const result = await backup(
+					state.id,
+					row.revision,
+					book.revision,
+				);
 				check();
 				return result;
 			}
@@ -359,7 +498,10 @@ export function standalone({
 				const book = await readBook(state.id);
 				check();
 				if (!data.rows) return book;
-				requireLocal(data.revision === book.revision, "Refresh the register before saving.");
+				requireLocal(
+					data.revision === book.revision,
+					"Refresh the register before saving.",
+				);
 				const next = applyRows(book, data, state, admin, now());
 				if (!data.preview) await writeBook(next, check);
 				check();
@@ -369,7 +511,8 @@ export function standalone({
 				const config = settings(data.settings);
 				if (readBook && config.cash !== state.settings.cash)
 					requireLocal(
-						!drawer(await readBook(state.id), state.settings).active,
+						!drawer(await readBook(state.id), state.settings)
+							.active,
 						"Close the register shift before changing cash method.",
 					);
 				if (
@@ -389,7 +532,8 @@ export function standalone({
 			} else if (op === "enable") {
 				const user = find(data.id);
 				requireLocal(
-					user?.role === "cashier" && typeof data.enabled === "boolean",
+					user?.role === "cashier" &&
+						typeof data.enabled === "boolean",
 					"Select a cashier.",
 				);
 				user.enabled = data.enabled;

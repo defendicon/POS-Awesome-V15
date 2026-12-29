@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, onMounted, nextTick } from "vue";
+import { computed, ref, shallowRef, onMounted, onBeforeUnmount, nextTick } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import { catalogue, quote, receiptText } from "../offline/terminal/billing.mjs";
 const props = defineProps<{ admin: boolean; host: TerminalHost; settings: Record<string, any> }>();
@@ -9,9 +9,11 @@ const blank = () => ({
 	lines: [] as Line[],
 	discount: "0",
 	percent: false,
-	tax: "0",
+	// Store default tax applies to every new sale automatically.
+	tax: String(props.settings.defaultTaxRate || 0),
 	cash: "",
 	bank: "0",
+	credit: false,
 });
 const sale = ref(blank()),
 	book = shallowRef<any>(),
@@ -45,10 +47,6 @@ const customerChoices = computed(() => {
 		if (current) rows.unshift(current);
 	}
 	return rows;
-});
-const recent = computed(() => {
-	const end = book.value.history.length - receiptPage.value * pageSize;
-	return book.value.history.slice(Math.max(0, end - pageSize), end).reverse();
 });
 const catalog = computed(() =>
 	catalogue(book.value.entries, props.settings, sale.value.customer, book.value.balances),
@@ -124,6 +122,15 @@ function togglePanel(name: "discount" | "tax" | "split") {
 	panel.value = name;
 }
 function applyDiscount() {
+	const value = Number.parseFloat(draftDiscount.value) || 0;
+	const gross = (totals.value as { value?: { gross: number } }).value?.gross || 0;
+	const percent = draftPercent.value ? value : gross ? (value / gross) * 100 : 0;
+	const limit = props.settings.maxCashierDiscountPercent ?? 100;
+	if (!props.admin && percent > limit + 1e-9) {
+		error.value = `Discount above your limit (${limit}%). Ask an administrator.`;
+		return;
+	}
+	error.value = "";
 	sale.value.discount = draftDiscount.value.trim() || "0";
 	sale.value.percent = draftPercent.value;
 	panel.value = "";
@@ -179,7 +186,12 @@ async function load(post = false) {
 		const result = await props.host.standalone!({
 			op: "billing",
 			revision: book.value?.revision,
-			sale: post ? JSON.parse(JSON.stringify(sale.value)) : undefined,
+			sale: post
+				? {
+						...JSON.parse(JSON.stringify(sale.value)),
+						cash: sale.value.credit && !sale.value.cash.trim() ? "0" : sale.value.cash,
+					}
+				: undefined,
 		});
 		if (!result.value || result.error)
 			throw Error(result.error || "Check saved receipts before retrying.");
@@ -192,6 +204,7 @@ async function load(post = false) {
 		}
 		sale.value = blank();
 		panel.value = "";
+		if (post && props.settings.autoPrint) void nextTick(() => run(print));
 		customerQuery.value = "";
 		customerPage.value = receiptPage.value = 0;
 		search.value = "";
@@ -232,7 +245,111 @@ async function print() {
 	else if (props.host.printReceipt) await props.host.printReceipt(copy);
 	else window.print();
 }
-onMounted(() => load());
+const receiptQuery = ref("");
+const filteredReceipts = computed(() => {
+	const term = receiptQuery.value.trim().toLowerCase();
+	const rows = [...book.value.history].reverse();
+	return term
+		? rows.filter((r: any) =>
+				[r.reference, r.customer, r.date].some((x) => x?.toLowerCase().includes(term)),
+			)
+		: rows.slice(receiptPage.value * pageSize, receiptPage.value * pageSize + pageSize);
+});
+const selectedCustomer = computed(() => customers.value.find((c: any) => c.code === sale.value.customer));
+const outstanding = computed(() =>
+	sale.value.customer ? (book.value.customerBalances?.[sale.value.customer] ?? 0) : 0,
+);
+const creditBalance = computed(() => {
+	const change = (totals.value as { value?: { change: number } }).value?.change;
+	return change != null && change < 0 ? -change : 0;
+});
+
+// Held sales survive a reload on this device (per store + role).
+interface HeldSale {
+	at: number;
+	customer: string;
+	items: number;
+	total: number;
+	sale: ReturnType<typeof blank>;
+}
+const heldKey = `pos-held-${props.settings.company}-${props.admin ? "admin" : "cashier"}`;
+const held = ref<HeldSale[]>([]);
+try {
+	held.value = JSON.parse(localStorage.getItem(heldKey) || "[]");
+} catch {
+	held.value = [];
+}
+function persistHeld() {
+	try {
+		localStorage.setItem(heldKey, JSON.stringify(held.value));
+	} catch {
+		/* in-memory only */
+	}
+}
+function holdSale() {
+	if (!sale.value.lines.length) return;
+	held.value.unshift({
+		at: Date.now(),
+		customer: catalog.value.customer,
+		items: sale.value.lines.length,
+		total: (totals.value as { value?: { total: number } }).value?.total || 0,
+		sale: JSON.parse(JSON.stringify(sale.value)),
+	});
+	persistHeld();
+	sale.value = blank();
+	panel.value = "";
+	focusSearch();
+}
+function recallSale(index: number) {
+	if (sale.value.lines.length) {
+		error.value = "Current cart is not empty. Hold or clear it before recalling.";
+		return;
+	}
+	const [entry] = held.value.splice(index, 1);
+	if (!entry) return;
+	sale.value = { ...blank(), ...entry.sale };
+	persistHeld();
+	error.value = "";
+	focusSearch();
+}
+function deleteHeld(index: number) {
+	held.value.splice(index, 1);
+	persistHeld();
+}
+
+const customerSelect = ref<HTMLSelectElement>();
+function payNow() {
+	const value = (totals.value as { value?: { change: number } }).value;
+	if (
+		!sale.value.lines.length ||
+		!value ||
+		(value.change < 0 && !sale.value.credit) ||
+		(props.settings.requireShift && !book.value?.shift)
+	)
+		return;
+	void load(true);
+}
+function shortcuts(event: KeyboardEvent) {
+	if (receipt.value || !book.value) return;
+	if (event.key === "F2") {
+		event.preventDefault();
+		if (sale.value.lines.length) togglePanel("discount");
+	} else if (event.key === "F4") {
+		event.preventDefault();
+		customerSelect.value?.focus();
+	} else if (event.key === "F6") {
+		event.preventDefault();
+		holdSale();
+	} else if (event.key === "F9") {
+		event.preventDefault();
+		payNow();
+	}
+}
+onMounted(() => {
+	window.addEventListener("keydown", shortcuts);
+	void load();
+});
+onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 </script>
 <template>
 	<fieldset :disabled="busy" class="billing">
@@ -316,6 +433,9 @@ onMounted(() => load());
 
 		<!-- Billing -->
 		<template v-else-if="book">
+			<p v-if="settings.requireShift && !book.shift" class="sa-alert" role="alert">
+				<v-icon icon="mdi-clock-alert-outline" />No open shift. Open a shift before billing.
+			</p>
 			<div class="sa-billing">
 				<section class="sa-catalog">
 					<div class="sa-search">
@@ -333,7 +453,7 @@ onMounted(() => load());
 					<div class="sa-btn-row">
 						<span class="sa-chip"><v-icon icon="mdi-tag-outline" />{{ catalog.list }}</span>
 						<span class="sa-chip"><v-icon icon="mdi-warehouse" />{{ settings.warehouse }}</span>
-						<span class="sa-chip">{{ settings.currency }}</span>
+						<span class="sa-chip">{{ settings.currencySymbol || settings.currency }}</span>
 						<span class="sa-help">{{ matches.length }} shown · scan or tap an item</span>
 					</div>
 
@@ -364,14 +484,57 @@ onMounted(() => load());
 						<p style="margin: 0">No matching prices. Check Records → Prices.</p>
 					</div>
 
+					<section v-if="held.length" class="sa-card">
+						<div class="sa-card-head">
+							<h3 class="sa-section-title">
+								<v-icon icon="mdi-pause-circle-outline" />Held sales · {{ held.length }}
+							</h3>
+						</div>
+						<div class="sa-rows">
+							<div v-for="(h, i) in held" :key="h.at" class="sa-row-item">
+								<span>
+									{{ h.customer }} · {{ h.items }} {{ h.items === 1 ? "item" : "items" }} ·
+									{{ new Date(h.at).toLocaleTimeString() }}
+								</span>
+								<strong>{{ money(h.total) }}</strong>
+								<span class="sa-btn-row">
+									<button
+										type="button"
+										class="sa-btn sa-btn--soft sa-btn--sm"
+										@click="recallSale(i)"
+									>
+										Recall
+									</button>
+									<button
+										type="button"
+										class="sa-btn sa-btn--ghost sa-btn--sm"
+										aria-label="Delete held sale"
+										@click="deleteHeld(i)"
+									>
+										<v-icon icon="mdi-delete-outline" />
+									</button>
+								</span>
+							</div>
+						</div>
+					</section>
+
 					<details class="sa-details">
 						<summary>
 							<v-icon icon="mdi-receipt-text-outline" />Receipts · {{ book.history.length }}
 						</summary>
 						<div class="sa-details-body">
-							<div v-if="recent.length" class="sa-receipt-list">
+							<div class="sa-search-inline">
+								<v-icon icon="mdi-magnify" />
+								<input
+									v-model="receiptQuery"
+									type="search"
+									placeholder="Search receipts by reference or customer"
+									aria-label="Search receipts"
+								/>
+							</div>
+							<div v-if="filteredReceipts.length" class="sa-receipt-list">
 								<button
-									v-for="r in recent"
+									v-for="r in filteredReceipts"
 									:key="r.reference"
 									class="sa-receipt-row"
 									@click="receipt = r"
@@ -383,7 +546,13 @@ onMounted(() => load());
 									<strong>{{ money(r.total) }}</strong>
 								</button>
 							</div>
-							<p v-else class="sa-help">No receipts yet. Completed sales will appear here.</p>
+							<p v-else class="sa-help">
+								{{
+									receiptQuery
+										? "No matching receipts."
+										: "No receipts yet. Completed sales will appear here."
+								}}
+							</p>
 							<div v-if="book.history.length > pageSize" class="sa-btn-row">
 								<button
 									class="sa-btn sa-btn--ghost sa-btn--sm"
@@ -424,7 +593,11 @@ onMounted(() => load());
 							@input="customerPage = 0"
 						/>
 						<label class="sa-field"
-							>Customer<select v-model="sale.customer" :disabled="!!sale.lines.length">
+							>Customer<select
+								ref="customerSelect"
+								v-model="sale.customer"
+								:disabled="!!sale.lines.length"
+							>
 								<option value="">{{ settings.customer }}</option>
 								<option v-for="c in customerChoices" :key="c.code" :value="c.code">
 									{{ c.name }} · {{ c.code }}
@@ -450,6 +623,13 @@ onMounted(() => load());
 								Next customers
 							</button>
 						</div>
+						<p v-if="sale.customer" class="sa-help" style="margin: 6px 0 0">
+							Outstanding (udhaar):
+							<strong :class="{ 'sa-owing': outstanding > 0 }">{{ money(outstanding) }}</strong>
+							<template v-if="selectedCustomer?.creditLimit">
+								· Limit {{ money(Number(selectedCustomer.creditLimit)) }}</template
+							>
+						</p>
 					</div>
 					<div ref="cartBody" class="sa-cart-body">
 						<div v-if="!sale.lines.length" class="sa-empty">
@@ -513,7 +693,8 @@ onMounted(() => load());
 								:disabled="!sale.lines.length"
 								@click="togglePanel('tax')"
 							>
-								<v-icon icon="mdi-percent-outline" />Tax{{ hasTax ? ` · ${sale.tax}%` : "" }}
+								<v-icon icon="mdi-percent-outline" />{{ settings.taxName || "Tax"
+								}}{{ hasTax ? ` · ${sale.tax}%` : "" }}
 							</button>
 							<button
 								v-if="settings.bank"
@@ -526,6 +707,24 @@ onMounted(() => load());
 								<v-icon icon="mdi-bank-outline" />{{
 									hasBank ? `${settings.bank} ${money(Number(sale.bank))}` : "Split payment"
 								}}
+							</button>
+							<button
+								v-if="sale.customer"
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': sale.credit }"
+								:disabled="!sale.lines.length"
+								@click="sale.credit = !sale.credit"
+							>
+								<v-icon icon="mdi-book-open-variant" />Credit sale
+							</button>
+							<button
+								type="button"
+								class="sa-action-chip"
+								:disabled="!sale.lines.length"
+								@click="holdSale"
+							>
+								<v-icon icon="mdi-pause-circle-outline" />Hold sale
 							</button>
 						</div>
 
@@ -602,7 +801,7 @@ onMounted(() => load());
 
 						<div v-else-if="panel === 'tax'" class="sa-panel">
 							<div class="sa-panel-head">
-								<strong>Tax</strong>
+								<strong>{{ settings.taxName || "Tax" }}</strong>
 								<button
 									type="button"
 									class="sa-panel-close"
@@ -613,7 +812,7 @@ onMounted(() => load());
 								</button>
 							</div>
 							<label class="sa-field"
-								>Tax % after discount<input
+								>{{ settings.taxName || "Tax" }} % after discount<input
 									inputmode="decimal"
 									v-model="draftTax"
 									placeholder="0 %"
@@ -695,7 +894,7 @@ onMounted(() => load());
 							</div>
 							<div v-if="totals.value.tax > 0">
 								<span>
-									Tax ({{ sale.tax }}%)
+									{{ settings.taxName || "Tax" }} ({{ sale.tax }}%)
 									<button
 										type="button"
 										class="sa-line-remove"
@@ -707,7 +906,10 @@ onMounted(() => load());
 								</span>
 								<strong>{{ money(totals.value.tax) }}</strong>
 							</div>
-							<div v-if="sale.cash.trim() && totals.value.change !== 0">
+							<div v-if="creditBalance > 0" class="sa-totals-owing">
+								<span>Balance due (udhaar)</span><strong>{{ money(creditBalance) }}</strong>
+							</div>
+							<div v-else-if="sale.cash.trim() && totals.value.change !== 0">
 								<span>Change</span><strong>{{ money(totals.value.change) }}</strong>
 							</div>
 						</div>
@@ -742,11 +944,19 @@ onMounted(() => load());
 							</div>
 							<button
 								class="sa-btn sa-pay"
-								:disabled="!sale.lines.length || !totals.value || totals.value.change < 0"
-								@click="load(true)"
+								:disabled="
+									!sale.lines.length ||
+									!totals.value ||
+									(totals.value.change < 0 && !sale.credit) ||
+									(settings.requireShift && !book.shift)
+								"
+								@click="payNow"
 							>
-								<v-icon icon="mdi-cash" />Pay
-								{{ totals.value ? money(totals.value.total) : "" }} {{ settings.currency }}
+								<v-icon icon="mdi-cash" />{{
+									sale.credit && creditBalance > 0 ? "Save credit sale" : "Pay"
+								}}
+								{{ totals.value ? money(totals.value.total) : "" }}
+								{{ settings.currencySymbol || settings.currency }}
 							</button>
 						</div>
 						<button class="sa-btn sa-btn--ghost sa-btn--sm sa-btn--block" @click="load()">
@@ -755,6 +965,10 @@ onMounted(() => load());
 					</div>
 				</aside>
 			</div>
+			<p class="sa-help sa-shortcuts">
+				<kbd>F2</kbd> Discount · <kbd>F4</kbd> Customer · <kbd>F6</kbd> Hold sale · <kbd>F9</kbd> Pay
+				· <kbd>Esc</kbd> Clear search
+			</p>
 		</template>
 
 		<div v-else class="sa-card">

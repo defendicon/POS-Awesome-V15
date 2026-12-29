@@ -1800,3 +1800,137 @@
 		grid-template-columns: minmax(0, 1fr) 384px;
 	}
 }
+
+/* ---------- Settings customization ---------- */
+
+.sa-settings-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 360px;
+	gap: 20px;
+	align-items: start;
+}
+
+.sa-settings-preview {
+	position: sticky;
+	top: 20px;
+	display: grid;
+	gap: 12px;
+}
+
+.sa-receipt--preview {
+	margin-top: 14px;
+	max-height: 70dvh;
+	overflow: auto;
+}
+
+.sa-accent-row {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+}
+
+.sa-accent-row input[type="color"] {
+	flex: none;
+	width: 52px;
+	height: 44px;
+	padding: 4px;
+	cursor: pointer;
+}
+
+.sa-swatch {
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	display: inline-block;
+	border: 1px solid var(--sa-border);
+}
+
+/* Compact density: tighter paddings for busy counters. */
+.sa-density-compact .sa-card {
+	padding: 16px 18px;
+}
+
+.sa-density-compact .sa-form {
+	gap: 12px;
+}
+
+.sa.sa-density-compact :is(input, select, textarea):not([type="checkbox"]) {
+	min-height: 38px;
+}
+
+.sa-density-compact .sa-nav-btn {
+	padding: 8px 12px;
+}
+
+.sa-density-compact .sa-product {
+	padding: 12px 14px;
+}
+
+.sa-density-compact .sa-line {
+	padding: 5px 6px;
+}
+
+.sa-density-compact .sa-cart-foot {
+	padding: 10px 18px 12px;
+}
+
+.sa-density-compact .sa-main {
+	padding: 18px 24px 28px;
+}
+
+@media (max-width: 1100px) {
+	.sa-settings-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.sa-settings-preview {
+		position: static;
+	}
+}
+
+.sa-owing {
+	color: var(--sa-danger);
+}
+
+.sa-totals-owing strong {
+	color: var(--sa-danger);
+}
+
+.sa-shortcuts {
+	text-align: center;
+	margin: 0;
+}
+
+.sa-shortcuts kbd {
+	font-family: inherit;
+	font-size: 11px;
+	font-weight: 700;
+	padding: 1px 6px;
+	border: 1px solid var(--sa-border);
+	border-bottom-width: 2px;
+	border-radius: 5px;
+	background: var(--sa-surface);
+}
+
+/* Keep the single-column billing stack below tablet width (later cart
+   width rules must not override it). */
+@media (max-width: 1080px) {
+	.sa-billing {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.sa-cart {
+		position: static;
+		max-height: none;
+	}
+}
+
+.sa-cart-foot > * {
+	min-width: 0;
+}
+
+.sa-pay {
+	min-width: 0;
+	flex: 1;
+	white-space: normal;
+}

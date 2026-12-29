@@ -4,7 +4,9 @@ import LocalERP from "./LocalERP.vue";
 import LocalDrawer from "./LocalDrawer.vue";
 import LocalBilling from "./LocalBilling.vue";
 import RegisterBook from "./RegisterBook.vue";
+import LocalDashboard from "./LocalDashboard.vue";
 import type { TerminalHost } from "./terminalHost";
+import { receiptText } from "../offline/terminal/billing.mjs";
 
 const props = defineProps<{ host: TerminalHost }>();
 const emit = defineEmits<{ erp: [] }>();
@@ -14,7 +16,7 @@ interface Staff {
 	enabled: boolean;
 	role: "admin" | "cashier";
 }
-const config = ref({
+const blankConfig = () => ({
 	company: "",
 	warehouse: "Main Store",
 	priceList: "Retail",
@@ -25,7 +27,26 @@ const config = ref({
 	bank: "",
 	timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 	allowNegativeStock: false,
+	phone: "",
+	address: "",
+	taxId: "",
+	receiptHeader: "",
+	receiptFooter: "Thank you for shopping with us",
+	returnPolicy: "",
+	taxName: "Tax",
+	defaultTaxRate: 0,
+	invoicePrefix: "S",
+	paperWidth: "80",
+	autoPrint: false,
+	showCustomerOnReceipt: true,
+	showCashierOnReceipt: true,
+	maxCashierDiscountPercent: 100,
+	requireShift: false,
+	accent: "#14a091",
+	density: "comfortable",
+	currencySymbol: "",
 });
+const config = ref(blankConfig());
 type View = {
 	configured: boolean;
 	account?: Staff;
@@ -46,9 +67,61 @@ const password = ref(""),
 const reset = ref<Staff>();
 const account = computed(() => state.value?.account);
 const admin = computed(() => account.value?.role === "admin");
+// Accent + density apply live while editing settings, otherwise the
+// saved values style the whole workspace.
+const appearance = computed(() =>
+	page.value === "settings" && account.value ? config.value : state.value?.settings,
+);
+const shellStyle = computed(() => {
+	const accent = appearance.value?.accent;
+	return accent && /^#[0-9a-fA-F]{6}$/.test(accent)
+		? { "--sa-primary": accent, "--sa-primary-soft": accent + "22" }
+		: {};
+});
+const receiptPreview = computed(() =>
+	receiptText(
+		{
+			company: config.value.company || "Your store",
+			warehouse: config.value.warehouse,
+			kind: "Sale",
+			reference: (config.value.invoicePrefix || "S") + "-101",
+			date: new Intl.DateTimeFormat("sv-SE").format(new Date()),
+			cashier: account.value?.name || "Cashier",
+			customer: config.value.customer,
+			list: config.value.priceList,
+			currency: config.value.currency,
+			precision: config.value.precision,
+			lines: [
+				{ item: "001", name: "Sample item", quantity: 2, unit: "Each", rate: "250", amount: 500 },
+			],
+			gross: 500,
+			discount: 0,
+			tax: (500 * (Number(config.value.defaultTaxRate) || 0)) / 100,
+			taxRate: Number(config.value.defaultTaxRate) || 0,
+			total: 500 + (500 * (Number(config.value.defaultTaxRate) || 0)) / 100,
+			cashMethod: config.value.cash || "Cash",
+			bankMethod: config.value.bank,
+			cash: 500 + (500 * (Number(config.value.defaultTaxRate) || 0)) / 100,
+			bank: 0,
+			due: 500,
+			change: 0,
+		},
+		config.value,
+	),
+);
+const dashboardEntries = ref<Record<string, unknown>[]>();
+async function loadDashboard() {
+	try {
+		const result = await props.host.standalone!({ op: "records" });
+		if (result.value) dashboardEntries.value = (result.value as { entries: [] }).entries;
+	} catch {
+		dashboardEntries.value = [];
+	}
+}
 function navigate(next: typeof page.value) {
 	page.value = next;
-	if (state.value?.settings) config.value = { ...state.value.settings };
+	if (next === "overview" && account.value?.role === "admin") void loadDashboard();
+	if (state.value?.settings) config.value = { ...blankConfig(), ...state.value.settings };
 	password.value = confirmation.value = "";
 	reset.value = undefined;
 	pin.value = repeat.value = name.value = notice.value = error.value = "";
@@ -100,7 +173,11 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 onMounted(() => void send("status"));
 </script>
 <template>
-	<div class="sa sa-shell">
+	<div
+		class="sa sa-shell"
+		:class="{ 'sa-density-compact': appearance?.density === 'compact' }"
+		:style="shellStyle"
+	>
 		<!-- Signed-in workspace: sidebar app shell -->
 		<div v-if="account && state" class="sa-layout">
 			<aside class="sa-sidebar">
@@ -244,73 +321,269 @@ onMounted(() => void send("status"));
 
 					<form
 						v-if="admin && page === 'settings'"
-						class="sa-card sa-form"
+						class="sa-settings-layout"
 						@submit.prevent="send('settings', { settings: { ...config }, name, pin })"
 						style="margin-top: 20px"
 					>
-						<div class="sa-card-head">
-							<h2 class="sa-section-title">
-								<v-icon icon="mdi-storefront-outline" />Store settings
-							</h2>
-							<span class="sa-chip">Saved on this device</span>
+						<div class="sa-form">
+							<section class="sa-card sa-form">
+								<div class="sa-card-head">
+									<h2 class="sa-section-title">
+										<v-icon icon="mdi-storefront-outline" />Store profile
+									</h2>
+									<span class="sa-chip">Saved on this device</span>
+								</div>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Company name<input
+											v-model.trim="config.company"
+											required
+											maxlength="80"
+											placeholder="Your business"
+									/></label>
+									<label class="sa-field"
+										>Phone<input
+											v-model.trim="config.phone"
+											maxlength="40"
+											placeholder="0300 1234567"
+									/></label>
+									<label class="sa-field"
+										>Tax ID (NTN)<input v-model.trim="config.taxId" maxlength="40"
+									/></label>
+									<label class="sa-field"
+										>Warehouse<input
+											v-model.trim="config.warehouse"
+											required
+											maxlength="80"
+									/></label>
+								</div>
+								<label class="sa-field"
+									>Address<textarea
+										v-model.trim="config.address"
+										rows="2"
+										maxlength="200"
+										placeholder="Shop address printed on receipts"
+									></textarea>
+								</label>
+							</section>
+
+							<section class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-receipt-text-outline" />Receipt
+								</h2>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Invoice prefix<input
+											v-model.trim="config.invoicePrefix"
+											maxlength="6"
+											pattern="[A-Za-z0-9]{1,6}"
+											placeholder="S"
+									/></label>
+									<label class="sa-field"
+										>Paper width<select v-model="config.paperWidth">
+											<option value="80">80 mm</option>
+											<option value="58">58 mm</option>
+										</select></label
+									>
+								</div>
+								<label class="sa-field"
+									>Receipt header<textarea
+										v-model.trim="config.receiptHeader"
+										rows="2"
+										maxlength="240"
+										placeholder="Printed under the company name"
+									></textarea>
+								</label>
+								<label class="sa-field"
+									>Receipt footer<textarea
+										v-model.trim="config.receiptFooter"
+										rows="2"
+										maxlength="240"
+									></textarea>
+								</label>
+								<label class="sa-field"
+									>Return policy<textarea
+										v-model.trim="config.returnPolicy"
+										rows="2"
+										maxlength="300"
+										placeholder="e.g. Returns within 7 days with receipt"
+									></textarea>
+								</label>
+								<div class="sa-grid">
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.autoPrint" type="checkbox" /> Auto-print
+										receipt after sale
+									</label>
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.showCustomerOnReceipt" type="checkbox" /> Show
+										customer on receipt
+									</label>
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.showCashierOnReceipt" type="checkbox" /> Show
+										cashier on receipt
+									</label>
+								</div>
+							</section>
+
+							<section class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-percent-outline" />Tax &amp; billing rules
+								</h2>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Tax name<input
+											v-model.trim="config.taxName"
+											maxlength="30"
+											placeholder="Tax / GST / VAT"
+									/></label>
+									<label class="sa-field"
+										>Default tax rate %<input
+											v-model.number="config.defaultTaxRate"
+											type="number"
+											min="0"
+											max="100"
+											step="0.01"
+									/></label>
+									<label class="sa-field"
+										>Max cashier discount %<input
+											v-model.number="config.maxCashierDiscountPercent"
+											type="number"
+											min="0"
+											max="100"
+											step="0.5"
+									/></label>
+								</div>
+								<p class="sa-help">
+									Default tax applies to every new sale automatically. Cashiers cannot
+									discount beyond the limit; administrators are unlimited.
+								</p>
+								<div class="sa-grid">
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.requireShift" type="checkbox" /> Require open
+										shift to bill
+									</label>
+									<label class="sa-check sa-check--plain">
+										<input v-model="config.allowNegativeStock" type="checkbox" /> Allow
+										negative stock
+									</label>
+								</div>
+							</section>
+
+							<section class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-wallet-outline" />Payments &amp; defaults
+								</h2>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Currency code<input
+											v-model.trim="config.currency"
+											required
+											pattern="[A-Za-z]{3}"
+											maxlength="3"
+									/></label>
+									<label class="sa-field"
+										>Currency symbol<input
+											v-model.trim="config.currencySymbol"
+											maxlength="6"
+											placeholder="Rs (optional)"
+									/></label>
+									<label class="sa-field"
+										>Decimal places<input
+											v-model.number="config.precision"
+											required
+											type="number"
+											min="0"
+											max="4"
+									/></label>
+									<label class="sa-field"
+										>Price list<input
+											v-model.trim="config.priceList"
+											required
+											maxlength="80"
+									/></label>
+									<label class="sa-field"
+										>Default customer<input
+											v-model.trim="config.customer"
+											required
+											maxlength="80"
+									/></label>
+									<label class="sa-field"
+										>Cash method<input v-model.trim="config.cash" required maxlength="80"
+									/></label>
+									<label class="sa-field"
+										>Bank method (optional)<input
+											v-model.trim="config.bank"
+											maxlength="80"
+											placeholder="Online transfer"
+									/></label>
+									<label class="sa-field"
+										>Time zone<input
+											v-model.trim="config.timezone"
+											required
+											maxlength="80"
+									/></label>
+								</div>
+							</section>
+
+							<section class="sa-card sa-form">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-palette-outline" />Appearance
+								</h2>
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Accent colour<span class="sa-accent-row"
+											><input
+												v-model="config.accent"
+												type="color"
+												aria-label="Accent colour" /><input
+												v-model.trim="config.accent"
+												maxlength="7"
+												pattern="#[0-9a-fA-F]{6}" /></span
+									></label>
+									<label class="sa-field"
+										>Density<select v-model="config.density">
+											<option value="comfortable">Comfortable</option>
+											<option value="compact">Compact</option>
+										</select></label
+									>
+								</div>
+								<div class="sa-btn-row">
+									<button
+										type="button"
+										class="sa-btn sa-btn--ghost sa-btn--sm"
+										v-for="c in [
+											'#14a091',
+											'#2563eb',
+											'#7c3aed',
+											'#db2777',
+											'#ea580c',
+											'#0f766e',
+										]"
+										:key="c"
+										@click="config.accent = c"
+									>
+										<span class="sa-swatch" :style="{ background: c }"></span>{{ c }}
+									</button>
+								</div>
+							</section>
+
+							<div class="sa-btn-row sa-btn-row--end">
+								<button class="sa-btn">
+									<v-icon icon="mdi-content-save-outline" />Save settings
+								</button>
+							</div>
 						</div>
-						<div class="sa-grid">
-							<label class="sa-field"
-								>Company name<input
-									v-model.trim="config.company"
-									required
-									maxlength="80"
-									placeholder="Your business"
-							/></label>
-							<label class="sa-field"
-								>Warehouse<input v-model.trim="config.warehouse" required maxlength="80"
-							/></label>
-							<label class="sa-field"
-								>Currency code<input
-									v-model.trim="config.currency"
-									required
-									pattern="[A-Za-z]{3}"
-									maxlength="3"
-							/></label>
-							<label class="sa-field"
-								>Decimal places<input
-									v-model.number="config.precision"
-									required
-									type="number"
-									min="0"
-									max="4"
-							/></label>
-							<label class="sa-field"
-								>Price list<input v-model.trim="config.priceList" required maxlength="80"
-							/></label>
-							<label class="sa-field"
-								>Default customer<input
-									v-model.trim="config.customer"
-									required
-									maxlength="80"
-							/></label>
-							<label class="sa-field"
-								>Cash method<input v-model.trim="config.cash" required maxlength="80"
-							/></label>
-							<label class="sa-field"
-								>Bank method (optional)<input
-									v-model.trim="config.bank"
-									maxlength="80"
-									placeholder="Online transfer"
-							/></label>
-							<label class="sa-field"
-								>Time zone<input v-model.trim="config.timezone" required maxlength="80"
-							/></label>
-						</div>
-						<label class="sa-check sa-check--plain">
-							<input v-model="config.allowNegativeStock" type="checkbox" />
-							Allow negative stock
-						</label>
-						<div class="sa-btn-row sa-btn-row--end">
-							<button class="sa-btn">
-								<v-icon icon="mdi-content-save-outline" />Save settings
-							</button>
-						</div>
+						<aside class="sa-settings-preview">
+							<div class="sa-card">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-eye-outline" />Receipt preview
+								</h2>
+								<pre class="sa-receipt sa-receipt--preview">{{ receiptPreview }}</pre>
+								<p class="sa-help">
+									Updates live as you edit. Save settings to apply everywhere.
+								</p>
+							</div>
+						</aside>
 					</form>
 
 					<template v-else-if="admin && page === 'staff'">
@@ -415,7 +688,14 @@ onMounted(() => void send("status"));
 					</div>
 
 					<template v-else-if="state.settings">
-						<div class="sa-stats" style="margin-top: 20px">
+						<LocalDashboard
+							v-if="admin && dashboardEntries"
+							:entries="dashboardEntries"
+							:settings="state.settings"
+							style="margin-top: 20px"
+							@navigate="navigate"
+						/>
+						<div v-if="!admin" class="sa-stats" style="margin-top: 20px">
 							<div
 								class="sa-stat"
 								v-for="(value, key) in {
@@ -430,7 +710,7 @@ onMounted(() => void send("status"));
 								<strong>{{ value }}</strong>
 							</div>
 						</div>
-						<section class="sa-card" style="margin-top: 20px">
+						<section v-if="!admin" class="sa-card" style="margin-top: 20px">
 							<div class="sa-card-head">
 								<div>
 									<h2 class="sa-section-title">
@@ -444,17 +724,16 @@ onMounted(() => void send("status"));
 									Start billing<v-icon icon="mdi-arrow-right" />
 								</button>
 							</div>
-							<template v-if="admin">
-								<hr class="sa-divider" />
-								<div class="sa-btn-row sa-btn-row--between">
-									<p class="sa-help">
-										Encrypted copy on this PC. Keep this Windows profile for recovery.
-									</p>
-									<button class="sa-btn sa-btn--ghost" @click="send('backup')">
-										<v-icon icon="mdi-backup-restore" />Back up standalone data
-									</button>
-								</div>
-							</template>
+						</section>
+						<section v-if="admin" class="sa-card" style="margin-top: 20px">
+							<div class="sa-btn-row sa-btn-row--between">
+								<p class="sa-help">
+									Encrypted copy on this PC. Keep this Windows profile for recovery.
+								</p>
+								<button class="sa-btn sa-btn--ghost" @click="send('backup')">
+									<v-icon icon="mdi-backup-restore" />Back up standalone data
+								</button>
+							</div>
 						</section>
 					</template>
 				</fieldset>

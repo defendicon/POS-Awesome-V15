@@ -225,6 +225,12 @@ export function refund(book, input, user, now, cfg) {
 			sum("total") + total,
 			minor(original.total),
 		) - sum("bank");
+	const balance =
+		share(
+			minor(original.balance || 0),
+			sum("total") + total,
+			minor(original.total),
+		) - sum("balance");
 	const date = new Intl.DateTimeFormat("sv-SE", {
 		timeZone: cfg.timezone,
 	}).format(new Date(now));
@@ -247,8 +253,28 @@ export function refund(book, input, user, now, cfg) {
 		cash: (total - bank) / scale,
 		due: (total - bank) / scale,
 		bank: bank / scale,
+		balance: balance / scale,
 		change: 0,
 	};
+}
+// Outstanding khata balance per customer code: opening balance plus
+// credit-sale balances, minus return-cancelled credit and Payments.
+export function customerBalances(entries, precision) {
+	const scale = 10 ** precision;
+	const units = (n) => Math.round(Number(n || 0) * scale);
+	const balances = {};
+	const add = (code, amount) => {
+		if (code) balances[code] = (balances[code] || 0) + amount;
+	};
+	for (const r of entries) {
+		if (r.kind === "Customers") add(r.code, units(r.openingBalance));
+		else if (r.kind === "Sale") add(r.customerCode, units(r.balance));
+		else if (r.kind === "Return") add(r.customerCode, -units(r.balance));
+		else if (r.kind === "Payments" && r.partyType === "Customer")
+			add(r.party, -units(r.amount));
+	}
+	for (const code of Object.keys(balances)) balances[code] /= scale;
+	return balances;
 }
 export function bill(book, data, state, user, now) {
 	const cfg = state.settings;
@@ -264,6 +290,8 @@ export function bill(book, data, state, user, now) {
 					(user.role === "admin" || r.by === user.id),
 			),
 			revision: book.revision,
+			shift: !!drawer(book, cfg).active,
+			customerBalances: customerBalances(book.entries, cfg.precision),
 		};
 	check(
 		data.revision === book.revision,
@@ -294,16 +322,56 @@ export function bill(book, data, state, user, now) {
 			requested.has(row.item.toLowerCase())
 		);
 	});
+	if (cfg.requireShift)
+		check(drawer(book, cfg).active, "Open a shift before billing.");
 	const result = quote(
 		catalogue(subset, cfg, input.customer, []),
 		cfg,
 		input,
 	);
-	check(result.change >= 0, "Payment is short.");
+	if (user.role !== "admin" && result.discount > 0) {
+		const limit = cfg.maxCashierDiscountPercent ?? 100;
+		const percent = result.gross
+			? (result.discount / result.gross) * 100
+			: 0;
+		check(
+			percent <= limit + 1e-9,
+			"Discount above your limit (" + limit + "%). Ask an administrator.",
+		);
+	}
+	const balance = Math.max(
+		0,
+		-Math.round(result.change * 10 ** cfg.precision),
+	);
+	if (balance > 0) {
+		check(
+			input.credit === true && result.customerCode,
+			"Payment is short. Select a customer and enable Credit sale for udhaar.",
+		);
+		const client = book.entries.find(
+			(r) => r.kind === "Customers" && r.code === result.customerCode,
+		);
+		if (client?.creditLimit !== undefined && client.creditLimit !== "") {
+			const scale = 10 ** cfg.precision;
+			const outstanding = Math.round(
+				(customerBalances(book.entries, cfg.precision)[
+					result.customerCode
+				] || 0) * scale,
+			);
+			check(
+				outstanding + balance <=
+					Math.round(Number(client.creditLimit) * scale),
+				"Credit limit exceeded for " + result.customer + ".",
+			);
+		}
+	}
 	const receipt = {
 		...result,
 		kind: "Sale",
-		reference: "S-" + (book.revision + 1),
+		credit: balance > 0,
+		balance: balance / 10 ** cfg.precision,
+		change: balance > 0 ? 0 : result.change,
+		reference: (cfg.invoicePrefix || "S") + "-" + (book.revision + 1),
 		by: user.id,
 		cashier: user.name,
 		created: now,
@@ -314,44 +382,93 @@ export function bill(book, data, state, user, now) {
 		warehouse: cfg.warehouse,
 		currency: cfg.currency,
 		precision: cfg.precision,
+		// Snapshot the store profile so reprints match the original receipt
+		// even after settings change.
+		profile: {
+			phone: cfg.phone || "",
+			address: cfg.address || "",
+			taxId: cfg.taxId || "",
+			receiptHeader: cfg.receiptHeader || "",
+			receiptFooter: cfg.receiptFooter || "",
+			returnPolicy: cfg.returnPolicy || "",
+			taxName: cfg.taxName || "Tax",
+			paperWidth: cfg.paperWidth || "80",
+			showCustomerOnReceipt: cfg.showCustomerOnReceipt !== false,
+			showCashierOnReceipt: cfg.showCashierOnReceipt !== false,
+			currencySymbol: cfg.currencySymbol || "",
+		},
 	};
 	const entries = [...book.entries, receipt];
 	inventory(entries, cfg.allowNegativeStock === true, book.entries.length);
 	return { entries, company: state.id, revision: book.revision + 1 };
 }
-export function receiptText(r) {
+export function receiptText(r, cfg) {
+	const profile = { ...(cfg || {}), ...(r.profile || {}) };
 	const money = (n) => Number(n).toFixed(r.precision);
-	return [
-		r.company,
+	const width = String(profile.paperWidth) === "58" ? 32 : 48;
+	const rule = "-".repeat(width);
+	const wrap = (text) => {
+		const lines = [];
+		for (const part of String(text).split("\n")) {
+			let rest = part.trim();
+			while (rest.length > width) {
+				let cut = rest.lastIndexOf(" ", width);
+				if (cut < width / 2) cut = width;
+				lines.push(rest.slice(0, cut).trim());
+				rest = rest.slice(cut).trim();
+			}
+			if (rest) lines.push(rest);
+		}
+		return lines;
+	};
+	const taxName = profile.taxName || "Tax";
+	const balance = Number(r.balance || 0);
+	const lines = [
+		...wrap(r.company),
+		...(profile.receiptHeader ? wrap(profile.receiptHeader) : []),
+		...(profile.address ? wrap(profile.address) : []),
+		profile.phone ? "Phone " + profile.phone : "",
+		profile.taxId ? "NTN " + profile.taxId : "",
 		r.warehouse,
+		rule,
 		r.kind + " " + r.reference + "  " + r.date,
 		r.original ? "Refund for " + r.original + " · " + r.reason : "",
-		r.cashier + " · " + r.customer,
-		r.list + " · " + r.currency,
-		...r.lines.map(
-			(l) =>
-				l.item +
-				" " +
-				l.name +
-				"\n" +
-				l.quantity +
+		profile.showCashierOnReceipt === false ? "" : "Cashier " + r.cashier,
+		profile.showCustomerOnReceipt === false ? "" : "Customer " + r.customer,
+		r.list + " · " + (profile.currencySymbol || r.currency),
+		rule,
+		...r.lines.flatMap((l) => [
+			...wrap(l.item + " " + l.name),
+			l.quantity +
 				" " +
 				l.unit +
 				" × " +
 				l.rate +
 				" = " +
 				money(l.amount),
-		),
+		]),
+		rule,
 		"Subtotal " + money(r.gross),
-		"Discount " + money(r.discount),
-		"Tax " + r.taxRate + "% " + money(r.tax),
+		r.discount ? "Discount " + money(r.discount) : "",
+		r.tax || r.taxRate
+			? taxName + " " + r.taxRate + "% " + money(r.tax)
+			: "",
 		"TOTAL " + money(r.total),
-		r.cashMethod + " " + money(r.cash),
+		rule,
+		r.cashMethod +
+			" " +
+			money(balance > 0 ? Math.min(r.cash, r.due) : r.cash),
 		r.bank ? r.bankMethod + " " + money(r.bank) : "",
-		"Change " + money(r.change),
-	]
-		.filter(Boolean)
-		.join("\n");
+		balance > 0 ? "Paid " + money(r.total - balance) : "",
+		balance > 0
+			? "Balance due " + money(balance)
+			: "Change " + money(r.change),
+		...(profile.returnPolicy ? [rule, ...wrap(profile.returnPolicy)] : []),
+		...(profile.receiptFooter
+			? [rule, ...wrap(profile.receiptFooter)]
+			: []),
+	];
+	return lines.filter(Boolean).join("\n");
 }
 
 // Work in minor units and use the payment method stored on each document.
@@ -375,7 +492,10 @@ export function summary(entries, precision, from = "", to = "") {
 		discount = 0n,
 		purchases = 0n,
 		paid = 0n,
-		expenses = 0n;
+		expenses = 0n,
+		credit = 0n,
+		receipts = 0n,
+		supplierPayments = 0n;
 	const rows = [];
 	for (const r of entries) {
 		if (!r.date || r.date < from || (to && r.date > to)) continue;
@@ -386,7 +506,9 @@ export function summary(entries, precision, from = "", to = "") {
 			else returns += amount;
 			tax += sign * units(r.tax);
 			discount += sign * units(r.discount);
-			move(r.cashMethod, sign * units(r.due));
+			credit += sign * units(r.balance || 0);
+			// Cash actually moves only for the paid part of a credit sale.
+			move(r.cashMethod, sign * (units(r.due) - units(r.balance || 0)));
 			move(r.bankMethod, sign * units(r.bank));
 			rows.push({
 				date: r.date,
@@ -408,6 +530,23 @@ export function summary(entries, precision, from = "", to = "") {
 				party: r.supplier,
 				operator: r.by,
 				amount: -money(total),
+			});
+		} else if (r.kind === "Payments") {
+			const amount = units(r.amount);
+			if (r.partyType === "Customer") {
+				receipts += amount;
+				move(r.method, amount);
+			} else {
+				supplierPayments += amount;
+				move(r.method, -amount);
+			}
+			rows.push({
+				date: r.date,
+				reference: r.reference,
+				type: r.partyType === "Customer" ? "Receipt" : "Payment",
+				party: r.party,
+				operator: r.by,
+				amount: money(r.partyType === "Customer" ? amount : -amount),
 			});
 		} else if (r.kind === "Expenses") {
 			expenses += units(r.amount);
@@ -433,7 +572,18 @@ export function summary(entries, precision, from = "", to = "") {
 			"Purchase payments": money(paid),
 			"Unpaid at purchase": money(purchases - paid),
 			Expenses: money(expenses),
-			"Net payments": money(sales - returns - paid - expenses),
+			"Credit sales (udhaar)": money(credit),
+			"Customer receipts": money(receipts),
+			"Supplier payments": money(supplierPayments),
+			"Net payments": money(
+				sales -
+					returns -
+					credit +
+					receipts -
+					supplierPayments -
+					paid -
+					expenses,
+			),
 		},
 		methods: Array.from(payments, ([method, value]) => ({
 			method,

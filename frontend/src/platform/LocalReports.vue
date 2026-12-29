@@ -1,10 +1,21 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import { summary } from "../offline/terminal/billing.mjs";
+import {
+	profitAndLoss,
+	stockReport,
+	partyBalances,
+	salesByItem,
+	taxSummary,
+	expensesByAccount,
+	toCsv,
+} from "../offline/terminal/reports.mjs";
 const props = defineProps<{ entries: Record<string, unknown>[]; precision: number }>();
 const from = ref(""),
 	to = ref(""),
 	limit = ref(100);
+const tabs = ["Summary", "Profit & Loss", "Stock", "Party balances", "Sales by item", "Tax", "Expenses"];
+const tab = ref("Summary");
 const report = computed(() => {
 	try {
 		if (to.value && from.value > to.value) throw Error("Choose a valid date range.");
@@ -14,6 +25,81 @@ const report = computed(() => {
 	}
 });
 const format = (n: number) => n.toFixed(props.precision);
+const qty = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+const today = (() => {
+	const now = new Date(),
+		pad = (n: number) => String(n).padStart(2, "0");
+	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+})();
+// Ranged reports share the From/Through inputs with the Summary view.
+function attempt<T>(ranged: boolean, run: () => T): { data?: T; error?: string } {
+	try {
+		if (ranged && to.value && from.value > to.value) throw Error("Choose a valid date range.");
+		return { data: run() };
+	} catch (e) {
+		return { error: (e as Error).message };
+	}
+}
+const pl = computed(() =>
+	attempt(true, () => profitAndLoss(props.entries, props.precision, from.value, to.value)),
+);
+const plRows = computed(() => {
+	const d = pl.value.data;
+	if (!d) return [];
+	return [
+		{ label: "Sales (excl. tax)", amount: d.sales, strong: false },
+		{ label: "Less: refunds (excl. tax)", amount: -d.refunds, strong: false },
+		{ label: "Net sales", amount: d.netSales, strong: true },
+		{ label: "Less: cost of goods sold", amount: -d.cogs, strong: false },
+		{ label: "Gross profit", amount: d.grossProfit, strong: true },
+		...d.expensesByAccount.map((r: { account: string; amount: number }) => ({
+			label: "Expense · " + (r.account || "—"),
+			amount: -r.amount,
+			strong: false,
+		})),
+		{ label: "Total expenses", amount: -d.totalExpenses, strong: false },
+		{ label: "Net profit", amount: d.netProfit, strong: true },
+	];
+});
+const stock = computed(() => attempt(false, () => stockReport(props.entries, props.precision)));
+const stockValue = computed(() =>
+	(stock.value.data || []).reduce((sum: number, r: { value: number }) => sum + r.value, 0),
+);
+const parties = computed(() => attempt(false, () => partyBalances(props.entries, props.precision, today)));
+const byItem = computed(() =>
+	attempt(true, () => salesByItem(props.entries, props.precision, from.value, to.value)),
+);
+const tax = computed(() =>
+	attempt(true, () => taxSummary(props.entries, props.precision, from.value, to.value)),
+);
+const expenses = computed(() =>
+	attempt(true, () => expensesByAccount(props.entries, props.precision, from.value, to.value)),
+);
+const expensesTotal = computed(() =>
+	(expenses.value.data || []).reduce((sum: number, r: { amount: number }) => sum + r.amount, 0),
+);
+function downloadCsv(
+	filename: string,
+	rows: Record<string, unknown>[],
+	columns: { key: string; label: string }[],
+) {
+	const blob = new Blob([toCsv(rows, columns)], {
+		type: "text/csv;charset=utf-8",
+	});
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement("a");
+	link.href = url;
+	link.download = filename;
+	link.click();
+	URL.revokeObjectURL(url);
+}
+const ageingColumns = [
+	{ key: "current", label: "Current" },
+	{ key: "d31_60", label: "31-60" },
+	{ key: "d61_90", label: "61-90" },
+	{ key: "over90", label: "90+" },
+];
+const partyCsvRows = (rows: Record<string, any>[]) => rows.map((r) => ({ ...r, ...r.ageing }));
 </script>
 <template>
 	<div class="sa-form">
@@ -22,16 +108,33 @@ const format = (n: number) => n.toFixed(props.precision);
 				<h3 class="sa-section-title"><v-icon icon="mdi-chart-box-outline" />Reports</h3>
 				<span class="sa-chip">Local sales, refunds &amp; spending</span>
 			</div>
+			<div class="sa-action-chips sa-report-tabs" role="tablist" aria-label="Report">
+				<button
+					v-for="name in tabs"
+					:key="name"
+					type="button"
+					role="tab"
+					:aria-selected="tab === name"
+					class="sa-action-chip"
+					:class="{ 'sa-action-chip--active': tab === name }"
+					@click="tab = name"
+				>
+					{{ name }}
+				</button>
+			</div>
 			<div class="sa-grid">
 				<label class="sa-field">From<input type="date" v-model="from" /></label>
 				<label class="sa-field">Through<input type="date" v-model="to" /></label>
 			</div>
-			<p v-if="report.error" class="sa-alert" role="alert">
+			<p v-if="tab === 'Stock' || tab === 'Party balances'" class="sa-help">
+				{{ tab }} always shows the current position; the date range does not apply.
+			</p>
+			<p v-if="report.error && tab === 'Summary'" class="sa-alert" role="alert">
 				<v-icon icon="mdi-alert-circle-outline" />{{ report.error }}
 			</p>
 		</section>
 
-		<template v-if="report.data">
+		<template v-if="tab === 'Summary' && report.data">
 			<div class="sa-stats">
 				<div class="sa-stat sa-stat-label" v-for="(value, label) in report.data.totals" :key="label">
 					{{ label }} <strong>{{ format(value) }}</strong>
@@ -78,6 +181,432 @@ const format = (n: number) => n.toFixed(props.precision);
 				</div>
 			</section>
 		</template>
+
+		<template v-else-if="tab === 'Profit & Loss'">
+			<p v-if="pl.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ pl.error }}
+			</p>
+			<template v-else-if="pl.data">
+				<div class="sa-stats">
+					<div class="sa-stat sa-stat-label">
+						Net sales <strong>{{ format(pl.data.netSales) }}</strong>
+					</div>
+					<div class="sa-stat sa-stat-label">
+						Gross profit <strong>{{ format(pl.data.grossProfit) }}</strong>
+					</div>
+					<div class="sa-stat sa-stat-label">
+						Expenses <strong>{{ format(pl.data.totalExpenses) }}</strong>
+					</div>
+					<div class="sa-stat sa-stat-label">
+						Net profit <strong>{{ format(pl.data.netProfit) }}</strong>
+					</div>
+				</div>
+				<section class="sa-card">
+					<div class="sa-card-head">
+						<h3 class="sa-section-title"><v-icon icon="mdi-trending-up" />Profit &amp; Loss</h3>
+						<button
+							class="sa-btn sa-btn--ghost sa-btn--sm"
+							@click="
+								downloadCsv('profit-and-loss.csv', plRows, [
+									{ key: 'label', label: 'Line' },
+									{ key: 'amount', label: 'Amount' },
+								])
+							"
+						>
+							<v-icon icon="mdi-download-outline" />Download CSV
+						</button>
+					</div>
+					<div class="sa-table-wrap">
+						<table class="sa-table">
+							<thead>
+								<tr>
+									<th>Line</th>
+									<th class="sa-num">Amount</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="r in plRows" :key="r.label" :class="{ 'sa-strong': r.strong }">
+									<td>{{ r.label }}</td>
+									<td class="sa-num">{{ format(r.amount) }}</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+					<p class="sa-help">
+						Revenue excludes tax. Cost of goods sold values each item at its weighted-average
+						purchase cost across all purchases.
+					</p>
+				</section>
+			</template>
+		</template>
+
+		<template v-else-if="tab === 'Stock'">
+			<p v-if="stock.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ stock.error }}
+			</p>
+			<section v-else-if="stock.data" class="sa-card">
+				<div class="sa-card-head">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-package-variant-closed" />Stock · {{ stock.data.length }} items
+					</h3>
+					<span class="sa-chip">Value {{ format(stockValue) }}</span>
+					<button
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="
+							downloadCsv('stock.csv', stock.data, [
+								{ key: 'item', label: 'Item' },
+								{ key: 'name', label: 'Name' },
+								{ key: 'unit', label: 'Unit' },
+								{ key: 'barcode', label: 'Barcode' },
+								{ key: 'quantity', label: 'Quantity' },
+								{ key: 'avgCost', label: 'Avg cost' },
+								{ key: 'value', label: 'Value' },
+								{ key: 'reorderLevel', label: 'Reorder level' },
+								{ key: 'low', label: 'Low' },
+							])
+						"
+					>
+						<v-icon icon="mdi-download-outline" />Download CSV
+					</button>
+				</div>
+				<div v-if="!stock.data.length" class="sa-empty">
+					<v-icon icon="mdi-package-variant-closed" />
+					<p style="margin: 0">No items in the catalogue yet.</p>
+				</div>
+				<div v-else class="sa-table-wrap">
+					<table class="sa-table">
+						<thead>
+							<tr>
+								<th>Item</th>
+								<th>Unit</th>
+								<th>Barcode</th>
+								<th class="sa-num">Qty</th>
+								<th class="sa-num">Avg cost</th>
+								<th class="sa-num">Value</th>
+								<th class="sa-num">Reorder</th>
+								<th>Status</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="r in stock.data" :key="r.item" :class="{ 'sa-row-low': r.low }">
+								<td>
+									<strong>{{ r.name }}</strong> <span class="sa-muted">{{ r.item }}</span>
+								</td>
+								<td>{{ r.unit }}</td>
+								<td>{{ r.barcode || "—" }}</td>
+								<td class="sa-num">{{ qty(r.quantity) }}</td>
+								<td class="sa-num">{{ format(r.avgCost) }}</td>
+								<td class="sa-num">{{ format(r.value) }}</td>
+								<td class="sa-num">
+									{{ r.reorderLevel == null ? "—" : qty(r.reorderLevel) }}
+								</td>
+								<td>
+									<span v-if="r.low" class="sa-chip sa-chip--low">Low stock</span>
+									<span v-else class="sa-chip">In stock</span>
+								</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+				<p class="sa-help">
+					Value uses the weighted-average purchase cost. Items without a reorder level flag low at 5
+					or below.
+				</p>
+			</section>
+		</template>
+
+		<template v-else-if="tab === 'Party balances'">
+			<p v-if="parties.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ parties.error }}
+			</p>
+			<template v-else-if="parties.data">
+				<div class="sa-stats">
+					<div class="sa-stat sa-stat-label">
+						Total receivables <strong>{{ format(parties.data.totalReceivables) }}</strong>
+					</div>
+					<div class="sa-stat sa-stat-label">
+						Total payables <strong>{{ format(parties.data.totalPayables) }}</strong>
+					</div>
+				</div>
+
+				<section class="sa-card">
+					<div class="sa-card-head">
+						<h3 class="sa-section-title">
+							<v-icon icon="mdi-account-group-outline" />Customers ·
+							{{ parties.data.customers.length }}
+						</h3>
+						<button
+							class="sa-btn sa-btn--ghost sa-btn--sm"
+							@click="
+								downloadCsv('customer-balances.csv', partyCsvRows(parties.data.customers), [
+									{ key: 'code', label: 'Code' },
+									{ key: 'name', label: 'Name' },
+									{ key: 'opening', label: 'Opening' },
+									{ key: 'creditSales', label: 'Credit sales' },
+									{ key: 'payments', label: 'Payments' },
+									{ key: 'balance', label: 'Balance' },
+									...ageingColumns,
+								])
+							"
+						>
+							<v-icon icon="mdi-download-outline" />Download CSV
+						</button>
+					</div>
+					<div v-if="!parties.data.customers.length" class="sa-empty">
+						<v-icon icon="mdi-account-group-outline" />
+						<p style="margin: 0">No customer balances or credit activity yet.</p>
+					</div>
+					<div v-else class="sa-table-wrap">
+						<table class="sa-table">
+							<thead>
+								<tr>
+									<th>Customer</th>
+									<th class="sa-num">Opening</th>
+									<th class="sa-num">Credit sales</th>
+									<th class="sa-num">Payments</th>
+									<th class="sa-num">Balance</th>
+									<th class="sa-num">Current</th>
+									<th class="sa-num">31–60</th>
+									<th class="sa-num">61–90</th>
+									<th class="sa-num">90+</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="r in parties.data.customers" :key="r.code">
+									<td>
+										<strong>{{ r.name }}</strong>
+										<span class="sa-muted">{{ r.code }}</span>
+									</td>
+									<td class="sa-num">{{ format(r.opening) }}</td>
+									<td class="sa-num">{{ format(r.creditSales) }}</td>
+									<td class="sa-num">{{ format(r.payments) }}</td>
+									<td class="sa-num">
+										<strong>{{ format(r.balance) }}</strong>
+									</td>
+									<td class="sa-num">{{ format(r.ageing.current) }}</td>
+									<td class="sa-num">{{ format(r.ageing.d31_60) }}</td>
+									<td class="sa-num">{{ format(r.ageing.d61_90) }}</td>
+									<td class="sa-num">{{ format(r.ageing.over90) }}</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				<section class="sa-card">
+					<div class="sa-card-head">
+						<h3 class="sa-section-title">
+							<v-icon icon="mdi-truck-outline" />Suppliers · {{ parties.data.suppliers.length }}
+						</h3>
+						<button
+							class="sa-btn sa-btn--ghost sa-btn--sm"
+							@click="
+								downloadCsv('supplier-balances.csv', partyCsvRows(parties.data.suppliers), [
+									{ key: 'code', label: 'Code' },
+									{ key: 'name', label: 'Name' },
+									{ key: 'opening', label: 'Opening' },
+									{ key: 'purchases', label: 'Purchases' },
+									{ key: 'paid', label: 'Paid at purchase' },
+									{ key: 'payments', label: 'Payments' },
+									{ key: 'balance', label: 'Balance' },
+									...ageingColumns,
+								])
+							"
+						>
+							<v-icon icon="mdi-download-outline" />Download CSV
+						</button>
+					</div>
+					<div v-if="!parties.data.suppliers.length" class="sa-empty">
+						<v-icon icon="mdi-truck-outline" />
+						<p style="margin: 0">No supplier balances or purchases yet.</p>
+					</div>
+					<div v-else class="sa-table-wrap">
+						<table class="sa-table">
+							<thead>
+								<tr>
+									<th>Supplier</th>
+									<th class="sa-num">Opening</th>
+									<th class="sa-num">Purchases</th>
+									<th class="sa-num">Paid at purchase</th>
+									<th class="sa-num">Payments</th>
+									<th class="sa-num">Balance</th>
+									<th class="sa-num">Current</th>
+									<th class="sa-num">31–60</th>
+									<th class="sa-num">61–90</th>
+									<th class="sa-num">90+</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="r in parties.data.suppliers" :key="r.code">
+									<td>
+										<strong>{{ r.name }}</strong>
+										<span class="sa-muted">{{ r.code }}</span>
+									</td>
+									<td class="sa-num">{{ format(r.opening) }}</td>
+									<td class="sa-num">{{ format(r.purchases) }}</td>
+									<td class="sa-num">{{ format(r.paid) }}</td>
+									<td class="sa-num">{{ format(r.payments) }}</td>
+									<td class="sa-num">
+										<strong>{{ format(r.balance) }}</strong>
+									</td>
+									<td class="sa-num">{{ format(r.ageing.current) }}</td>
+									<td class="sa-num">{{ format(r.ageing.d31_60) }}</td>
+									<td class="sa-num">{{ format(r.ageing.d61_90) }}</td>
+									<td class="sa-num">{{ format(r.ageing.over90) }}</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+					<p class="sa-help">
+						Ageing allocates payments to the oldest unpaid documents first; unpaid opening
+						balances sit in 90+. A negative balance is an advance.
+					</p>
+				</section>
+			</template>
+		</template>
+
+		<template v-else-if="tab === 'Sales by item'">
+			<p v-if="byItem.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ byItem.error }}
+			</p>
+			<section v-else-if="byItem.data" class="sa-card">
+				<div class="sa-card-head">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-format-list-numbered" />Sales by item · {{ byItem.data.length }}
+					</h3>
+					<button
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="
+							downloadCsv('sales-by-item.csv', byItem.data, [
+								{ key: 'item', label: 'Item' },
+								{ key: 'name', label: 'Name' },
+								{ key: 'quantity', label: 'Quantity' },
+								{ key: 'revenue', label: 'Revenue' },
+							])
+						"
+					>
+						<v-icon icon="mdi-download-outline" />Download CSV
+					</button>
+				</div>
+				<div v-if="!byItem.data.length" class="sa-empty">
+					<v-icon icon="mdi-format-list-numbered" />
+					<p style="margin: 0">No sales in this date range.</p>
+				</div>
+				<div v-else class="sa-table-wrap">
+					<table class="sa-table">
+						<thead>
+							<tr>
+								<th>Item</th>
+								<th class="sa-num">Qty sold</th>
+								<th class="sa-num">Revenue</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="r in byItem.data" :key="r.item">
+								<td>
+									<strong>{{ r.name }}</strong> <span class="sa-muted">{{ r.item }}</span>
+								</td>
+								<td class="sa-num">{{ qty(r.quantity) }}</td>
+								<td class="sa-num">{{ format(r.revenue) }}</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+				<p class="sa-help">
+					Quantities are base units, net of returns. Revenue is before discount and tax.
+				</p>
+			</section>
+		</template>
+
+		<template v-else-if="tab === 'Tax'">
+			<p v-if="tax.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ tax.error }}
+			</p>
+			<template v-else-if="tax.data">
+				<div class="sa-stats">
+					<div class="sa-stat sa-stat-label">
+						Output tax <strong>{{ format(tax.data.outputTax) }}</strong>
+					</div>
+					<div class="sa-stat sa-stat-label">Input tax <strong>Not recorded</strong></div>
+					<div class="sa-stat sa-stat-label">
+						Net tax <strong>{{ format(tax.data.netTax) }}</strong>
+					</div>
+				</div>
+				<section class="sa-card">
+					<div class="sa-card-head">
+						<h3 class="sa-section-title"><v-icon icon="mdi-percent-outline" />Tax summary</h3>
+						<button
+							class="sa-btn sa-btn--ghost sa-btn--sm"
+							@click="
+								downloadCsv(
+									'tax-summary.csv',
+									[
+										{ line: 'Output tax', amount: tax.data.outputTax },
+										{ line: 'Input tax', amount: tax.data.inputTax },
+										{ line: 'Net tax', amount: tax.data.netTax },
+									],
+									[
+										{ key: 'line', label: 'Line' },
+										{ key: 'amount', label: 'Amount' },
+									],
+								)
+							"
+						>
+							<v-icon icon="mdi-download-outline" />Download CSV
+						</button>
+					</div>
+					<p class="sa-help">{{ tax.data.note }}</p>
+				</section>
+			</template>
+		</template>
+
+		<template v-else-if="tab === 'Expenses'">
+			<p v-if="expenses.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ expenses.error }}
+			</p>
+			<section v-else-if="expenses.data" class="sa-card">
+				<div class="sa-card-head">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-receipt-text-outline" />Expenses by account
+					</h3>
+					<span class="sa-chip">Total {{ format(expensesTotal) }}</span>
+					<button
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="
+							downloadCsv('expenses-by-account.csv', expenses.data, [
+								{ key: 'account', label: 'Account' },
+								{ key: 'amount', label: 'Amount' },
+								{ key: 'count', label: 'Entries' },
+							])
+						"
+					>
+						<v-icon icon="mdi-download-outline" />Download CSV
+					</button>
+				</div>
+				<div v-if="!expenses.data.length" class="sa-empty">
+					<v-icon icon="mdi-receipt-text-outline" />
+					<p style="margin: 0">No expenses in this date range.</p>
+				</div>
+				<div v-else class="sa-table-wrap">
+					<table class="sa-table">
+						<thead>
+							<tr>
+								<th>Account</th>
+								<th class="sa-num">Entries</th>
+								<th class="sa-num">Amount</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="r in expenses.data" :key="r.account">
+								<td>{{ r.account || "—" }}</td>
+								<td class="sa-num">{{ r.count }}</td>
+								<td class="sa-num">{{ format(r.amount) }}</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+			</section>
+		</template>
 	</div>
 </template>
 <style scoped>
@@ -92,5 +621,27 @@ const format = (n: number) => n.toFixed(props.precision);
 	color: var(--sa-text);
 	text-transform: none;
 	letter-spacing: -0.02em;
+}
+.sa-report-tabs {
+	margin-bottom: 16px;
+}
+.sa-table th.sa-num,
+.sa-table td.sa-num {
+	text-align: right;
+}
+.sa-table .sa-muted {
+	color: var(--sa-muted);
+	font-size: 12.5px;
+}
+.sa-table tr.sa-strong td {
+	font-weight: 700;
+	background: var(--sa-surface-2, transparent);
+}
+.sa-table tr.sa-row-low td {
+	background: color-mix(in srgb, var(--sa-warning) 14%, transparent);
+}
+.sa-chip--low {
+	color: var(--sa-warning);
+	border-color: color-mix(in srgb, var(--sa-warning) 55%, transparent);
 }
 </style>
