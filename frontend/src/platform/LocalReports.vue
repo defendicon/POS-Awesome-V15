@@ -16,53 +16,81 @@ const report = computed(() => {
 const format = (n: number) => n.toFixed(props.precision);
 </script>
 <template>
-	<div class="reports">
-		<label>From<input type="date" v-model="from" /></label>
-		<label>Through<input type="date" v-model="to" /></label>
-		<p v-if="report.error" role="alert">{{ report.error }}</p>
-		<template v-if="report.data">
-			<div v-for="(value, label) in report.data.totals" :key="label">
-				{{ label }}<strong>{{ format(value) }}</strong>
+	<div class="sa-form">
+		<section class="sa-card">
+			<div class="sa-card-head">
+				<h3 class="sa-section-title"><v-icon icon="mdi-chart-box-outline" />Reports</h3>
+				<span class="sa-chip">Local sales, refunds &amp; spending</span>
 			</div>
-			<h3>Net by payment method</h3>
-			<div v-for="r in report.data.methods" :key="r.method">
-				{{ r.method }}<strong>{{ format(r.amount) }}</strong>
+			<div class="sa-grid">
+				<label class="sa-field">From<input type="date" v-model="from" /></label>
+				<label class="sa-field">Through<input type="date" v-model="to" /></label>
 			</div>
-			<p>
-				Net payments deduct refunds, paid purchases and expenses. Document amounts below include
-				unpaid purchases.
+			<p v-if="report.error" class="sa-alert" role="alert">
+				<v-icon icon="mdi-alert-circle-outline" />{{ report.error }}
 			</p>
-			<h3>Documents · {{ report.data.rows.length }}</h3>
-			<div v-for="(r, i) in report.data.rows.slice(0, limit)" :key="i">
-				{{ r.date }} · {{ r.type }} · {{ r.reference }} · {{ r.party
-				}}<strong>{{ format(r.amount) }}</strong>
+		</section>
+
+		<template v-if="report.data">
+			<div class="sa-stats">
+				<div class="sa-stat sa-stat-label" v-for="(value, label) in report.data.totals" :key="label">
+					{{ label }} <strong>{{ format(value) }}</strong>
+				</div>
 			</div>
-			<button v-if="limit < report.data.rows.length" @click="limit += 100">Show more</button>
+
+			<section class="sa-card">
+				<h3 class="sa-section-title"><v-icon icon="mdi-wallet-outline" />Net by payment method</h3>
+				<div class="sa-rows">
+					<div class="sa-row-item" v-for="r in report.data.methods" :key="r.method">
+						<span>{{ r.method }}</span
+						><strong>{{ format(r.amount) }}</strong>
+					</div>
+					<p v-if="!report.data.methods.length" class="sa-help">No payments in this date range.</p>
+				</div>
+				<p class="sa-help">
+					Net payments deduct refunds, paid purchases and expenses. Document amounts below include
+					unpaid purchases.
+				</p>
+			</section>
+
+			<section class="sa-card">
+				<div class="sa-card-head">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-file-document-outline" />Documents · {{ report.data.rows.length }}
+					</h3>
+					<button
+						v-if="limit < report.data.rows.length"
+						class="sa-btn sa-btn--ghost sa-btn--sm"
+						@click="limit += 100"
+					>
+						Show more
+					</button>
+				</div>
+				<div class="sa-rows">
+					<div class="sa-row-item" v-for="(r, i) in report.data.rows.slice(0, limit)" :key="i">
+						<span> {{ r.date }} · {{ r.type }} · {{ r.reference }} · {{ r.party }} </span>
+						<strong>{{ format(r.amount) }}</strong>
+					</div>
+					<div v-if="!report.data.rows.length" class="sa-empty">
+						<v-icon icon="mdi-file-document-outline" />
+						<p style="margin: 0">No documents in this date range.</p>
+					</div>
+				</div>
+			</section>
 		</template>
 	</div>
 </template>
 <style scoped>
-.reports {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
-	gap: 10px;
+.sa-stat-label {
+	font-size: 11.5px;
+	font-weight: 700;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+	color: var(--sa-muted);
 }
-.reports > div,
-.reports input {
-	border: 1px solid #789b95;
-	border-radius: 10px;
-	padding: 10px;
-	overflow-wrap: anywhere;
-	color: inherit;
-}
-.reports strong,
-.reports input {
-	display: block;
-	font-size: 1.1rem;
-	width: 100%;
-}
-.reports h3,
-.reports p {
-	grid-column: 1/-1;
+.sa-stat-label strong {
+	color: var(--sa-text);
+	text-transform: none;
+	letter-spacing: -0.02em;
 }
 </style>

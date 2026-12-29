@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, onMounted } from "vue";
+import { computed, ref, shallowRef, onMounted, nextTick } from "vue";
 import type { TerminalHost } from "./terminalHost";
 import { catalogue, quote, receiptText } from "../offline/terminal/billing.mjs";
 const props = defineProps<{ admin: boolean; host: TerminalHost; settings: Record<string, any> }>();
@@ -71,10 +71,92 @@ const totals = computed(() => {
 	}
 });
 const money = (n: number) => n.toFixed(props.settings.precision);
+const searchInput = ref<HTMLInputElement>();
+const cartBody = ref<HTMLElement>();
+const justAdded = ref(false);
+let justAddedTimer: ReturnType<typeof setTimeout> | undefined;
+const totalQuantity = computed(() =>
+	sale.value.lines.reduce((sum, line) => sum + (Number.parseFloat(line.quantity) || 0), 0),
+);
+function focusSearch() {
+	void nextTick(() => searchInput.value?.focus());
+}
 function add(r: { item: string; unit: string }) {
+	// Newest item goes on top, same as the ERPNext-connected register,
+	// so the cashier always sees what was just scanned.
 	sale.value.lines.unshift({ item: r.item, unit: r.unit, quantity: "1" });
 	search.value = "";
+	justAdded.value = true;
+	clearTimeout(justAddedTimer);
+	justAddedTimer = setTimeout(() => (justAdded.value = false), 1200);
+	void nextTick(() => cartBody.value?.scrollTo({ top: 0 }));
+	// Keep the scanner/keyboard on search so the next item can be rung up
+	// without reaching for the mouse.
+	focusSearch();
 }
+function lineName(line: Line) {
+	return catalog.value.options.find((r) => r.item === line.item && r.unit === line.unit)?.name || line.item;
+}
+function step(line: Line, delta: number) {
+	const current = Number.parseFloat(line.quantity);
+	const next = Math.max(0, (Number.isFinite(current) ? current : 0) + delta);
+	line.quantity = String(Math.round(next * 1000) / 1000);
+}
+// Discount, tax and split payment are actions, not permanent form fields
+// (the Square/Shopify/Lightspeed pattern): a chip opens a small panel,
+// and the result shows as a line in the totals. The sale fields and the
+// quote maths underneath are unchanged.
+const panel = ref<"" | "discount" | "tax" | "split">("");
+const draftDiscount = ref("0");
+const draftPercent = ref(false);
+const draftTax = ref("0");
+const hasDiscount = computed(() => Number.parseFloat(sale.value.discount) > 0);
+const hasTax = computed(() => Number.parseFloat(sale.value.tax) > 0);
+const hasBank = computed(() => Number.parseFloat(sale.value.bank) > 0);
+function togglePanel(name: "discount" | "tax" | "split") {
+	if (panel.value === name) {
+		panel.value = "";
+		return;
+	}
+	draftDiscount.value = hasDiscount.value ? sale.value.discount : "";
+	draftPercent.value = sale.value.percent;
+	draftTax.value = hasTax.value ? sale.value.tax : "";
+	panel.value = name;
+}
+function applyDiscount() {
+	sale.value.discount = draftDiscount.value.trim() || "0";
+	sale.value.percent = draftPercent.value;
+	panel.value = "";
+}
+function removeDiscount() {
+	sale.value.discount = "0";
+	panel.value = "";
+}
+function applyTax() {
+	sale.value.tax = draftTax.value.trim() || "0";
+	panel.value = "";
+}
+function removeTax() {
+	sale.value.tax = "0";
+	panel.value = "";
+}
+const draftSaving = computed(() => {
+	const value = Number.parseFloat(draftDiscount.value);
+	const gross = (totals.value as { value?: { gross: number } }).value?.gross;
+	if (!Number.isFinite(value) || value <= 0 || gross == null) return 0;
+	return draftPercent.value ? (gross * value) / 100 : value;
+});
+// Quick tender amounts: exact due plus the next round notes above it.
+const tenderOptions = computed(() => {
+	const due = (totals.value as { value?: { due: number } }).value?.due;
+	if (due == null) return [] as number[];
+	const options = [due];
+	for (const stepSize of [100, 500, 1000, 5000]) {
+		const rounded = Math.ceil(due / stepSize) * stepSize;
+		if (rounded > due && !options.includes(rounded)) options.push(rounded);
+	}
+	return options.slice(0, 4);
+});
 function scan() {
 	const exact = catalog.value.byBarcode.get(search.value.trim());
 	if (exact) add(exact);
@@ -109,9 +191,11 @@ async function load(post = false) {
 			receipt.value = null;
 		}
 		sale.value = blank();
+		panel.value = "";
 		customerQuery.value = "";
 		customerPage.value = receiptPage.value = 0;
 		search.value = "";
+		if (!post) focusSearch();
 	});
 }
 const quantities = ref<string[]>([]),
@@ -152,142 +236,531 @@ onMounted(() => load());
 </script>
 <template>
 	<fieldset :disabled="busy" class="billing">
-		<p role="alert" v-if="error">{{ error }}</p>
+		<p role="alert" class="sa-alert" v-if="error">
+			<v-icon icon="mdi-alert-circle-outline" />{{ error }}
+		</p>
+
+		<!-- Receipt / refund -->
 		<template v-if="receipt">
-			<pre>{{ receiptText(receipt) }}</pre>
-			<button @click="run(print)">Print receipt</button>
-			<button
-				v-if="host.receiptPrinters"
-				@click="
-					run(async () => {
-						printers = await host.receiptPrinters!();
-					})
-				"
-			>
-				Find QZ printers
-			</button>
-			<select v-if="printers.length" v-model="printer" aria-label="Printer">
-				<option value="">System printer</option>
-				<option v-for="p in printers" :key="p">{{ p }}</option>
-			</select>
-			<details v-if="admin && receipt.kind === 'Sale'">
-				<summary>Return items</summary>
-				<template v-if="!preview">
-					<label v-for="(line, i) in receipt.lines" :key="i"
-						>{{ line.name }} · {{ line.quantity }} {{ line.unit }} sold
-						<input
-							v-model="quantities[i]"
-							aria-label="Return quantity"
-							inputmode="decimal"
-							placeholder="0"
-					/></label>
-					<label>Return reason<input v-model="reason" maxlength="120" /></label>
-					<button @click="processRefund()">Review refund</button>
-				</template>
-				<template v-else
-					><p style="white-space: pre-wrap">{{ receiptText(preview) }}</p>
-					<button @click="processRefund(true)">Confirm refund and restock</button>
-					<button @click="preview = null">Edit refund</button></template
-				>
-			</details>
-			<button
-				@click="
-					resetRefund();
-					load();
-				"
-			>
-				New sale
-			</button>
-		</template>
-		<template v-else-if="book">
-			<details>
-				<summary>Receipts · {{ book.history.length }}</summary>
-				<button v-for="r in recent" :key="r.reference" @click="receipt = r">
-					{{ r.reference }} · {{ r.date }} · {{ r.customer }} · {{ money(r.total) }}
-				</button>
-				<div v-if="book.history.length > pageSize" class="grid">
-					<button :disabled="receiptPage === 0" @click="receiptPage--">Newer receipts</button>
-					<button
-						:disabled="(receiptPage + 1) * pageSize >= book.history.length"
-						@click="receiptPage++"
-					>
-						Older receipts
+			<div class="sa-receipt-wrap">
+				<pre class="sa-receipt">{{ receiptText(receipt) }}</pre>
+				<section class="sa-card">
+					<div class="sa-card-head">
+						<h2 class="sa-section-title"><v-icon icon="mdi-receipt-text-outline" />Receipt</h2>
+						<span class="sa-chip sa-chip--ok">
+							<v-icon icon="mdi-check-circle-outline" />Saved locally
+						</span>
+					</div>
+					<button class="sa-btn sa-btn--block sa-btn--lg" @click="run(print)">
+						<v-icon icon="mdi-printer-outline" />Print receipt
 					</button>
-				</div>
-			</details>
-			<input
-				v-if="customers.length > pageSize"
-				type="search"
-				aria-label="Search customers"
-				placeholder="Customer name, code or phone"
-				v-model="customerQuery"
-				:disabled="!!sale.lines.length"
-				@input="customerPage = 0"
-			/>
-			<label
-				>Customer<select v-model="sale.customer" :disabled="!!sale.lines.length">
-					<option value="">{{ settings.customer }}</option>
-					<option v-for="c in customerChoices" :key="c.code" :value="c.code">
-						{{ c.name }} · {{ c.code }}
-					</option>
-				</select></label
-			>
-			<div v-if="customers.length > pageSize && !sale.lines.length" class="grid">
-				<button :disabled="!customerPage" @click="customerPage--">Previous customers</button>
-				<span>{{ filtered.length }} matches · Selected {{ catalog.customer }}</span>
-				<button :disabled="(customerPage + 1) * pageSize >= filtered.length" @click="customerPage++">
-					Next customers
-				</button>
+					<button
+						v-if="host.receiptPrinters"
+						class="sa-btn sa-btn--ghost sa-btn--block"
+						@click="
+							run(async () => {
+								printers = await host.receiptPrinters!();
+							})
+						"
+					>
+						Find QZ printers
+					</button>
+					<label v-if="printers.length" class="sa-field"
+						>Printer<select v-model="printer" aria-label="Printer">
+							<option value="">System printer</option>
+							<option v-for="p in printers" :key="p">{{ p }}</option>
+						</select></label
+					>
+					<details v-if="admin && receipt.kind === 'Sale'" class="sa-details">
+						<summary><v-icon icon="mdi-undo-variant" />Return items</summary>
+						<div class="sa-details-body">
+							<template v-if="!preview">
+								<label class="sa-field" v-for="(line, i) in receipt.lines" :key="i"
+									>{{ line.name }} · {{ line.quantity }} {{ line.unit }} sold
+									<input
+										v-model="quantities[i]"
+										aria-label="Return quantity"
+										inputmode="decimal"
+										placeholder="0"
+								/></label>
+								<label class="sa-field"
+									>Return reason<input v-model="reason" maxlength="120"
+								/></label>
+								<button class="sa-btn" @click="processRefund()">Review refund</button>
+							</template>
+							<template v-else>
+								<pre class="sa-receipt">{{ receiptText(preview) }}</pre>
+								<div class="sa-btn-row">
+									<button class="sa-btn" @click="processRefund(true)">
+										Confirm refund and restock
+									</button>
+									<button class="sa-btn sa-btn--ghost" @click="preview = null">
+										Edit refund
+									</button>
+								</div>
+							</template>
+						</div>
+					</details>
+					<button
+						class="sa-btn sa-btn--soft sa-btn--block"
+						@click="
+							resetRefund();
+							load();
+						"
+					>
+						<v-icon icon="mdi-plus" />New sale
+					</button>
+				</section>
 			</div>
-			<p>{{ catalog.list }} · {{ settings.warehouse }} · {{ settings.currency }}</p>
-			<input
-				type="search"
-				v-model="search"
-				placeholder="Item, name or barcode"
-				@keydown.enter.prevent="scan"
-			/>
-			<div class="results">
-				<button v-for="r in matches" :key="JSON.stringify([r.item, r.unit])" @click="add(r)">
-					{{ r.item }} · {{ r.name }} · {{ r.rate }} / {{ r.unit }} · Stock {{ r.available }}
-					{{ r.base }}
-				</button>
-			</div>
-			<p v-if="!matches.length">No matching prices. Check Records → Prices.</p>
-			<div v-for="(l, i) in sale.lines" :key="i" class="line">
-				<span>{{ l.item }} · {{ l.unit }}</span>
-				<input aria-label="Quantity" inputmode="decimal" v-model="l.quantity" />
-				<span>{{ totals.value ? money(totals.value.lines[i].amount) : "—" }}</span
-				><button @click="sale.lines.splice(i, 1)">Remove</button>
-			</div>
-			<div class="grid">
-				<label>Discount<input inputmode="decimal" v-model="sale.discount" /></label>
-				<label
-					>Discount type<select v-model="sale.percent">
-						<option :value="false">Amount</option>
-						<option :value="true">Percentage</option>
-					</select></label
-				>
-				<label>Tax % after discount<input inputmode="decimal" v-model="sale.tax" /></label>
-				<label v-if="settings.bank"
-					>{{ settings.bank }}<input inputmode="decimal" v-model="sale.bank"
-				/></label>
-				<label
-					>{{ settings.cash }} received<input
-						inputmode="decimal"
-						v-model="sale.cash"
-						:placeholder="totals.value ? money(totals.value.due) : 'Exact'"
-				/></label>
-			</div>
-			<p v-if="totals.value">
-				Subtotal {{ money(totals.value.gross) }} · Discount {{ money(totals.value.discount) }} · Tax
-				{{ money(totals.value.tax) }} · Change {{ money(totals.value.change) }}
-			</p>
-			<p v-else>{{ totals.error }}</p>
-			<button :disabled="!totals.value || totals.value.change < 0" @click="load(true)">
-				Pay {{ totals.value ? money(totals.value.total) : "" }} {{ settings.currency }}
-			</button>
 		</template>
-		<button v-if="!receipt" @click="load()">Clear and reload</button>
+
+		<!-- Billing -->
+		<template v-else-if="book">
+			<div class="sa-billing">
+				<section class="sa-catalog">
+					<div class="sa-search">
+						<v-icon icon="mdi-barcode-scan" />
+						<input
+							ref="searchInput"
+							type="search"
+							v-model="search"
+							placeholder="Item, name or barcode"
+							autocomplete="off"
+							@keydown.enter.prevent="scan"
+							@keydown.esc="search = ''"
+						/>
+					</div>
+					<div class="sa-btn-row">
+						<span class="sa-chip"><v-icon icon="mdi-tag-outline" />{{ catalog.list }}</span>
+						<span class="sa-chip"><v-icon icon="mdi-warehouse" />{{ settings.warehouse }}</span>
+						<span class="sa-chip">{{ settings.currency }}</span>
+						<span class="sa-help">{{ matches.length }} shown · scan or tap an item</span>
+					</div>
+
+					<div v-if="matches.length" class="sa-products">
+						<button
+							v-for="r in matches"
+							:key="JSON.stringify([r.item, r.unit])"
+							class="sa-product"
+							@click="add(r)"
+						>
+							<span class="sa-product-top">
+								<span class="sa-product-badge">{{ (r.name || r.item).charAt(0) }}</span>
+								<span
+									class="sa-product-stock"
+									:class="{ 'sa-product-stock--low': Number(r.available) <= 5 }"
+									>Stock {{ r.available }} {{ r.base }}</span
+								>
+							</span>
+							<span class="sa-product-name">{{ r.name }}</span>
+							<span class="sa-product-meta">{{ r.item }} · per {{ r.unit }}</span>
+							<span class="sa-product-price"
+								>{{ r.rate }} <small>/ {{ r.unit }}</small></span
+							>
+						</button>
+					</div>
+					<div v-else class="sa-card sa-empty">
+						<v-icon icon="mdi-package-variant-closed" />
+						<p style="margin: 0">No matching prices. Check Records → Prices.</p>
+					</div>
+
+					<details class="sa-details">
+						<summary>
+							<v-icon icon="mdi-receipt-text-outline" />Receipts · {{ book.history.length }}
+						</summary>
+						<div class="sa-details-body">
+							<div v-if="recent.length" class="sa-receipt-list">
+								<button
+									v-for="r in recent"
+									:key="r.reference"
+									class="sa-receipt-row"
+									@click="receipt = r"
+								>
+									<span>
+										{{ r.reference }} · {{ r.date }} · {{ r.customer }}
+										<small>{{ r.kind || "Sale" }}</small>
+									</span>
+									<strong>{{ money(r.total) }}</strong>
+								</button>
+							</div>
+							<p v-else class="sa-help">No receipts yet. Completed sales will appear here.</p>
+							<div v-if="book.history.length > pageSize" class="sa-btn-row">
+								<button
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									:disabled="receiptPage === 0"
+									@click="receiptPage--"
+								>
+									Newer receipts
+								</button>
+								<button
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									:disabled="(receiptPage + 1) * pageSize >= book.history.length"
+									@click="receiptPage++"
+								>
+									Older receipts
+								</button>
+							</div>
+						</div>
+					</details>
+				</section>
+
+				<aside class="sa-card sa-cart">
+					<div class="sa-cart-head">
+						<h2 class="sa-section-title"><v-icon icon="mdi-cart-outline" />Current sale</h2>
+						<span class="sa-chip"
+							>{{ sale.lines.length }} {{ sale.lines.length === 1 ? "item" : "items"
+							}}{{ sale.lines.length ? ` · Qty ${totalQuantity}` : "" }}</span
+						>
+					</div>
+
+					<div class="sa-cart-customer">
+						<input
+							v-if="customers.length > pageSize"
+							type="search"
+							aria-label="Search customers"
+							placeholder="Customer name, code or phone"
+							v-model="customerQuery"
+							:disabled="!!sale.lines.length"
+							@input="customerPage = 0"
+						/>
+						<label class="sa-field"
+							>Customer<select v-model="sale.customer" :disabled="!!sale.lines.length">
+								<option value="">{{ settings.customer }}</option>
+								<option v-for="c in customerChoices" :key="c.code" :value="c.code">
+									{{ c.name }} · {{ c.code }}
+								</option>
+							</select></label
+						>
+						<div v-if="customers.length > pageSize && !sale.lines.length" class="sa-btn-row">
+							<button
+								class="sa-btn sa-btn--ghost sa-btn--sm"
+								:disabled="!customerPage"
+								@click="customerPage--"
+							>
+								Previous customers
+							</button>
+							<span class="sa-help"
+								>{{ filtered.length }} matches · Selected {{ catalog.customer }}</span
+							>
+							<button
+								class="sa-btn sa-btn--ghost sa-btn--sm"
+								:disabled="(customerPage + 1) * pageSize >= filtered.length"
+								@click="customerPage++"
+							>
+								Next customers
+							</button>
+						</div>
+					</div>
+					<div ref="cartBody" class="sa-cart-body">
+						<div v-if="!sale.lines.length" class="sa-empty">
+							<v-icon icon="mdi-cart-outline" />
+							<p style="margin: 0">
+								Cart is empty.<br />Scan a barcode or tap an item to begin.
+							</p>
+						</div>
+						<div
+							v-for="(l, i) in sale.lines"
+							:key="i"
+							class="sa-line"
+							:class="{ 'sa-line--new': i === 0 && justAdded }"
+						>
+							<div class="sa-line-main">
+								<div class="sa-line-name">{{ lineName(l) }}</div>
+								<div class="sa-line-meta">{{ l.item }} · per {{ l.unit }}</div>
+							</div>
+							<span class="sa-qty">
+								<button type="button" aria-label="Decrease quantity" @click="step(l, -1)">
+									−
+								</button>
+								<input aria-label="Quantity" inputmode="decimal" v-model="l.quantity" />
+								<button type="button" aria-label="Increase quantity" @click="step(l, 1)">
+									+
+								</button>
+							</span>
+							<span class="sa-line-amount">{{
+								totals.value ? money(totals.value.lines[i].amount) : "—"
+							}}</span>
+							<button
+								class="sa-line-remove sa-line-remove--icon"
+								aria-label="Remove"
+								title="Remove"
+								@click="sale.lines.splice(i, 1)"
+							>
+								<v-icon icon="mdi-delete-outline" /><span class="sa-sr-only">Remove</span>
+							</button>
+						</div>
+					</div>
+
+					<div class="sa-cart-foot">
+						<div class="sa-action-chips">
+							<button
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': hasDiscount || panel === 'discount' }"
+								:disabled="!sale.lines.length"
+								@click="togglePanel('discount')"
+							>
+								<v-icon icon="mdi-tag-outline" />{{
+									hasDiscount
+										? `Discount ${sale.percent ? sale.discount + "%" : money(Number(sale.discount))}`
+										: "Add discount"
+								}}
+							</button>
+							<button
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': hasTax || panel === 'tax' }"
+								:disabled="!sale.lines.length"
+								@click="togglePanel('tax')"
+							>
+								<v-icon icon="mdi-percent-outline" />Tax{{ hasTax ? ` · ${sale.tax}%` : "" }}
+							</button>
+							<button
+								v-if="settings.bank"
+								type="button"
+								class="sa-action-chip"
+								:class="{ 'sa-action-chip--active': hasBank || panel === 'split' }"
+								:disabled="!sale.lines.length"
+								@click="togglePanel('split')"
+							>
+								<v-icon icon="mdi-bank-outline" />{{
+									hasBank ? `${settings.bank} ${money(Number(sale.bank))}` : "Split payment"
+								}}
+							</button>
+						</div>
+
+						<div v-if="panel === 'discount'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Add discount</strong>
+								<button
+									type="button"
+									class="sa-panel-close"
+									aria-label="Close discount"
+									@click="panel = ''"
+								>
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<div class="sa-segmented" role="group" aria-label="Discount type">
+								<button
+									type="button"
+									:class="{ 'sa-segmented--on': draftPercent }"
+									@click="draftPercent = true"
+								>
+									Percentage %
+								</button>
+								<button
+									type="button"
+									:class="{ 'sa-segmented--on': !draftPercent }"
+									@click="draftPercent = false"
+								>
+									Amount {{ settings.currency }}
+								</button>
+							</div>
+							<div v-if="draftPercent" class="sa-quick-chips">
+								<button
+									v-for="pct in [5, 10, 15, 20]"
+									:key="pct"
+									type="button"
+									:class="{ 'sa-quick-chip--on': draftDiscount === String(pct) }"
+									@click="draftDiscount = String(pct)"
+								>
+									{{ pct }}%
+								</button>
+							</div>
+							<label class="sa-field"
+								>Discount<input
+									inputmode="decimal"
+									v-model="draftDiscount"
+									:placeholder="draftPercent ? '0 %' : '0'"
+									@keydown.enter.prevent="applyDiscount"
+							/></label>
+							<p v-if="draftSaving > 0" class="sa-panel-note">
+								Customer saves <strong>−{{ money(draftSaving) }}</strong>
+							</p>
+							<div class="sa-panel-actions">
+								<button
+									v-if="hasDiscount"
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="removeDiscount"
+								>
+									Remove
+								</button>
+								<button
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="panel = ''"
+								>
+									Cancel
+								</button>
+								<button type="button" class="sa-btn sa-btn--sm" @click="applyDiscount">
+									Apply discount
+								</button>
+							</div>
+						</div>
+
+						<div v-else-if="panel === 'tax'" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Tax</strong>
+								<button
+									type="button"
+									class="sa-panel-close"
+									aria-label="Close tax"
+									@click="panel = ''"
+								>
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<label class="sa-field"
+								>Tax % after discount<input
+									inputmode="decimal"
+									v-model="draftTax"
+									placeholder="0 %"
+									@keydown.enter.prevent="applyTax"
+							/></label>
+							<div class="sa-panel-actions">
+								<button
+									v-if="hasTax"
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="removeTax"
+								>
+									Remove
+								</button>
+								<button
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="panel = ''"
+								>
+									Cancel
+								</button>
+								<button type="button" class="sa-btn sa-btn--sm" @click="applyTax">
+									Apply tax
+								</button>
+							</div>
+						</div>
+
+						<div v-else-if="panel === 'split' && settings.bank" class="sa-panel">
+							<div class="sa-panel-head">
+								<strong>Split payment</strong>
+								<button
+									type="button"
+									class="sa-panel-close"
+									aria-label="Close split payment"
+									@click="panel = ''"
+								>
+									<v-icon icon="mdi-close" />
+								</button>
+							</div>
+							<label class="sa-field"
+								>{{ settings.bank }}<input inputmode="decimal" v-model="sale.bank"
+							/></label>
+							<p v-if="totals.value" class="sa-panel-note">
+								Remaining in {{ settings.cash }}:
+								<strong>{{ money(totals.value.due) }}</strong>
+							</p>
+							<div class="sa-panel-actions">
+								<button
+									v-if="hasBank"
+									type="button"
+									class="sa-btn sa-btn--ghost sa-btn--sm"
+									@click="sale.bank = '0'"
+								>
+									Remove
+								</button>
+								<button type="button" class="sa-btn sa-btn--sm" @click="panel = ''">
+									Done
+								</button>
+							</div>
+						</div>
+
+						<div v-if="totals.value" class="sa-totals">
+							<div>
+								<span>Subtotal</span><strong>{{ money(totals.value.gross) }}</strong>
+							</div>
+							<div v-if="totals.value.discount > 0" class="sa-totals-discount">
+								<span>
+									Discount{{ sale.percent ? ` (${sale.discount}%)` : "" }}
+									<button
+										type="button"
+										class="sa-line-remove"
+										aria-label="Remove discount"
+										@click="removeDiscount"
+									>
+										<v-icon icon="mdi-close" />
+									</button>
+								</span>
+								<strong>−{{ money(totals.value.discount) }}</strong>
+							</div>
+							<div v-if="totals.value.tax > 0">
+								<span>
+									Tax ({{ sale.tax }}%)
+									<button
+										type="button"
+										class="sa-line-remove"
+										aria-label="Remove tax"
+										@click="removeTax"
+									>
+										<v-icon icon="mdi-close" />
+									</button>
+								</span>
+								<strong>{{ money(totals.value.tax) }}</strong>
+							</div>
+							<div v-if="sale.cash.trim() && totals.value.change !== 0">
+								<span>Change</span><strong>{{ money(totals.value.change) }}</strong>
+							</div>
+						</div>
+						<p v-else-if="sale.lines.length" class="sa-alert" role="alert">
+							<v-icon icon="mdi-alert-circle-outline" />{{ totals.error }}
+						</p>
+
+						<div v-if="sale.lines.length" class="sa-tender">
+							<label class="sa-field sa-tender-field"
+								>{{ settings.cash }} received<input
+									inputmode="decimal"
+									v-model="sale.cash"
+									:placeholder="totals.value ? money(totals.value.due) : 'Exact'"
+							/></label>
+							<div v-if="tenderOptions.length" class="sa-quick-chips sa-tender-chips">
+								<button
+									v-for="(amount, i) in tenderOptions"
+									:key="amount"
+									type="button"
+									:class="{ 'sa-quick-chip--on': sale.cash === String(amount) }"
+									@click="sale.cash = String(amount)"
+								>
+									{{ i === 0 ? "Exact" : money(amount) }}
+								</button>
+							</div>
+						</div>
+
+						<div class="sa-pay-row">
+							<div v-if="totals.value" class="sa-grand">
+								<small>Total</small>
+								<strong>{{ money(totals.value.total) }}</strong>
+							</div>
+							<button
+								class="sa-btn sa-pay"
+								:disabled="!sale.lines.length || !totals.value || totals.value.change < 0"
+								@click="load(true)"
+							>
+								<v-icon icon="mdi-cash" />Pay
+								{{ totals.value ? money(totals.value.total) : "" }} {{ settings.currency }}
+							</button>
+						</div>
+						<button class="sa-btn sa-btn--ghost sa-btn--sm sa-btn--block" @click="load()">
+							Clear and reload
+						</button>
+					</div>
+				</aside>
+			</div>
+		</template>
+
+		<div v-else class="sa-card">
+			<p class="sa-loading" role="status"><span class="sa-spinner" />Opening billing…</p>
+			<button class="sa-btn sa-btn--ghost" @click="load()">Clear and reload</button>
+		</div>
 	</fieldset>
 </template>
 <style scoped>
@@ -295,54 +768,9 @@ onMounted(() => load());
 	min-width: 0;
 	border: 0;
 	padding: 0;
+	margin: 0;
 	display: grid;
-	gap: 10px;
-	grid-template-columns: minmax(0, 1fr);
-}
-button,
-input,
-select {
-	width: 100%;
-	min-width: 0;
-	color: white;
-	background: #183431;
-	border: 1px solid #79918f;
-	border-radius: 8px;
-	padding: 10px;
-	font: inherit;
-}
-button {
-	cursor: pointer;
-	background: #096a5d;
-}
-button:disabled {
-	opacity: 0.45;
-}
-.results {
-	max-height: 160px;
-	overflow: auto;
-}
-.results button {
-	text-align: left;
-	background: #203834;
-}
-.line,
-.grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
-	gap: 8px;
-	align-items: center;
-	overflow-wrap: anywhere;
-}
-label {
-	min-width: 0;
-}
-pre {
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	background: white;
-	color: black;
-	padding: 16px;
+	gap: 16px;
 }
 @media print {
 	:global(body:has(.billing pre) *) {
@@ -355,6 +783,8 @@ pre {
 		left: 0;
 		width: 100%;
 		padding: 0;
+		box-shadow: none;
+		border: 0;
 	}
 }
 </style>

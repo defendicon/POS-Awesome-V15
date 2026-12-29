@@ -40,9 +40,7 @@ const selected = ref(""),
 const busy = ref(false),
 	error = ref(""),
 	notice = ref("");
-const page = ref<"overview" | "billing" | "shift" | "ERPNext" | "records" | "staff" | "settings">(
-	"overview",
-);
+const page = ref<"overview" | "billing" | "shift" | "ERPNext" | "records" | "staff" | "settings">("overview");
 const password = ref(""),
 	confirmation = ref("");
 const reset = ref<Staff>();
@@ -102,429 +100,552 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 onMounted(() => void send("status"));
 </script>
 <template>
-	<div class="workspace">
-		<div class="row">
-			<div>
-				<small>{{ account ? account.name + " · " + account.role : "LOCAL WORKSPACE" }}</small>
-				<h1>
-					{{
-						state?.settings?.company ||
-						(state?.configured ? "Unlock standalone POS" : "Set up your store")
-					}}
-				</h1>
-			</div>
-			<button v-if="account" class="outline" :disabled="busy" @click="send('lock')">
-				Lock workspace
-			</button>
-			<button v-else class="outline" :disabled="busy" @click="emit('erp')">
-				Switch to ERPNext
-			</button>
-		</div>
-		<p v-if="!account">
-			Company data stays on this device. Switching workspaces does not import or upload records.
-		</p>
-		<p v-if="error" role="alert">{{ error }}</p>
-		<p v-if="notice" role="status">{{ notice }}</p>
-		<fieldset :disabled="busy">
-			<details v-if="state && (!state.configured || (admin && page === 'overview'))">
-				<summary>
-					{{ state.configured ? "Create portable backup" : "Restore portable backup" }}
-				</summary>
-				<p>
-					{{
-						state.configured
-							? "Save the file outside this PC before reinstalling Windows. Keep the password separately. It cannot be reset."
-							: "Choose a .posabackup file created before the move. Local .backup files require the original Windows profile."
-					}}
-				</p>
-				<form
-					@submit.prevent="
-						send(state.configured ? 'exportPortable' : 'importPortable', { password })
-					"
-				>
-					<label
-						>Recovery password<input
-							v-model="password"
-							type="password"
-							autocomplete="off"
-							required
-							minlength="12"
-							maxlength="256"
-					/></label>
-					<label v-if="state.configured"
-						>Repeat recovery password<input
-							v-model="confirmation"
-							type="password"
-							autocomplete="off"
-							required
-							maxlength="256"
-					/></label>
-					<button :disabled="state.configured && password !== confirmation">
-						{{ state.configured ? "Choose backup folder" : "Choose backup file" }}
+	<div class="sa sa-shell">
+		<!-- Signed-in workspace: sidebar app shell -->
+		<div v-if="account && state" class="sa-layout">
+			<aside class="sa-sidebar">
+				<div class="sa-brand">
+					<span class="sa-logo"><v-icon icon="mdi-point-of-sale" /></span>
+					<span>
+						POS Awesome
+						<small>Standalone store</small>
+					</span>
+				</div>
+				<nav class="sa-nav" aria-label="Standalone">
+					<button
+						class="sa-nav-btn"
+						:class="{ active: page === 'billing' }"
+						:aria-current="page === 'billing' ? 'page' : undefined"
+						@click="navigate('billing')"
+					>
+						<v-icon icon="mdi-cash-register" />Billing
 					</button>
-				</form>
-			</details>
-			<template v-if="!state">
-				<p v-if="busy">Checking workspace…</p>
-				<button v-else @click="send('lock')">Retry</button>
-			</template>
-			<form
-				v-else-if="state.configured && !account"
-				@submit.prevent="send('unlock', { id: selected, pin })"
-			>
-				<label
-					>Local user<select v-model="selected" required>
-						<option v-for="u in state.users" :key="u.id" :value="u.id">
-							{{ u.name }} · {{ u.role }}
-						</option>
-					</select></label
-				>
-				<label
-					>Local PIN<input
-						v-model="pin"
-						type="password"
-						inputmode="numeric"
-						pattern="[0-9]{6,12}"
-						required
-						maxlength="12"
-						autocomplete="off"
-				/></label>
-				<button>Unlock workspace</button>
-			</form>
-			<template v-else>
-				<nav v-if="account">
-					<button :class="{ outline: page !== 'billing' }" @click="navigate('billing')">
-						Billing</button
-					><template v-if="admin">
+					<template v-if="admin">
 						<button
-							v-for="tab in [
-								'overview',
-								'shift',
-								'records',
-								'ERPNext',
-								'settings',
-								'staff',
-							] as const"
-							:key="tab"
-							:class="{ outline: page !== tab }"
-							@click="navigate(tab)"
+							class="sa-nav-btn"
+							:class="{ active: page === 'overview' }"
+							:aria-current="page === 'overview' ? 'page' : undefined"
+							@click="navigate('overview')"
 						>
-							{{ tab }}
+							<v-icon icon="mdi-view-dashboard-outline" />overview
+						</button>
+						<button
+							class="sa-nav-btn"
+							:class="{ active: page === 'shift' }"
+							:aria-current="page === 'shift' ? 'page' : undefined"
+							@click="navigate('shift')"
+						>
+							<v-icon icon="mdi-clock-outline" />shift
+						</button>
+						<button
+							class="sa-nav-btn"
+							:class="{ active: page === 'records' }"
+							:aria-current="page === 'records' ? 'page' : undefined"
+							@click="navigate('records')"
+						>
+							<v-icon icon="mdi-clipboard-list-outline" />records
+						</button>
+						<button
+							class="sa-nav-btn"
+							:class="{ active: page === 'ERPNext' }"
+							:aria-current="page === 'ERPNext' ? 'page' : undefined"
+							@click="navigate('ERPNext')"
+						>
+							<v-icon icon="mdi-sync" />ERPNext
+						</button>
+						<button
+							class="sa-nav-btn"
+							:class="{ active: page === 'settings' }"
+							:aria-current="page === 'settings' ? 'page' : undefined"
+							@click="navigate('settings')"
+						>
+							<v-icon icon="mdi-cog-outline" />settings
+						</button>
+						<button
+							class="sa-nav-btn"
+							:class="{ active: page === 'staff' }"
+							:aria-current="page === 'staff' ? 'page' : undefined"
+							@click="navigate('staff')"
+						>
+							<v-icon icon="mdi-account-multiple-outline" />staff
 						</button>
 					</template>
 				</nav>
-				<form
-					v-if="!state.configured || (admin && page === 'settings')"
-					@submit.prevent="
-						send(state.configured ? 'settings' : 'setup', {
-							settings: { ...config },
-							name,
-							pin,
-						})
-					"
-				>
-					<h2>Store settings</h2>
-					<div class="grid">
-						<label
-							>Company name<input
-								v-model.trim="config.company"
-								required
-								maxlength="80"
-								placeholder="Your business"
-						/></label>
-						<label
-							>Warehouse<input v-model.trim="config.warehouse" required maxlength="80"
-						/></label>
-						<label
-							>Currency code<input
-								v-model.trim="config.currency"
-								required
-								pattern="[A-Za-z]{3}"
-								maxlength="3"
-						/></label>
-						<label
-							>Decimal places<input
-								v-model.number="config.precision"
-								required
-								type="number"
-								min="0"
-								max="4"
-						/></label>
-						<label
-							>Price list<input v-model.trim="config.priceList" required maxlength="80"
-						/></label>
-						<label
-							>Default customer<input
-								v-model.trim="config.customer"
-								required
-								maxlength="80"
-						/></label>
-						<label
-							>Cash method<input v-model.trim="config.cash" required maxlength="80"
-						/></label>
-						<label
-							>Bank method (optional)<input
-								v-model.trim="config.bank"
-								maxlength="80"
-								placeholder="Online transfer"
-						/></label>
-						<label
-							>Time zone<input v-model.trim="config.timezone" required maxlength="80"
-						/></label>
-						<label class="check"
-							><input v-model="config.allowNegativeStock" type="checkbox" /> Allow negative
-							stock</label
-						>
+				<div class="sa-side-foot">
+					<div class="sa-user">
+						<span class="sa-avatar">{{ account.name.charAt(0) }}</span>
+						<span>
+							<strong>{{ account.name }}</strong>
+							<small>{{ account.role }}</small>
+						</span>
 					</div>
-					<template v-if="!state.configured">
-						<h2>Administrator</h2>
-						<label>Admin name<input v-model.trim="name" required maxlength="80" /></label>
-						<div class="grid">
-							<label
-								>Admin PIN (6–12 digits)<input
-									type="password"
-									v-model="pin"
-									inputmode="numeric"
-									required
-									pattern="[0-9]{6,12}"
-									maxlength="12"
-									autocomplete="new-password"
-							/></label>
-							<label
-								>Confirm PIN<input
-									type="password"
-									v-model="repeat"
-									inputmode="numeric"
-									required
-									maxlength="12"
-									autocomplete="new-password"
-							/></label>
-						</div>
-						<p>Keep your admin PIN safe. There is no online reset.</p>
-					</template>
-					<button>
-						{{ state.configured ? "Save settings" : "Create local company" }}
-					</button>
-				</form>
-				<template v-else-if="admin && page === 'staff'">
-					<div class="row person" v-for="u in state.users" :key="u.id">
-						<div>
-							<strong>{{ u.name }}</strong
-							><small>{{ u.role }} {{ u.enabled ? "" : " · Disabled" }}</small>
-						</div>
-						<div class="row">
-							<button
-								class="outline"
-								@click="
-									navigate('staff');
-									reset = u;
-								"
-							>
-								Change PIN
-							</button>
-							<button
-								v-if="u.role === 'cashier'"
-								class="outline"
-								@click="send('enable', { id: u.id, enabled: !u.enabled })"
-							>
-								{{ u.enabled ? "Disable" : "Enable" }}
-							</button>
-						</div>
+				</div>
+			</aside>
+
+			<main class="sa-main">
+				<header class="sa-topbar">
+					<div>
+						<div class="sa-eyebrow">{{ account.name }} · {{ account.role }}</div>
+						<h1 class="sa-title">{{ state?.settings?.company }}</h1>
 					</div>
-					<form @submit.prevent="send(reset ? 'reset' : 'add', { id: reset?.id, name, pin })">
-						<h2>{{ reset ? "Change PIN for " + reset.name : "New cashier" }}</h2>
-						<label v-if="!reset"
-							>Cashier name<input v-model.trim="name" maxlength="80" required
-						/></label>
-						<div class="grid">
-							<label
-								>New PIN (6–12 digits)<input
-									type="password"
-									v-model="pin"
-									inputmode="numeric"
+					<div class="sa-top-actions">
+						<span class="sa-chip sa-chip--offline">
+							<v-icon icon="mdi-wifi-off" />Offline · saved on this device
+						</span>
+						<button class="sa-btn sa-btn--ghost" :disabled="busy" @click="send('lock')">
+							<v-icon icon="mdi-lock-outline" />Lock workspace
+						</button>
+					</div>
+				</header>
+
+				<p v-if="error" class="sa-alert" role="alert">
+					<v-icon icon="mdi-alert-circle-outline" />{{ error }}
+				</p>
+				<p v-if="notice" class="sa-notice" role="status">
+					<v-icon icon="mdi-check-circle-outline" />{{ notice }}
+				</p>
+
+				<fieldset :disabled="busy">
+					<details v-if="admin && page === 'overview'" class="sa-details">
+						<summary><v-icon icon="mdi-shield-key-outline" />Create portable backup</summary>
+						<div class="sa-details-body">
+							<p class="sa-help">
+								Save the file outside this PC before reinstalling Windows. Keep the password
+								separately. It cannot be reset.
+							</p>
+							<form class="sa-form" @submit.prevent="send('exportPortable', { password })">
+								<div class="sa-grid">
+									<label class="sa-field"
+										>Recovery password<input
+											v-model="password"
+											type="password"
+											autocomplete="off"
+											required
+											minlength="12"
+											maxlength="256"
+									/></label>
+									<label class="sa-field"
+										>Repeat recovery password<input
+											v-model="confirmation"
+											type="password"
+											autocomplete="off"
+											required
+											maxlength="256"
+									/></label>
+								</div>
+								<div class="sa-btn-row">
+									<button class="sa-btn" :disabled="password !== confirmation">
+										<v-icon icon="mdi-folder-outline" />Choose backup folder
+									</button>
+								</div>
+							</form>
+						</div>
+					</details>
+
+					<form
+						v-if="admin && page === 'settings'"
+						class="sa-card sa-form"
+						@submit.prevent="send('settings', { settings: { ...config }, name, pin })"
+						style="margin-top: 20px"
+					>
+						<div class="sa-card-head">
+							<h2 class="sa-section-title">
+								<v-icon icon="mdi-storefront-outline" />Store settings
+							</h2>
+							<span class="sa-chip">Saved on this device</span>
+						</div>
+						<div class="sa-grid">
+							<label class="sa-field"
+								>Company name<input
+									v-model.trim="config.company"
 									required
-									pattern="[0-9]{6,12}"
-									maxlength="12"
-									autocomplete="new-password"
+									maxlength="80"
+									placeholder="Your business"
 							/></label>
-							<label
-								>Confirm PIN<input
-									type="password"
-									v-model="repeat"
-									inputmode="numeric"
+							<label class="sa-field"
+								>Warehouse<input v-model.trim="config.warehouse" required maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Currency code<input
+									v-model.trim="config.currency"
 									required
-									maxlength="12"
-									autocomplete="new-password"
+									pattern="[A-Za-z]{3}"
+									maxlength="3"
+							/></label>
+							<label class="sa-field"
+								>Decimal places<input
+									v-model.number="config.precision"
+									required
+									type="number"
+									min="0"
+									max="4"
+							/></label>
+							<label class="sa-field"
+								>Price list<input v-model.trim="config.priceList" required maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Default customer<input
+									v-model.trim="config.customer"
+									required
+									maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Cash method<input v-model.trim="config.cash" required maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Bank method (optional)<input
+									v-model.trim="config.bank"
+									maxlength="80"
+									placeholder="Online transfer"
+							/></label>
+							<label class="sa-field"
+								>Time zone<input v-model.trim="config.timezone" required maxlength="80"
 							/></label>
 						</div>
-						<div class="row">
-							<button>{{ reset ? "Save PIN" : "Add cashier" }}</button
-							><button
-								v-if="reset"
-								type="button"
-								class="outline"
-								@click="navigate('staff')"
-							>
-								Cancel
+						<label class="sa-check sa-check--plain">
+							<input v-model="config.allowNegativeStock" type="checkbox" />
+							Allow negative stock
+						</label>
+						<div class="sa-btn-row sa-btn-row--end">
+							<button class="sa-btn">
+								<v-icon icon="mdi-content-save-outline" />Save settings
 							</button>
 						</div>
 					</form>
-				</template>
-				<LocalERP
-					v-else-if="admin && page === 'ERPNext' && state.settings"
-					:settings="state.settings"
-					:host="host"
-				/>
-				<LocalDrawer
-					v-else-if="admin && page === 'shift' && state.settings"
-					:settings="state.settings"
-					:host="host"
-				/>
-				<LocalBilling
-					:admin="admin"
-					v-else-if="page === 'billing' && state.settings"
-					:host="host"
-					:settings="state.settings"
-				/>
-				<RegisterBook
-					v-else-if="admin && page === 'records' && state.settings"
-					:host="host"
-					:settings="state.settings"
-				/>
-				<template v-else-if="state.settings">
-					<div class="grid">
-						<div
-							class="tile"
-							v-for="(value, key) in {
-								Warehouse: config.warehouse,
-								Currency: config.currency,
-								'Price list': config.priceList,
-								Payments: [config.cash, config.bank].filter(Boolean).join(' · '),
-							}"
-							:key="key"
+
+					<template v-else-if="admin && page === 'staff'">
+						<section class="sa-card" style="margin-top: 20px">
+							<div class="sa-card-head">
+								<h2 class="sa-section-title">
+									<v-icon icon="mdi-account-multiple-outline" />Staff
+								</h2>
+								<span class="sa-chip">{{ state.users.length }} people</span>
+							</div>
+							<div class="sa-rows">
+								<div class="sa-row-item" v-for="u in state.users" :key="u.id">
+									<div class="sa-user">
+										<span class="sa-avatar">{{ u.name.charAt(0) }}</span>
+										<span>
+											<strong>{{ u.name }}</strong>
+											<small>{{ u.role }}{{ u.enabled ? "" : " · Disabled" }}</small>
+										</span>
+									</div>
+									<div class="sa-btn-row">
+										<button
+											class="sa-btn sa-btn--ghost sa-btn--sm"
+											@click="
+												navigate('staff');
+												reset = u;
+											"
+										>
+											Change PIN
+										</button>
+										<button
+											v-if="u.role === 'cashier'"
+											class="sa-btn sa-btn--ghost sa-btn--sm"
+											@click="send('enable', { id: u.id, enabled: !u.enabled })"
+										>
+											{{ u.enabled ? "Disable" : "Enable" }}
+										</button>
+									</div>
+								</div>
+							</div>
+						</section>
+						<form
+							class="sa-card sa-form"
+							style="margin-top: 20px"
+							@submit.prevent="send(reset ? 'reset' : 'add', { id: reset?.id, name, pin })"
 						>
-							<small>{{ key }}</small
-							><strong>{{ value }}</strong>
-						</div>
+							<h2 class="sa-section-title">
+								<v-icon icon="mdi-account-plus-outline" />{{
+									reset ? "Change PIN for " + reset.name : "New cashier"
+								}}
+							</h2>
+							<label v-if="!reset" class="sa-field"
+								>Cashier name<input v-model.trim="name" maxlength="80" required
+							/></label>
+							<div class="sa-grid">
+								<label class="sa-field"
+									>New PIN (6–12 digits)<input
+										class="sa-pin"
+										type="password"
+										v-model="pin"
+										inputmode="numeric"
+										required
+										pattern="[0-9]{6,12}"
+										maxlength="12"
+										autocomplete="new-password"
+								/></label>
+								<label class="sa-field"
+									>Confirm PIN<input
+										class="sa-pin"
+										type="password"
+										v-model="repeat"
+										inputmode="numeric"
+										required
+										maxlength="12"
+										autocomplete="new-password"
+								/></label>
+							</div>
+							<div class="sa-btn-row">
+								<button class="sa-btn">{{ reset ? "Save PIN" : "Add cashier" }}</button>
+								<button
+									v-if="reset"
+									type="button"
+									class="sa-btn sa-btn--ghost"
+									@click="navigate('staff')"
+								>
+									Cancel
+								</button>
+							</div>
+						</form>
+					</template>
+
+					<div v-else-if="admin && page === 'ERPNext' && state.settings" style="margin-top: 20px">
+						<LocalERP :settings="state.settings" :host="host" />
 					</div>
-					<button v-if="admin" @click="send('backup')">Back up standalone data</button>
-					<small v-if="admin"
-						>Encrypted copy on this PC. Keep this Windows profile for recovery.</small
+					<div v-else-if="admin && page === 'shift' && state.settings" style="margin-top: 20px">
+						<LocalDrawer :settings="state.settings" :host="host" />
+					</div>
+					<div v-else-if="page === 'billing' && state.settings" style="margin-top: 20px">
+						<LocalBilling :admin="admin" :host="host" :settings="state.settings" />
+					</div>
+					<div v-else-if="admin && page === 'records' && state.settings" style="margin-top: 20px">
+						<RegisterBook :host="host" :settings="state.settings" />
+					</div>
+
+					<template v-else-if="state.settings">
+						<div class="sa-stats" style="margin-top: 20px">
+							<div
+								class="sa-stat"
+								v-for="(value, key) in {
+									Warehouse: config.warehouse,
+									Currency: config.currency,
+									'Price list': config.priceList,
+									Payments: [config.cash, config.bank].filter(Boolean).join(' · '),
+								}"
+								:key="key"
+							>
+								<small>{{ key }}</small>
+								<strong>{{ value }}</strong>
+							</div>
+						</div>
+						<section class="sa-card" style="margin-top: 20px">
+							<div class="sa-card-head">
+								<div>
+									<h2 class="sa-section-title">
+										<v-icon icon="mdi-cash-register" />Ready to sell
+									</h2>
+									<p class="sa-help" role="status" style="margin-top: 6px">
+										Open Billing to start a local sale.
+									</p>
+								</div>
+								<button class="sa-btn sa-btn--lg" @click="navigate('billing')">
+									Start billing<v-icon icon="mdi-arrow-right" />
+								</button>
+							</div>
+							<template v-if="admin">
+								<hr class="sa-divider" />
+								<div class="sa-btn-row sa-btn-row--between">
+									<p class="sa-help">
+										Encrypted copy on this PC. Keep this Windows profile for recovery.
+									</p>
+									<button class="sa-btn sa-btn--ghost" @click="send('backup')">
+										<v-icon icon="mdi-backup-restore" />Back up standalone data
+									</button>
+								</div>
+							</template>
+						</section>
+					</template>
+				</fieldset>
+			</main>
+		</div>
+
+		<!-- Signed-out: setup / unlock -->
+		<div v-else class="sa-auth-wrap">
+			<div class="sa-auth" :class="{ 'sa-auth--wide': state && !state.configured }">
+				<header class="sa-auth-head">
+					<span class="sa-logo"><v-icon icon="mdi-point-of-sale" /></span>
+					<div class="sa-eyebrow">Local workspace</div>
+					<h1 class="sa-title">
+						{{ state?.configured ? "Unlock standalone POS" : "Set up your store" }}
+					</h1>
+					<p class="sa-subtitle">
+						Company data stays on this device. Switching workspaces does not import or upload
+						records.
+					</p>
+				</header>
+
+				<p v-if="error" class="sa-alert" role="alert">
+					<v-icon icon="mdi-alert-circle-outline" />{{ error }}
+				</p>
+				<p v-if="notice" class="sa-notice" role="status">
+					<v-icon icon="mdi-check-circle-outline" />{{ notice }}
+				</p>
+
+				<fieldset :disabled="busy">
+					<div v-if="!state" class="sa-card">
+						<p v-if="busy" class="sa-loading" role="status">
+							<span class="sa-spinner" />Checking workspace…
+						</p>
+						<button v-else class="sa-btn sa-btn--block" @click="send('lock')">Retry</button>
+					</div>
+
+					<form
+						v-else-if="state.configured"
+						class="sa-card sa-form"
+						@submit.prevent="send('unlock', { id: selected, pin })"
 					>
-					<p role="status">Open Billing to start a local sale.</p>
-				</template>
-			</template>
-		</fieldset>
+						<label class="sa-field"
+							>Local user<select v-model="selected" required>
+								<option v-for="u in state.users" :key="u.id" :value="u.id">
+									{{ u.name }} · {{ u.role }}
+								</option>
+							</select></label
+						>
+						<label class="sa-field"
+							>Local PIN<input
+								class="sa-pin"
+								v-model="pin"
+								type="password"
+								inputmode="numeric"
+								pattern="[0-9]{6,12}"
+								required
+								maxlength="12"
+								autocomplete="off"
+								placeholder="••••••"
+						/></label>
+						<button class="sa-btn sa-btn--block sa-btn--lg">
+							<v-icon icon="mdi-lock-open-variant" />Unlock workspace
+						</button>
+					</form>
+
+					<form
+						v-else
+						class="sa-card sa-form"
+						@submit.prevent="send('setup', { settings: { ...config }, name, pin })"
+					>
+						<h2 class="sa-section-title">
+							<v-icon icon="mdi-storefront-outline" />Store settings
+						</h2>
+						<div class="sa-grid">
+							<label class="sa-field"
+								>Company name<input
+									v-model.trim="config.company"
+									required
+									maxlength="80"
+									placeholder="Your business"
+							/></label>
+							<label class="sa-field"
+								>Warehouse<input v-model.trim="config.warehouse" required maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Currency code<input
+									v-model.trim="config.currency"
+									required
+									pattern="[A-Za-z]{3}"
+									maxlength="3"
+							/></label>
+							<label class="sa-field"
+								>Decimal places<input
+									v-model.number="config.precision"
+									required
+									type="number"
+									min="0"
+									max="4"
+							/></label>
+							<label class="sa-field"
+								>Price list<input v-model.trim="config.priceList" required maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Default customer<input
+									v-model.trim="config.customer"
+									required
+									maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Cash method<input v-model.trim="config.cash" required maxlength="80"
+							/></label>
+							<label class="sa-field"
+								>Bank method (optional)<input
+									v-model.trim="config.bank"
+									maxlength="80"
+									placeholder="Online transfer"
+							/></label>
+							<label class="sa-field"
+								>Time zone<input v-model.trim="config.timezone" required maxlength="80"
+							/></label>
+						</div>
+						<label class="sa-check sa-check--plain">
+							<input v-model="config.allowNegativeStock" type="checkbox" />
+							Allow negative stock
+						</label>
+						<hr class="sa-divider" />
+						<h2 class="sa-section-title">
+							<v-icon icon="mdi-shield-account-outline" />Administrator
+						</h2>
+						<label class="sa-field"
+							>Admin name<input v-model.trim="name" required maxlength="80"
+						/></label>
+						<div class="sa-grid">
+							<label class="sa-field"
+								>Admin PIN (6–12 digits)<input
+									class="sa-pin"
+									type="password"
+									v-model="pin"
+									inputmode="numeric"
+									required
+									pattern="[0-9]{6,12}"
+									maxlength="12"
+									autocomplete="new-password"
+							/></label>
+							<label class="sa-field"
+								>Confirm PIN<input
+									class="sa-pin"
+									type="password"
+									v-model="repeat"
+									inputmode="numeric"
+									required
+									maxlength="12"
+									autocomplete="new-password"
+							/></label>
+						</div>
+						<p class="sa-help">Keep your admin PIN safe. There is no online reset.</p>
+						<button class="sa-btn sa-btn--block sa-btn--lg">Create local company</button>
+					</form>
+
+					<details v-if="state && !state.configured" class="sa-details" style="margin-top: 18px">
+						<summary><v-icon icon="mdi-backup-restore" />Restore portable backup</summary>
+						<div class="sa-details-body">
+							<p class="sa-help">
+								Choose a .posabackup file created before the move. Local .backup files require
+								the original Windows profile.
+							</p>
+							<form class="sa-form" @submit.prevent="send('importPortable', { password })">
+								<label class="sa-field"
+									>Recovery password<input
+										v-model="password"
+										type="password"
+										autocomplete="off"
+										required
+										minlength="12"
+										maxlength="256"
+								/></label>
+								<div class="sa-btn-row">
+									<button class="sa-btn">
+										<v-icon icon="mdi-folder-outline" />Choose backup file
+									</button>
+								</div>
+							</form>
+						</div>
+					</details>
+				</fieldset>
+
+				<button class="sa-btn sa-btn--ghost sa-btn--block" :disabled="busy" @click="emit('erp')">
+					<v-icon icon="mdi-swap-horizontal" />Switch to ERPNext
+				</button>
+			</div>
+		</div>
 	</div>
 </template>
-<style scoped>
-.workspace {
-	display: grid;
-	gap: 16px;
-	overflow-wrap: anywhere;
-}
-fieldset,
-form {
-	border: 0;
-	min-width: 0;
-	display: grid;
-	gap: 16px;
-}
-nav,
-.row,
-.check {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 10px;
-}
-.row {
-	justify-content: space-between;
-}
-nav {
-	margin-bottom: 16px;
-}
-nav button {
-	text-transform: capitalize;
-}
-.grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-	gap: 14px;
-}
-h1 {
-	font-size: 26px;
-	letter-spacing: -0.6px;
-}
-h2 {
-	font-size: 17px;
-}
-p,
-small {
-	font-size: 14px;
-	opacity: 0.86;
-}
-small {
-	display: block;
-	letter-spacing: 0.04em;
-}
-label {
-	display: grid;
-	gap: 6px;
-	min-width: 0;
-	font-size: 14px;
-}
-input:not([type="checkbox"]),
-select,
-button {
-	padding: 10px 14px;
-	min-height: 44px;
-	border-radius: 10px;
-	border: 1px solid #83949b77;
-	color: inherit;
-	min-width: 0;
-}
-input,
-select {
-	background: rgb(var(--v-theme-surface));
-}
-input[type="checkbox"] {
-	width: 19px;
-	height: 19px;
-	accent-color: #078271;
-}
-button {
-	background: #086858;
-	color: #fff;
-	font-weight: 700;
-	cursor: pointer;
-}
-button.outline {
-	background: transparent;
-	color: inherit;
-}
-button:hover {
-	filter: brightness(1.18);
-}
-button:disabled {
-	opacity: 0.55;
-}
-.tile,
-[role] {
-	padding: 16px;
-	background: #14897614;
-	border-radius: 12px;
-}
-.tile strong {
-	display: block;
-	font-size: 19px;
-	margin-top: 6px;
-}
-.person {
-	padding: 12px 0;
-	border-bottom: 1px solid #83949b44;
-}
-[role="alert"] {
-	background: #cf624726;
-}
-</style>
+<style src="./standalone.css"></style>

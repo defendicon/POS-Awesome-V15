@@ -2,6 +2,10 @@
 
 This first milestone supports one local company per Windows app profile. It covers setup, staff access and settings. Standalone items, inventory, sales and transfer to ERPNext are future work. Use the existing ERPNext workspace for billing.
 
+## Interface
+
+The standalone workspace uses one shared, minimal design system (`frontend/src/platform/standalone.css`) across setup, unlock, billing, records, reports, shift, staff, settings and the ERPNext link panel. Signed-in screens share the deep-navy sidebar of the ERPNext-connected register, billing shows tappable product cards beside a cart panel whose Pay button stays on screen, and colours follow the light/dark theme. Discount, tax and split payment are chip actions that open a small panel (percentage/amount with quick values) and then appear as lines in the totals, instead of permanent form fields under the cart items. The redesign is presentation-only: local storage, billing maths, sync and every button/label name are unchanged.
+
 ## Offline setup
 
 1. Open the Windows pilot. If an ERPNext register is open, use **Lock terminal** to reach the sign-in screen.

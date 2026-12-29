@@ -130,6 +130,25 @@ const currency = (code: string) => code;
 	padding: 0;
 }
 
+/* The standalone workspace is a full app shell with its own sidebar,
+   so it takes the whole window like the ERPNext register does. */
+.pilot:has(.sa-shell) {
+	max-width: none;
+	margin: 0;
+	padding: 0;
+}
+.pilot:has(.sa-shell) > header,
+.pilot:has(.sa-shell) > footer {
+	display: none;
+}
+.pilot:has(.sa-shell) > article {
+	border: 0;
+	border-radius: 0;
+	margin: 0;
+	padding: 0;
+	box-shadow: none;
+}
+
 .pilot {
 	max-width: 860px;
 	margin: clamp(18px, 4vh, 64px) auto;

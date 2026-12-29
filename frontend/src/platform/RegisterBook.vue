@@ -16,10 +16,7 @@ const kind = ref<keyof typeof views>("Items"),
 const report = computed(() => kind.value === "Inventory" || kind.value === "Ledger");
 const lines = ref<Row[]>([]);
 const limit = ref(100);
-const purchaseRows = computed(() => [
-	form.value,
-	...lines.value.map((line) => ({ ...form.value, ...line })),
-]);
+const purchaseRows = computed(() => [form.value, ...lines.value.map((line) => ({ ...form.value, ...line }))]);
 
 const entries = ref<Row[]>([]),
 	revision = ref(-1),
@@ -66,14 +63,10 @@ const choices = computed<Record<string, string[]>>(() => ({
 				(r.code || r.item)!.toLowerCase() === form.value.item?.toLowerCase(),
 		)
 		.map((r) => r.unit!),
-	list: [
-		...new Set([props.settings.priceList, ...entries.value.filter((r) => r.list).map((r) => r.list)]),
-	],
+	list: [...new Set([props.settings.priceList, ...entries.value.filter((r) => r.list).map((r) => r.list)])],
 }));
 function clear() {
-	const date = new Intl.DateTimeFormat("sv-SE", { timeZone: props.settings.timezone }).format(
-		new Date(),
-	);
+	const date = new Intl.DateTimeFormat("sv-SE", { timeZone: props.settings.timezone }).format(new Date());
 	form.value = { method: props.settings.cash, date, list: props.settings.priceList, paid: "0" };
 	lines.value = [];
 	limit.value = 100;
@@ -147,208 +140,241 @@ async function upload(event: Event) {
 onMounted(() => act(() => request()));
 </script>
 <template>
-	<section>
-		<fieldset :disabled="busy">
-			<div class="tools">
-				<select aria-label="Record type" v-model="kind" @change="clear">
-					<option v-for="(_, k) in views" :key="k">{{ k }}</option></select
-				><button @click="act(() => request())">Refresh</button>
+	<section class="sa-form">
+		<fieldset :disabled="busy" class="sa-form">
+			<div class="sa-card">
+				<div class="sa-card-head">
+					<div>
+						<h2 class="sa-section-title"><v-icon icon="mdi-clipboard-list-outline" />Records</h2>
+						<p class="sa-help" style="margin-top: 6px">
+							{{ settings.warehouse }} · {{ settings.currency }} · Local only
+						</p>
+					</div>
+					<div class="sa-toolbar">
+						<label class="sa-field" style="min-width: 190px"
+							>Record type<select aria-label="Record type" v-model="kind" @change="clear">
+								<option v-for="(_, k) in views" :key="k">{{ k }}</option>
+							</select></label
+						>
+						<button class="sa-btn sa-btn--ghost" @click="act(() => request())">
+							<v-icon icon="mdi-refresh" />Refresh
+						</button>
+					</div>
+				</div>
+				<p v-if="kind === 'Purchases'" class="sa-help">
+					Enter payment once for the entire invoice. Total is per line. Received is in base units.
+					For imports repeat the same payment, supplier, reference and date on each line.
+				</p>
+				<p v-if="kind === 'Units'" class="sa-help">
+					Factor is the number of base units in one alternate unit.
+				</p>
+				<p v-if="kind === 'Opening'" class="sa-help">
+					One opening per item. Use a date before or on its first receipt.
+				</p>
+				<p v-if="kind === 'Adjustments'" class="sa-help">
+					Choose In to increase or Out to decrease stock. Enter a positive quantity and a reason.
+				</p>
+				<p v-if="report" class="sa-help">
+					Base units · all posted dates ·
+					{{ kind === "Ledger" ? "Running balance per item, newest first" : "Current quantities" }}
+				</p>
+				<p
+					v-if="busy || message"
+					role="status"
+					:class="message.includes('saved') ? 'sa-notice' : 'sa-help'"
+				>
+					{{ busy ? "Working…" : message }}
+				</p>
 			</div>
-			<p>{{ settings.warehouse }} · {{ settings.currency }} · Local only</p>
-			<p v-if="kind === 'Purchases'">
-				Enter payment once for the entire invoice. Total is per line. Received is in base units.
-				For imports repeat the same payment, supplier, reference and date on each line.
-			</p>
-			<p v-if="kind === 'Units'">Factor is the number of base units in one alternate unit.</p>
-			<p v-if="kind === 'Opening'">
-				One opening per item. Use a date before or on its first receipt.
-			</p>
-			<p v-if="kind === 'Adjustments'">
-				Choose In to increase or Out to decrease stock. Enter a positive quantity and a reason.
-			</p>
-			<p v-if="report">
-				Base units · all posted dates ·
-				{{ kind === "Ledger" ? "Running balance per item, newest first" : "Current quantities" }}
-			</p>
-			<p role="status">{{ busy ? "Working…" : message }}</p>
+
 			<LocalReports
 				v-if="revision >= 0 && kind === 'Reports'"
 				:entries="entries"
 				:precision="settings.precision"
 			/>
+
 			<template v-else-if="revision >= 0">
-				<template v-if="pending.length">
-					<strong>{{ pending.length }} validated · first five rows</strong>
-					<p v-for="(row, i) in pending.slice(0, 5)" :key="i">
-						{{ fields.map((f) => row[f]).join(" · ") }}
-					</p>
-					<button @click="act(() => request(pending))">Confirm import</button>
-					<button @click="clear">Cancel</button>
-				</template>
+				<section v-if="pending.length" class="sa-card">
+					<h3 class="sa-section-title">
+						<v-icon icon="mdi-file-import-outline" />{{ pending.length }} validated · first five
+						rows
+					</h3>
+					<div class="sa-rows">
+						<p class="sa-row-item" v-for="(row, i) in pending.slice(0, 5)" :key="i">
+							{{ fields.map((f) => row[f]).join(" · ") }}
+						</p>
+					</div>
+					<div class="sa-btn-row">
+						<button class="sa-btn" @click="act(() => request(pending))">
+							<v-icon icon="mdi-check" />Confirm import
+						</button>
+						<button class="sa-btn sa-btn--ghost" @click="clear">Cancel</button>
+					</div>
+				</section>
+
 				<template v-else-if="!report">
 					<form
+						class="sa-card sa-form"
 						@submit.prevent="act(() => request(kind === 'Purchases' ? purchaseRows : [form]))"
 					>
-						<label v-for="field in fields" :key="field"
-							>{{ field }}
-							<select
-								v-if="field === 'method' || field === 'direction'"
-								v-model="form[field]"
-							>
-								<option v-for="m in choices[field]" :key="m">{{ m }}</option>
-							</select>
-							<template v-else
-								><input
+						<h3 class="sa-section-title">
+							<v-icon :icon="editing ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline'" />{{
+								editing ? "Edit " + kind : "New " + kind
+							}}
+						</h3>
+						<div class="sa-grid">
+							<label class="sa-field" v-for="field in fields" :key="field"
+								>{{ field }}
+								<select
+									v-if="field === 'method' || field === 'direction'"
 									v-model="form[field]"
-									:type="field === 'date' ? 'date' : 'text'"
-									:list="'choices-' + field"
-									:disabled="
-										editing &&
-										['code', 'item', 'unit', 'list'].includes(field) &&
-										!(field === 'list' && kind === 'Customers')
-									" />
-								<datalist :id="'choices-' + field">
-									<option v-for="x in choices[field]" :key="x" :value="x" /></datalist
-							></template>
-						</label>
+								>
+									<option v-for="m in choices[field]" :key="m">{{ m }}</option>
+								</select>
+								<template v-else
+									><input
+										v-model="form[field]"
+										:type="field === 'date' ? 'date' : 'text'"
+										:list="'choices-' + field"
+										:disabled="
+											editing &&
+											['code', 'item', 'unit', 'list'].includes(field) &&
+											!(field === 'list' && kind === 'Customers')
+										" />
+									<datalist :id="'choices-' + field">
+										<option v-for="x in choices[field]" :key="x" :value="x" /></datalist
+								></template>
+							</label>
+						</div>
 						<template v-if="kind === 'Purchases'">
 							<div v-for="(line, i) in lines" :key="i" class="extra">
 								<strong>Line {{ i + 2 }}</strong>
-								<label v-for="f in ['item', 'unit', 'quantity', 'rate']" :key="f"
+								<label
+									class="sa-field"
+									v-for="f in ['item', 'unit', 'quantity', 'rate']"
+									:key="f"
 									>{{ f }}
 									<input
 										v-model="line[f]"
 										:list="f === 'item' ? 'choices-item' : undefined"
 										required
 								/></label>
-								<button type="button" @click="lines.splice(i, 1)">Remove line</button>
+								<button
+									type="button"
+									class="sa-btn sa-btn--danger sa-btn--sm"
+									@click="lines.splice(i, 1)"
+								>
+									Remove line
+								</button>
 							</div>
-							<button
-								type="button"
-								@click="lines.push({ item: '', unit: '', quantity: '', rate: '' })"
-							>
-								Add purchase line
-							</button>
+							<div>
+								<button
+									type="button"
+									class="sa-btn sa-btn--soft"
+									@click="lines.push({ item: '', unit: '', quantity: '', rate: '' })"
+								>
+									<v-icon icon="mdi-plus" />Add purchase line
+								</button>
+							</div>
 						</template>
-						<button>{{ editing ? "Update record" : "Save record" }}</button
-						><button type="button" @click="clear">Clear</button>
+						<div class="sa-btn-row">
+							<button class="sa-btn">
+								<v-icon icon="mdi-content-save-outline" />{{
+									editing ? "Update record" : "Save record"
+								}}
+							</button>
+							<button type="button" class="sa-btn sa-btn--ghost" @click="clear">Clear</button>
+						</div>
 					</form>
-					<details>
-						<summary>Import Excel or CSV</summary>
-						<p>First sheet · exact headers · text codes · YYYY-MM-DD dates</p>
-						<code>{{ fields.join(",") }}</code
-						><input
-							aria-label="Import file"
-							type="file"
-							accept=".xlsx,.csv"
-							@change="upload"
-						/>
+
+					<details class="sa-details">
+						<summary><v-icon icon="mdi-file-import-outline" />Import Excel or CSV</summary>
+						<div class="sa-details-body">
+							<p class="sa-help">First sheet · exact headers · text codes · YYYY-MM-DD dates</p>
+							<code class="sa-code">{{ fields.join(",") }}</code>
+							<label class="sa-field"
+								>Import file<input
+									aria-label="Import file"
+									type="file"
+									accept=".xlsx,.csv"
+									@change="upload"
+							/></label>
+						</div>
 					</details>
 				</template>
-				<input v-model="query" placeholder="Search records" />
-				<p>{{ history.length }} matches · {{ Math.min(history.length, limit) }} shown</p>
-				<button v-if="history.length > limit" @click="limit += 100">Show more</button>
-				<div class="scroll">
-					<table>
-						<thead>
-							<tr>
-								<th v-if="!transaction">Action</th>
-								<th v-for="h in headers" :key="h">{{ h }}</th>
-							</tr>
-						</thead>
-						<tbody>
-							<tr v-for="(r, i) in history.slice(0, limit)" :key="i">
-								<td v-if="!transaction">
-									<button
-										:disabled="!!pending.length"
-										@click="
-											form = { ...r };
-											editing = true;
-											message = '';
-										"
-									>
-										Edit
-									</button>
-								</td>
-								<td v-for="h in headers" :key="h">{{ r[h] }}</td>
-							</tr>
-						</tbody>
-					</table>
-				</div>
+
+				<section class="sa-card">
+					<div class="sa-toolbar">
+						<div class="sa-search-inline">
+							<v-icon icon="mdi-magnify" />
+							<input v-model="query" placeholder="Search records" type="search" />
+						</div>
+						<span class="sa-chip"
+							>{{ history.length }} matches · {{ Math.min(history.length, limit) }} shown</span
+						>
+						<button
+							v-if="history.length > limit"
+							class="sa-btn sa-btn--ghost"
+							@click="limit += 100"
+						>
+							Show more
+						</button>
+					</div>
+					<div v-if="history.length" class="sa-table-wrap">
+						<table class="sa-table">
+							<thead>
+								<tr>
+									<th v-if="!transaction">Action</th>
+									<th v-for="h in headers" :key="h">{{ h }}</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="(r, i) in history.slice(0, limit)" :key="i">
+									<td v-if="!transaction">
+										<button
+											class="sa-btn sa-btn--soft"
+											:disabled="!!pending.length"
+											@click="
+												form = { ...r };
+												editing = true;
+												message = '';
+											"
+										>
+											Edit
+										</button>
+									</td>
+									<td v-for="h in headers" :key="h">{{ r[h] }}</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+					<div v-else class="sa-empty">
+						<v-icon icon="mdi-clipboard-list-outline" />
+						<p style="margin: 0">Nothing here yet. Add a record above or import a file.</p>
+					</div>
+				</section>
 			</template>
+
+			<div v-else class="sa-card">
+				<p class="sa-loading" role="status"><span class="sa-spinner" />Opening records…</p>
+			</div>
 		</fieldset>
 	</section>
 </template>
 <style scoped>
 .extra {
-	grid-column: 1/-1;
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
-	gap: 8px;
+	grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+	gap: 12px;
 	align-items: end;
-	border-top: 1px solid #8998;
-	padding-top: 12px;
+	border-top: 1px dashed var(--sa-border);
+	padding-top: 16px;
+}
+.extra > strong {
+	align-self: center;
 }
 section,
-fieldset,
-form,
-label {
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
 fieldset {
-	border: none;
-	padding: 0;
-	margin: 0;
-}
-form,
-.tools {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
-	gap: 12px;
-}
-input,
-select,
-button {
-	display: block;
-	width: 100%;
-	padding: 10px;
-	border: 1px solid #809c99;
-	border-radius: 8px;
-	background: #152726;
-	color: #fff;
-	font: inherit;
-}
-button {
-	background: #107563;
-	cursor: pointer;
-}
-button:disabled {
-	opacity: 0.5;
-}
-label,
-th {
-	text-transform: capitalize;
-}
-details {
-	margin: 18px 0;
-}
-summary {
-	cursor: pointer;
-	color: #32b99d;
-}
-.scroll {
-	overflow: auto;
-	max-height: 360px;
-}
-table {
-	width: 100%;
-	white-space: nowrap;
-	text-align: left;
-}
-td,
-th {
-	padding: 8px;
-	border-bottom: 1px solid #8998;
+	min-width: 0;
 }
 </style>

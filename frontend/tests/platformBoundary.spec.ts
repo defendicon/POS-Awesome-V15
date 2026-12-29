@@ -6,6 +6,7 @@ describe("shared offline UI", () => {
 		for (const path of [
 			"platform/LocalPilot.vue",
 			"platform/StandalonePanel.vue",
+			"platform/standalone.css",
 			"offline/terminal/standalone.mjs",
 			"platform/TerminalPanel.vue",
 			"platform/CashSale.vue",

@@ -1,0 +1,120 @@
+import { readFileSync } from "node:fs";
+import { describe, it, expect } from "vitest";
+
+// The standalone (no-ERPNext) screens were redesigned around a shared
+// design system in platform/standalone.css. These checks pin the
+// user-facing contract the installed Windows tests drive by label and
+// button name, so a future restyle cannot silently break those flows.
+const read = (path: string) =>
+	readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
+
+describe("standalone POS UI contract", () => {
+	it("keeps the shell, navigation and auth labels", () => {
+		const panel = read("platform/StandalonePanel.vue");
+		for (const text of [
+			"sa-shell",
+			"sa-sidebar",
+			"Billing",
+			"overview",
+			"shift",
+			"records",
+			"ERPNext",
+			"settings",
+			"staff",
+			"Lock workspace",
+			"Switch to ERPNext",
+			"Unlock workspace",
+			"Local user",
+			"Local PIN",
+			"Create local company",
+			"Company name",
+			"Admin name",
+			"Back up standalone data",
+			"Create portable backup",
+			"Restore portable backup",
+			"Recovery password",
+			"Choose backup folder",
+			"Choose backup file",
+			"Add cashier",
+			"Cashier name",
+		]) {
+			expect(panel, text).toContain(text);
+		}
+	});
+
+	it("keeps billing, records, shift and ERPNext labels", () => {
+		const billing = read("platform/LocalBilling.vue");
+		for (const text of [
+			"Item, name or barcode",
+			"Receipts ·",
+			"Print receipt",
+			"New sale",
+			"Return items",
+			"Review refund",
+			"Confirm refund and restock",
+			"Clear and reload",
+			// Discount/tax/split are chip actions opening a panel, never
+			// permanent fields under the cart items.
+			"Add discount",
+			"Apply discount",
+			"Apply tax",
+			"Split payment",
+			"sa-action-chip",
+			'aria-label="Quantity"',
+		]) {
+			expect(billing, text).toContain(text);
+		}
+
+		const records = read("platform/RegisterBook.vue");
+		for (const text of [
+			"Record type",
+			"Save record",
+			"Add purchase line",
+			"Import Excel or CSV",
+			"Confirm import",
+			"Search records",
+			'class="extra"',
+		]) {
+			expect(records, text).toContain(text);
+		}
+
+		const drawer = read("platform/LocalDrawer.vue");
+		for (const text of [
+			"Opening cash",
+			"Counted cash",
+			"Open shift",
+			"Close shift",
+		]) {
+			expect(drawer, text).toContain(text);
+		}
+
+		const erp = read("platform/LocalERP.vue");
+		for (const text of [
+			"ERPNext site",
+			"POS Profile",
+			"Sign in and check profile",
+			"Sync standalone records",
+			"Reconcile accounting",
+		]) {
+			expect(erp, text).toContain(text);
+		}
+	});
+
+	it("ships the shared design system with responsive and dark-theme tokens", () => {
+		const css = read("platform/standalone.css");
+		for (const token of [
+			"--v-theme-surface",
+			"--v-theme-primary",
+			".sa-sidebar",
+			".sa-product",
+			".sa-cart",
+			".sa-pay",
+			"@media (max-width: 860px)",
+			"prefers-reduced-motion",
+		]) {
+			expect(css, token).toContain(token);
+		}
+		// Chrome 109 (the supported floor) has no color-mix.
+		expect(css).not.toContain("color-mix(");
+	});
+});
