@@ -73,6 +73,8 @@ function attachTerminal(win) {
 			"importPortable",
 			"exportPortable",
 			"backup",
+			"sampleData",
+			"eraseStore",
 		].includes(data.op);
 		if (exclusive) background.pause();
 		try {

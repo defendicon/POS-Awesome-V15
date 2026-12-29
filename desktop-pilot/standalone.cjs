@@ -130,6 +130,32 @@ function localHost(file, safeStorage, picker, beforeCreate = async () => {}) {
 				}
 			});
 		},
+		// Clean slate for testing/reinstalls: remove the workspace, the
+		// whole book (including snapshot rows) and sync metadata, then
+		// VACUUM so erased cipher pages do not linger in the file.
+		async eraseAll(check) {
+			check();
+			database((db) => {
+				db.exec("BEGIN IMMEDIATE");
+				try {
+					db.exec(
+						"CREATE TABLE IF NOT EXISTS local_book(company TEXT PRIMARY KEY, revision INTEGER NOT NULL, cipher BLOB NOT NULL) STRICT",
+					);
+					db.exec("DELETE FROM workspace");
+					db.exec("DELETE FROM local_book");
+					db.exec(
+						"CREATE TABLE IF NOT EXISTS standalone_sync_log(id INTEGER PRIMARY KEY, checked INTEGER NOT NULL, state TEXT NOT NULL, uploaded INTEGER NOT NULL, downloaded INTEGER NOT NULL) STRICT",
+					);
+					db.exec("DELETE FROM standalone_sync_log");
+					db.exec("COMMIT");
+				} catch (e) {
+					db.exec("ROLLBACK");
+					throw e;
+				}
+				db.exec("VACUUM");
+			});
+			check();
+		},
 		async readBook(company) {
 			const rows = database((db) => {
 				db.exec(

@@ -66,6 +66,8 @@ describe("standalone POS UI contract", () => {
 			"Backup & data",
 			"Receipt design",
 			"Add sample data",
+			"Load demo data",
+			"Erase store and start fresh",
 			"Ctrl+K",
 		]) {
 			expect(panel, text).toContain(text);
@@ -195,6 +197,10 @@ describe("standalone POS UI contract", () => {
 			".sa-pay",
 			"@media (max-width: 860px)",
 			"prefers-reduced-motion",
+			// Slip preview fits its container, never scrolls sideways.
+			".sa-slip",
+			"container-type: inline-size",
+			"100cqw",
 		]) {
 			expect(css, token).toContain(token);
 		}

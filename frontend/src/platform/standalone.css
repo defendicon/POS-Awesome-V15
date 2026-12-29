@@ -1134,19 +1134,48 @@
 	align-items: start;
 }
 
+/* Slip wrapper is the sizing container: the monospace font scales
+   with the available width so all 48 (80mm) / 32 (58mm) characters
+   always fit with no horizontal scrollbar, columns intact. */
+.sa-slip {
+	container-type: inline-size;
+	min-width: 0;
+}
+
 .sa-receipt {
+	--sa-receipt-chars: 48;
+	--sa-receipt-size: 13.5px;
 	margin: 0;
 	background: #fff;
 	color: #14201d;
 	border-radius: 6px;
 	padding: 26px 24px;
 	font-family: "Courier New", monospace;
-	font-size: 13.5px;
+	font-size: 13px;
+	/* Courier advance is 0.6em; 0.602 leaves a hair of slack. The
+	   48px is the horizontal padding. Desired size is a cap, the
+	   container fit wins on narrow screens. */
+	font-size: max(
+		7.5px,
+		min(var(--sa-receipt-size), calc((100cqw - 48px) / (var(--sa-receipt-chars) * 0.602)))
+	);
 	line-height: 1.65;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+	white-space: pre;
+	overflow-x: hidden;
 	box-shadow: var(--sa-shadow);
 	border: 1px solid var(--sa-border-soft);
+}
+
+.sa-receipt--58 {
+	--sa-receipt-chars: 32;
+}
+
+.sa-receipt--small {
+	--sa-receipt-size: 11.5px;
+}
+
+.sa-receipt--large {
+	--sa-receipt-size: 15.5px;
 }
 
 .sa-receipt-list {
@@ -1820,7 +1849,8 @@
 .sa-receipt--preview {
 	margin-top: 14px;
 	max-height: 70dvh;
-	overflow: auto;
+	overflow-x: hidden;
+	overflow-y: auto;
 }
 
 .sa-accent-row {
@@ -2146,11 +2176,7 @@
 .sa-products {
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(160px, 10.5vw, 196px)), 1fr));
 }
-.sa-receipt--preview {
-	font-size: 11.5px;
-	letter-spacing: -0.02em;
-	white-space: pre;
-}
+/* Receipt preview font sizing lives with .sa-receipt (container fit). */
 @media (max-height: 780px) and (min-width: 1081px) {
 	.sa-action-chip {
 		padding: 5px 9px;
@@ -2190,4 +2216,19 @@
 		position: static;
 		box-shadow: none;
 	}
+}
+
+.sa-danger-zone {
+	margin-top: 22px;
+	padding: 18px;
+	display: grid;
+	gap: 12px;
+	border: 1px solid var(--sa-danger);
+	border-radius: 14px;
+}
+
+.sa-danger-zone h3 {
+	margin: 0;
+	color: var(--sa-danger);
+	font-size: 15px;
 }

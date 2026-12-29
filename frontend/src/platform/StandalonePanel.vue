@@ -200,108 +200,68 @@ const hasItems = computed(() => (dashboardEntries.value || []).some((r: any) => 
 async function addSampleData() {
 	if (
 		!window.confirm(
-			"Add sample items, customers, prices and opening stock? You can edit or ignore them later.",
+			"Add sample data? This adds a demo general store: 24 items, 8 customers, 5 suppliers, purchases, two weeks of sales (including udhaar), expenses, payments, cheques, quotes and orders. Everything is marked DEMO- and your existing records are kept untouched.",
 		)
 	)
 		return;
 	busy.value = true;
 	error.value = notice.value = "";
 	try {
-		const today = new Intl.DateTimeFormat("sv-SE").format(new Date());
-		const list = config.value.priceList || "Retail";
-		const batches: [string, Record<string, string>[]][] = [
-			[
-				"Items",
-				[
-					{
-						code: "DEMO-ATTA",
-						name: "Atta 10kg",
-						category: "Grocery",
-						unit: "Each",
-						barcode: "DEMO001",
-						reorderLevel: "5",
-						brand: "",
-					},
-					{
-						code: "DEMO-CHAI",
-						name: "Chai Patti 950g",
-						category: "Grocery",
-						unit: "Each",
-						barcode: "DEMO002",
-						reorderLevel: "5",
-						brand: "",
-					},
-					{
-						code: "DEMO-MILK",
-						name: "Fresh Milk 1L",
-						category: "Dairy",
-						unit: "Each",
-						barcode: "DEMO003",
-						reorderLevel: "10",
-						brand: "",
-					},
-					{
-						code: "DEMO-DRINK",
-						name: "Cold Drink 1.5L",
-						category: "Drinks",
-						unit: "Each",
-						barcode: "DEMO004",
-						reorderLevel: "10",
-						brand: "",
-					},
-				],
-			],
-			[
-				"Customers",
-				[
-					{
-						code: "DEMO-C1",
-						name: "Demo Customer",
-						phone: "03001234567",
-						list,
-						address: "",
-						creditLimit: "",
-						openingBalance: "",
-					},
-				],
-			],
-			["Suppliers", [{ code: "DEMO-S1", name: "Demo Supplier", phone: "", openingBalance: "" }]],
-			[
-				"Prices",
-				[
-					{ list, item: "DEMO-ATTA", unit: "Each", rate: "1450" },
-					{ list, item: "DEMO-CHAI", unit: "Each", rate: "1120" },
-					{ list, item: "DEMO-MILK", unit: "Each", rate: "280" },
-					{ list, item: "DEMO-DRINK", unit: "Each", rate: "180" },
-				],
-			],
-			[
-				"Opening",
-				["DEMO-ATTA", "DEMO-CHAI", "DEMO-MILK", "DEMO-DRINK"].map((item, i) => ({
-					reference: "DEMO-OPEN-" + (i + 1),
-					date: today,
-					item,
-					unit: "Each",
-					quantity: "50",
-				})),
-			],
-		];
-		let revision: number | undefined;
-		for (const [kind, rows] of batches) {
-			if (revision === undefined) {
-				const book = await props.host.standalone!({ op: "records" });
-				revision = (book.value as { revision: number }).revision;
-			}
-			const result = await props.host.standalone!({ op: "records", kind, rows, revision });
-			if (result.error || !result.value) throw Error(result.error || "Sample data failed.");
-			revision = (result.value as { revision: number }).revision;
-		}
-		notice.value = "Sample data added. Open Billing to try a sale.";
+		const result = await props.host.standalone!({ op: "sampleData" });
+		if (result.error || !result.value) throw Error(result.error || "Sample data failed.");
+		const value = result.value as { counts?: Record<string, number>; total?: number };
+		const counts = value.counts || {};
+		notice.value =
+			"Sample data added: " +
+			(counts.Items || 0) +
+			" items, " +
+			(counts.Customers || 0) +
+			" customers, " +
+			(counts.Suppliers || 0) +
+			" suppliers, " +
+			(counts.Sale || 0) +
+			" sales, " +
+			(counts.Expenses || 0) +
+			" expenses (" +
+			(value.total || 0) +
+			" records). Open Billing or Overview to explore.";
 		await loadDashboard();
 	} catch (e) {
 		error.value = e instanceof Error ? e.message : "Sample data failed.";
 	} finally {
 		busy.value = false;
+	}
+}
+
+const eraseName = ref("");
+const erasePin = ref("");
+async function eraseStore() {
+	if (
+		!window.confirm(
+			"Erase this store and start fresh? ALL local data (items, customers, sales, khata, settings, staff PINs) will be permanently deleted from this PC. Download a portable backup first if you may need it again.",
+		)
+	)
+		return;
+	busy.value = true;
+	error.value = notice.value = "";
+	try {
+		const result = await props.host.standalone!({
+			op: "eraseStore",
+			companyName: eraseName.value,
+			pin: erasePin.value,
+		});
+		if (result.error || !result.value) throw Error(result.error || "Erase failed.");
+		eraseName.value = erasePin.value = "";
+		dashboardEntries.value = [];
+		state.value = undefined;
+		busy.value = false;
+		await send("status");
+		notice.value = "Store erased. Set up a fresh store to continue.";
+	} catch (e) {
+		error.value = e instanceof Error ? e.message : "Erase failed.";
+	} finally {
+		busy.value = false;
+		erasePin.value = "";
 	}
 }
 
@@ -870,6 +830,53 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 									>
 										<v-icon icon="mdi-backup-restore" />Back up standalone data
 									</button>
+									<button type="button" class="sa-btn sa-btn--ghost" @click="addSampleData">
+										<v-icon icon="mdi-database-plus-outline" />Load demo data
+									</button>
+								</div>
+								<p class="sa-help">
+									Load demo data adds a sample general store (items, customers, suppliers,
+									purchases, sales history, expenses, khata, cheques) marked DEMO- for
+									testing. Your own records are not changed.
+								</p>
+								<div class="sa-danger-zone">
+									<h3>Erase store and start fresh</h3>
+									<p class="sa-help">
+										Uninstalling the app does not delete store data, so a reinstall shows
+										the old profile. Erase here for a clean slate: every local record,
+										setting and staff PIN is permanently deleted. First create a portable
+										backup on the overview page if you may need this data again.
+									</p>
+									<label class="sa-field">
+										Type company name to confirm
+										<input
+											v-model="eraseName"
+											:placeholder="state?.settings?.company || 'Company name'"
+											autocomplete="off"
+										/>
+									</label>
+									<label class="sa-field">
+										Admin PIN
+										<input
+											v-model="erasePin"
+											type="password"
+											inputmode="numeric"
+											autocomplete="off"
+										/>
+									</label>
+									<button
+										type="button"
+										class="sa-btn sa-btn--danger"
+										:disabled="
+											busy ||
+											eraseName.trim() !== (state?.settings?.company || '') ||
+											erasePin.length < 6
+										"
+										@click="eraseStore"
+									>
+										<v-icon icon="mdi-delete-forever-outline" />Erase store and start
+										fresh
+									</button>
 								</div>
 							</section>
 
@@ -884,7 +891,17 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 								<h2 class="sa-section-title">
 									<v-icon icon="mdi-eye-outline" />Receipt preview
 								</h2>
-								<pre class="sa-receipt sa-receipt--preview">{{ receiptPreview }}</pre>
+								<div class="sa-slip">
+									<pre
+										class="sa-receipt sa-receipt--preview"
+										:class="{
+											'sa-receipt--58': config.paperWidth === '58',
+											'sa-receipt--small': config.receiptFontSize === 'small',
+											'sa-receipt--large': config.receiptFontSize === 'large',
+										}"
+										>{{ receiptPreview }}</pre
+									>
+								</div>
 								<p class="sa-help">
 									Updates live as you edit. Save settings to apply everywhere.
 								</p>

@@ -11,6 +11,7 @@ describe("shared offline UI", () => {
 			"platform/modules.ts",
 			"offline/terminal/code39.mjs",
 			"offline/terminal/standalone.mjs",
+			"offline/terminal/sampleData.mjs",
 			"platform/TerminalPanel.vue",
 			"platform/CashSale.vue",
 			"platform/PosCatalog.vue",

@@ -457,18 +457,19 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 		<!-- Receipt / refund -->
 		<template v-if="receipt">
 			<div class="sa-receipt-wrap">
-				<pre
-					class="sa-receipt"
-					:style="{
-						fontSize:
-							(receipt.profile?.receiptFontSize || settings.receiptFontSize) === 'small'
-								? '11px'
-								: (receipt.profile?.receiptFontSize || settings.receiptFontSize) === 'large'
-									? '15px'
-									: '13px',
-					}"
-					>{{ receiptText(receipt) }}</pre
-				>
+				<div class="sa-slip">
+					<pre
+						class="sa-receipt"
+						:class="{
+							'sa-receipt--58': (receipt.profile?.paperWidth || settings.paperWidth) === '58',
+							'sa-receipt--small':
+								(receipt.profile?.receiptFontSize || settings.receiptFontSize) === 'small',
+							'sa-receipt--large':
+								(receipt.profile?.receiptFontSize || settings.receiptFontSize) === 'large',
+						}"
+						>{{ receiptText(receipt) }}</pre
+					>
+				</div>
 				<section class="sa-card">
 					<div class="sa-card-head">
 						<h2 class="sa-section-title"><v-icon icon="mdi-receipt-text-outline" />Receipt</h2>
@@ -517,7 +518,22 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcuts));
 								<button class="sa-btn" @click="processRefund()">Review refund</button>
 							</template>
 							<template v-else>
-								<pre class="sa-receipt">{{ receiptText(preview) }}</pre>
+								<div class="sa-slip">
+									<pre
+										class="sa-receipt"
+										:class="{
+											'sa-receipt--58':
+												(preview.profile?.paperWidth || settings.paperWidth) === '58',
+											'sa-receipt--small':
+												(preview.profile?.receiptFontSize ||
+													settings.receiptFontSize) === 'small',
+											'sa-receipt--large':
+												(preview.profile?.receiptFontSize ||
+													settings.receiptFontSize) === 'large',
+										}"
+										>{{ receiptText(preview) }}</pre
+									>
+								</div>
 								<div class="sa-btn-row">
 									<button class="sa-btn" @click="processRefund(true)">
 										Confirm refund and restock

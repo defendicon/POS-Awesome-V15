@@ -886,3 +886,36 @@ test("500 line checkout and two refunds reconcile fractional stock, tax and spli
  assert.equal(report.totals["Net discount"],0);
  assert.ok(report.methods.every(m=>m.amount===0));
 });
+
+test("erase store wipes workspace and book so setup starts fresh", async t => {
+	const file = fresh(t);
+	const host = localHost(file, {
+		isAsyncEncryptionAvailable: async () => true,
+		encryptStringAsync: async value => Buffer.from(value),
+		decryptStringAsync: async buffer => ({result: buffer.toString()}),
+	});
+	const {run} = standalone(host);
+	await run(setup);
+	const seeded = await run({op: "sampleData"});
+	assert.equal(seeded.counts.Items, 24);
+	await assert.rejects(
+		run({op: "eraseStore", companyName: config.company, pin: "000000"}),
+		/Incorrect admin PIN/,
+	);
+	const erased = await run({
+		op: "eraseStore",
+		companyName: config.company,
+		pin: setup.pin,
+	});
+	assert.equal(erased.erased, true);
+	assert.equal((await run({op: "status"})).configured, false);
+	const db = new DatabaseSync(file, {readOnly: true});
+	try {
+		assert.equal(db.prepare("SELECT COUNT(*) n FROM workspace").get().n, 0);
+		assert.equal(db.prepare("SELECT COUNT(*) n FROM local_book").get().n, 0);
+	} finally {
+		db.close();
+	}
+	const again = await run(setup);
+	assert.equal(again.account.role, "admin");
+});

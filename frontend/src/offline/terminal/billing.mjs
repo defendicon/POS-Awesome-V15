@@ -724,13 +724,30 @@ export function receiptText(r, cfg) {
 	const barcode = profile.showInvoiceBarcode
 		? (() => {
 				const encoded = encodeCode39(r.reference);
-				const scale = Math.max(1, Math.floor(width / encoded.width));
 				let line = "";
-				let cursor = 0;
-				for (const bar of encoded.bars) {
-					line += " ".repeat((bar.x - cursor) * scale);
-					line += "█".repeat(bar.width * scale);
-					cursor = bar.x + bar.width;
+				if (encoded.width <= width) {
+					const scale = Math.max(
+						1,
+						Math.floor(width / encoded.width),
+					);
+					let cursor = 0;
+					for (const bar of encoded.bars) {
+						line += " ".repeat((bar.x - cursor) * scale);
+						line += "█".repeat(bar.width * scale);
+						cursor = bar.x + bar.width;
+					}
+				} else {
+					// Down-sample the modules into the slip width so the
+					// barcode line never overflows the paper/preview.
+					for (let col = 0; col < width; col++) {
+						const at = ((col + 0.5) / width) * encoded.width;
+						line += encoded.bars.some(
+							(bar) => at >= bar.x && at < bar.x + bar.width,
+						)
+							? "█"
+							: " ";
+					}
+					line = line.trimEnd();
 				}
 				return [line, line, center(r.reference)];
 			})()

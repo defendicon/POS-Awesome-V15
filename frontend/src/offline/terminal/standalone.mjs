@@ -1,6 +1,7 @@
 import { erpLink } from "./erpLink.mjs";
 import { summary, bill, drawer, postDrawer } from "./billing.mjs";
 import { inventory, columns, applyRows } from "./records.mjs";
+import { seedSampleData } from "./sampleData.mjs";
 // Host-independent local identity and settings. The host owns storage and PIN derivation.
 function requireLocal(condition, message) {
 	if (!condition) throw Error("Standalone: " + message);
@@ -200,6 +201,7 @@ export function standalone({
 	importPortable,
 	confirmRestore,
 	restoreEmpty,
+	eraseAll,
 	createPin,
 	verifyPin,
 	generate,
@@ -574,6 +576,33 @@ export function standalone({
 					background.wake();
 				}
 				return synced;
+			}
+			if (op === "eraseStore") {
+				requireLocal(eraseAll, "Erase unavailable on this host.");
+				requireLocal(
+					String(data.companyName || "").trim() ===
+						state.settings.company,
+					"Type the company name exactly to erase this store.",
+				);
+				await verifyAdmin(data.pin);
+				if (background?.enabled()) await background.disable();
+				check();
+				await eraseAll(check);
+				lock();
+				return { erased: true, configured: false, users: [] };
+			}
+			if (op === "sampleData") {
+				const book = await readBook(state.id);
+				check();
+				const { counts, total, ...next } = seedSampleData(
+					book,
+					state,
+					admin,
+					now(),
+				);
+				await writeBook(next, check, book);
+				check();
+				return { counts, total };
 			}
 			if (op === "backup") {
 				requireLocal(backup, "Backup unavailable on this host.");

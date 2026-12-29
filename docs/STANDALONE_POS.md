@@ -116,9 +116,24 @@ khata and manual journals stay local until server posting is added.
   through Discount Allowed so the journal always balances.
 - **Billing extras**: category filter chips above the product grid,
   **Ctrl+K** search over items/customers/receipts/pages (arrow keys +
-  Enter), **Add sample data** on an empty overview, and a **WhatsApp
-  reminder** button on customer party balances (Roman Urdu template;
-  local numbers starting with 0 are treated as Pakistani +92).
+  Enter), and a **WhatsApp reminder** button on customer party balances
+  (Roman Urdu template; local numbers starting with 0 are treated as
+  Pakistani +92).
+- **Sample data** (**Add sample data** on an empty overview, or
+  **Load demo data** in Settings → Backup & data): one click seeds a
+  realistic demo general store through the normal records/billing
+  paths — 24 items with prices/barcodes, 8 customers, 5 suppliers,
+  opening stock, purchases (paid/partial/unpaid, one with input tax),
+  about two weeks of dated sales including udhaar, returns, expenses,
+  khata payments, cheques, quotes, orders and promotions, all marked
+  `DEMO-`. Existing records are never edited or deleted, and loading
+  twice is refused while DEMO- records are present.
+- **Erase store and start fresh** (Settings → Backup & data, admin
+  only): uninstalling or deleting the app folder does not remove the
+  store data in the Windows profile, so a reinstall shows the old
+  profile. Erase requires typing the company name plus the admin PIN,
+  then deletes the workspace, book and sync metadata and returns to
+  setup. Create a portable backup first if the data may be needed.
 - **Staff permissions**: a cashier discount above the limit now asks for
   the **admin PIN** in the discount panel instead of a hard block; the PIN
   is verified server-side with the same lockout as unlock and re-verified
