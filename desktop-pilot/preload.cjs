@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("posPilot", {
 		request: (action, data) =>
 			ipcRenderer.invoke("terminal:request", action, data),
 		syncStatus: () => ipcRenderer.invoke("terminal:syncStatus"),
+		appInfo: () => ipcRenderer.invoke("terminal:appInfo"),
+		openDataFolder: () => ipcRenderer.invoke("terminal:openDataFolder"),
 		onSyncChanged: (handler) => {
 			const listener = () => handler();
 			ipcRenderer.on("terminal:syncChanged", listener);

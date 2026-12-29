@@ -68,6 +68,8 @@ describe("standalone POS UI contract", () => {
 			"Add sample data",
 			"Load demo data",
 			"Erase store and start fresh",
+			"Open data folder",
+			"Data folder",
 			"Ctrl+K",
 		]) {
 			expect(panel, text).toContain(text);

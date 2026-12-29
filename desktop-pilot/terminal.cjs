@@ -1,4 +1,4 @@
-const { ipcMain, safeStorage, app } = require("electron");
+const { ipcMain, safeStorage, app, shell } = require("electron");
 const { join } = require("node:path");
 const { vault } = require("./vault.cjs");
 const { login, forget } = require("./auth.cjs");
@@ -112,6 +112,18 @@ function attachTerminal(win) {
 		monitor.delivery(state),
 	);
 	monitor = syncMonitor(notify, Date.now, store.history);
+	// App identity for Settings: version plus the real userData folder
+	// (%APPDATA%\pos-offline-pilot on Windows). The renderer never
+	// supplies a path; the main process opens its own folder.
+	ipcMain.handle("terminal:appInfo", (event, ...args) => {
+		if (!authorize(wc, event, args)) throw Error("Unauthorized app info");
+		return { version: app.getVersion(), dataFolder: app.getPath("userData") };
+	});
+	ipcMain.handle("terminal:openDataFolder", async (event, ...args) => {
+		if (!authorize(wc, event, args)) throw Error("Unauthorized data folder");
+		const problem = await shell.openPath(app.getPath("userData"));
+		if (problem) throw Error("Could not open the data folder.");
+	});
 	ipcMain.handle("terminal:syncStatus", (event, ...args) => {
 		if (!authorize(wc, event, args)) throw Error("Unauthorized sync status");
 		return monitor.snapshot(store);

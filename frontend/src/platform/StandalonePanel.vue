@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import LocalDashboard from "./LocalDashboard.vue";
 import { moduleForPage, optionalModules, visibleModules } from "./modules";
-import type { TerminalHost } from "./terminalHost";
+import { plainPayload, type AppInfo, type TerminalHost } from "./terminalHost";
 import { receiptText } from "../offline/terminal/billing.mjs";
 
 const props = defineProps<{ host: TerminalHost }>();
@@ -141,12 +141,29 @@ async function loadDashboard() {
 		dashboardEntries.value = [];
 	}
 }
+const appInfo = ref<AppInfo>();
+async function loadAppInfo() {
+	try {
+		appInfo.value = await props.host.appInfo?.();
+	} catch {
+		appInfo.value = undefined;
+	}
+}
+async function openDataFolder() {
+	error.value = notice.value = "";
+	try {
+		await props.host.openDataFolder?.();
+	} catch {
+		error.value = "Could not open the data folder.";
+	}
+}
 function navigate(next: string) {
 	const target = moduleForPage(next);
 	const disabled = state.value?.settings?.disabledModules || [];
 	if (target?.optional && disabled.includes(target.id)) next = "overview";
 	page.value = next;
 	if (next === "overview" && account.value?.role === "admin") void loadDashboard();
+	if (next === "settings") void loadAppInfo();
 	if (state.value?.settings) config.value = { ...blankConfig(), ...state.value.settings };
 	password.value = confirmation.value = "";
 	reset.value = undefined;
@@ -162,7 +179,9 @@ async function send(op: string, fields: Record<string, unknown> = {}): Promise<v
 	busy.value = true;
 	try {
 		if (op === "lock") state.value = undefined;
-		const result = await props.host.standalone!({ op, ...fields });
+		// Plain-clone: nested reactive values (e.g. settings.disabledModules)
+		// must not reach the host bridge as Vue proxies.
+		const result = await props.host.standalone!(plainPayload({ op, ...fields }));
 		if (result.error || !result.value) throw Error(result.error || "No local response.");
 		if ((result.value as { cancelled?: boolean }).cancelled) {
 			notice.value = "Cancelled.";
@@ -822,6 +841,32 @@ onBeforeUnmount(() => window.removeEventListener("keydown", paletteKey));
 									Encrypted copy on this PC. Keep this Windows profile for recovery.
 									Portable backup for moving PCs is on the overview page.
 								</p>
+								<div class="sa-app-info">
+									<p class="sa-app-info-title">
+										POS Offline Pilot · Standalone · Version
+										{{ appInfo?.version || "—" }}
+									</p>
+									<p class="sa-help">
+										Data folder — your store data lives here, separate from the app
+										folder, so it survives uninstalling or deleting the app. A new build
+										with the same folder shows the old profile. Before replacing builds,
+										exit the old app from the Windows tray (Exit POS) or the old window
+										may come forward instead.
+									</p>
+									<code class="sa-data-path">{{
+										appInfo?.dataFolder || "Loading data folder…"
+									}}</code>
+									<div class="sa-btn-row">
+										<button
+											type="button"
+											class="sa-btn sa-btn--ghost"
+											:disabled="!appInfo"
+											@click="openDataFolder"
+										>
+											<v-icon icon="mdi-folder-open-outline" />Open data folder
+										</button>
+									</div>
+								</div>
 								<div class="sa-btn-row">
 									<button
 										type="button"

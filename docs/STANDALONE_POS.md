@@ -134,6 +134,17 @@ khata and manual journals stay local until server posting is added.
   profile. Erase requires typing the company name plus the admin PIN,
   then deletes the workspace, book and sync metadata and returns to
   setup. Create a portable backup first if the data may be needed.
+- **Data folder and version** (Settings → Backup & data): the tab
+  shows the running app version and the actual data folder, with an
+  **Open data folder** button. On Windows the data lives in
+  `%APPDATA%\pos-offline-pilot` (the package name, not the
+  `POS Offline Pilot` display name) — deleting a
+  `%APPDATA%\POS Offline Pilot` folder therefore changes nothing, and
+  uninstalling or deleting the app folder leaves the data untouched,
+  so a new build opens the old profile. The app is single-instance
+  and can sit in the Windows tray: before replacing builds, exit the
+  old app from the tray (**Exit POS**), otherwise launching the new
+  build may only bring the old running window forward.
 - **Staff permissions**: a cashier discount above the limit now asks for
   the **admin PIN** in the discount panel instead of a hard block; the PIN
   is verified server-side with the same lockout as unlock and re-verified

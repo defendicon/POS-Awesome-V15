@@ -43,9 +43,27 @@ export interface SyncSnapshot {
 	syncing: boolean;
 	errors: { source: string; message: string; at: number }[];
 }
+/**
+ * Deep-convert a payload to a plain JSON-safe object before it crosses
+ * the host IPC boundary. Vue reactive proxies nested inside a
+ * shallow spread (e.g. settings.disabledModules in the setup form)
+ * make structured clone throw "An object could not be cloned."
+ * Undefined fields are dropped, which settings validation treats as
+ * "use the default", so that is safe for every standalone op.
+ */
+export function plainPayload<T>(data: T): T {
+	if (data === undefined) return data;
+	return JSON.parse(JSON.stringify(data)) as T;
+}
+export interface AppInfo {
+	version: string;
+	dataFolder: string;
+}
 export interface TerminalHost {
 	standalone?(data: unknown): Promise<{ value?: unknown; error?: string }>;
 	syncStatus?(): Promise<SyncSnapshot>;
+	appInfo?(): Promise<AppInfo>;
+	openDataFolder?(): Promise<void>;
 	onSyncChanged?(handler: () => void): () => void;
 	receiptPrinters?(): Promise<string[]>;
 	printOn?(printer: string, text: string): Promise<void>;
