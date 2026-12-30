@@ -72,6 +72,10 @@ def get_customer_names(pos_profile, limit=None, offset=None, start_after=None, m
         customer_groups = get_customer_groups(pos_profile)
         if customer_groups:
             filters["customer_group"] = ["in", customer_groups]
+        # Sungas posa-0058: the till keeps only its own plant's customers; others are found by search.
+        territories = _till_territories(pos_profile.get("name"))
+        if territories:
+            filters["territory"] = ["in", territories]
 
         if modified_after:
             try:
@@ -139,6 +143,9 @@ def get_customers_count(pos_profile):
     customer_groups = get_customer_groups(pos_profile)
     if customer_groups:
         filters["customer_group"] = ["in", customer_groups]
+    territories = _till_territories(pos_profile.get("name"))
+    if territories:
+        filters["territory"] = ["in", territories]
     return frappe.db.count("Customer", filters)
 
 
