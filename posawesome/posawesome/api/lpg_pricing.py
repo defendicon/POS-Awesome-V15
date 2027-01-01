@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 
 import frappe
+from frappe import _
 from frappe.utils import flt, get_datetime, getdate, today
 
 
@@ -278,6 +279,17 @@ def _lmd_paid_rate(doc, row, customer_group: str, cf: float) -> float | None:
     return paid
 
 
+def _order_price(doc, row):
+    """posa-0060: an approved one-order price (LPG Price Change Request naming this Sales Order) for this item.
+    Applies to that Sales Order and to the Delivery Note / Sales Invoice made from it, nowhere else."""
+    so = doc.name if doc.doctype == "Sales Order" else (row.get("against_sales_order") or row.get("sales_order"))
+    if not so:
+        return None
+    return frappe.db.get_value("LPG Price Change Request", {"sales_order": so, "item_code": row.item_code,
+                                                            "workflow_state": "Approved", "docstatus": 1},
+                               ["name", "proposed_rate", "max_qty"], as_dict=True)
+
+
 def apply_tiered_pricing(doc, method=None):
     """
     Document-level entry. Iterates rows of doc.items and overrides `rate`
@@ -337,7 +349,11 @@ def apply_tiered_pricing(doc, method=None):
             # Sungas posa-0030: tiers are per stock unit (kg). A "50kg Cyl" line is priced
             # 50 x the kg rate and its quantity band is judged in kg (qty x size).
             cf = flt(getattr(row, "conversion_factor", 0) or 0) or 1
-            tier = find_applicable_tier(
+            special = _order_price(doc, row)
+            if special and special.max_qty and flt(getattr(row, "qty", 0) or 0) * cf > flt(special.max_qty) + 0.001:
+                frappe.throw(_("{0}: the special price {1} was approved for {2} kg only. Raise a new price request "
+                               "for a larger quantity.").format(row.item_code, special.name, flt(special.max_qty)))
+            tier = {"name": special.name, "rate": special.proposed_rate} if special else find_applicable_tier(
                 item_code=row.item_code,
                 customer_group=customer_group,
                 territory=outlet_territory,
