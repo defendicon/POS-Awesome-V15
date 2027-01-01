@@ -380,6 +380,10 @@ def apply_tiered_pricing(doc, method=None):
             if flt(getattr(row, "rate", 0)) != tier_rate:
                 row.price_list_rate = tier_rate
                 row.rate = tier_rate
+                if not getattr(doc, "is_pos", 0) and hasattr(row, "posa_amount_due"):
+                    # posa-0060b: a re-price keeps the ordered kg (the kg calculator would otherwise read the
+                    # old amount as a cashier edit and change the quantity)
+                    row.posa_amount_due = flt(flt(row.qty) * tier_rate, 2)
                 any_rate_changed = True
                 if hasattr(row, "posa_offers"):
                     existing = row.posa_offers or ""
