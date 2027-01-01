@@ -51,7 +51,11 @@ def _get_pos_profile_territory(pos_profile: str | None) -> str | None:
     """
     if not pos_profile:
         return None
-    warehouse = frappe.db.get_value("POS Profile", pos_profile, "warehouse")
+    return _warehouse_territory(frappe.db.get_value("POS Profile", pos_profile, "warehouse"))
+
+
+def _warehouse_territory(warehouse: str | None) -> str | None:
+    """Territory named after the warehouse (e.g. `Pedro - SCL` -> `Pedro`)."""
     if not warehouse:
         return None
     wh_name = frappe.db.get_value("Warehouse", warehouse, "warehouse_name") or ""
@@ -308,7 +312,8 @@ def apply_tiered_pricing(doc, method=None):
     meta = _get_customer_meta(getattr(doc, "customer", None))
     customer_group = meta.get("customer_group")
 
-    outlet_territory = _get_pos_profile_territory(getattr(doc, "pos_profile", None))
+    outlet_territory = _get_pos_profile_territory(getattr(doc, "pos_profile", None)) or _warehouse_territory(
+        getattr(doc, "set_warehouse", None) or next((r.warehouse for r in doc.items if r.get("warehouse")), None))
     posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
 
     any_rate_changed = False
