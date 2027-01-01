@@ -22,6 +22,8 @@ from posawesome.posawesome.doctype.pos_coupon.pos_coupon import update_coupon_co
 def validate(doc, method):
     validate_shift(doc)
     set_patient(doc)
+    if doc.doctype == "Sales Invoice" and (doc.get("is_consolidated") or doc.flags.get("is_consolidated")):
+        return  # posa-0062: till-close invoice keeps the receipts' figures; never re-price or re-calculate kg
     auto_set_delivery_charges(doc)
     calc_delivery_charges(doc)
     apply_tax_inclusive(doc)
