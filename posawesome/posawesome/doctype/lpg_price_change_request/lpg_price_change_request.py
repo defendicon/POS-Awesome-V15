@@ -7,8 +7,21 @@ from frappe.model.document import Document
 from frappe.utils import flt, now
 
 
+def plant_manager_of(territory):
+    """posa-0060: the Plant Manager of the plant the territory is named after (None for a region or a plant with none)."""
+    wh = frappe.db.get_value("Warehouse", {"warehouse_name": territory, "is_group": 0}, "name")
+    return wh and frappe.db.get_value("Warehouse", wh, "outlet_plant_manager")
+
+
 class LPGPriceChangeRequest(Document):
+    def before_insert(self):
+        self._one_order()
+        if not plant_manager_of(self.territory) and self.workflow_state in (None, "", "Pending Plant Manager"):
+            self.workflow_state = "Pending Head of Sales"
+            self.notes = ((self.notes or "") + "\nNo Plant Manager for this territory: Head of Sales approves first.").strip()
+
     def validate(self):
+        self._one_order()
         self._stamp_requester()
         self._stamp_current_rate()
         self._validate_qty_window()
@@ -18,8 +31,36 @@ class LPGPriceChangeRequest(Document):
 
     def on_submit(self):
         # Submit only allowed when fully approved (state machine enforces this).
-        if self.workflow_state == "Approved":
+        # posa-0060: a one-order price never becomes a tier; the pricing guard reads it for that order only.
+        if self.workflow_state == "Approved" and not self.sales_order:
             self._upsert_tier()
+
+    def _one_order(self):
+        """posa-0060: a special price for one draft Sales Order - customer, group and territory come from the order."""
+        if not self.sales_order:
+            self.customer = None
+            return
+        from posawesome.posawesome.api.lpg_pricing import _warehouse_territory
+
+        so = frappe.get_doc("Sales Order", self.sales_order)
+        before = self.get_doc_before_save()
+        if so.docstatus != 0 and self.workflow_state != "Rejected" and not (before and before.workflow_state == "Approved"):
+            frappe.throw(_("Sales Order {0} is no longer a draft. A special price can only be approved for a draft order.")
+                         .format(so.name))
+        rows = [r for r in so.items if r.item_code == self.item_code]
+        if not rows:
+            frappe.throw(_("{0} is not on Sales Order {1}.").format(self.item_code, so.name))
+        self.customer = so.customer
+        self.customer_group = frappe.db.get_value("Customer", so.customer, "customer_group")
+        self.territory = _warehouse_territory(so.set_warehouse or rows[0].warehouse) or self.territory
+        self.valid_from, self.valid_to = so.transaction_date, None
+        self.min_qty = 0
+        self.max_qty = sum(flt(r.stock_qty) for r in rows)  # kg on the order when the price was asked
+        other = frappe.db.get_value("LPG Price Change Request", {
+            "sales_order": so.name, "item_code": self.item_code, "name": ["!=", self.name or ""],
+            "workflow_state": ["not in", ["Rejected", "Cancelled"]], "docstatus": ["<", 2]}, "name")
+        if other:
+            frappe.throw(_("Price request {0} already covers {1} on this order.").format(other, self.item_code))
 
     # ------------------------------------------------------------------
     def _stamp_requester(self):
@@ -56,7 +97,13 @@ class LPGPriceChangeRequest(Document):
             return
 
         user = frappe.session.user
-        if new_state == "Pending Head of Sales":
+        if new_state not in ("Rejected", "Pending Plant Manager") and old_state and user == self.requester:
+            frappe.throw(_("You raised this price request, so another person must approve it."))
+        if old_state == "Pending Plant Manager" and new_state in ("Pending Head of Sales", "Rejected"):
+            pm = plant_manager_of(self.territory)
+            if pm and user != pm:
+                frappe.throw(_("Only the Plant Manager of {0} ({1}) can act on this price request.").format(self.territory, pm))
+        if new_state == "Pending Head of Sales" and old_state == "Pending Plant Manager":
             self.plant_manager = user
             self.plant_manager_approved_on = now()
         elif new_state == "Pending Head of Finance":
