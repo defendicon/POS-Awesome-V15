@@ -111,7 +111,7 @@ def get_item_prices(
 
 
 def open_till_qty(warehouses: Sequence[str], item_codes: Sequence[str]) -> Dict[str, float]:
-    """Sungas posa-0048: {item: stock qty sold at the till (not returns) and not yet closed into a Sales Invoice}."""
+    """Sungas posa-0048/0061: {item: stock qty sold at the till and not yet closed, plus Sales Orders not yet delivered}."""
     if not warehouses or not item_codes:
         return {}
     rows = frappe.db.sql(
@@ -122,7 +122,11 @@ def open_till_qty(warehouses: Sequence[str], item_codes: Sequence[str]) -> Dict[
             union all
             select pk.item_code, pk.warehouse, pk.qty * ifnull(pk.conversion_factor, 1) from `tabPOS Invoice` p
               join `tabPacked Item` pk on pk.parent = p.name and pk.parenttype = 'POS Invoice'
-             where p.docstatus = 1 and p.is_return = 0 and ifnull(p.consolidated_invoice, '') = '') x
+             where p.docstatus = 1 and p.is_return = 0 and ifnull(p.consolidated_invoice, '') = ''
+            union all
+            select soi.item_code, soi.warehouse, (soi.qty - ifnull(soi.delivered_qty, 0)) * ifnull(soi.conversion_factor, 1)
+              from `tabSales Order` so join `tabSales Order Item` soi on soi.parent = so.name
+             where so.docstatus = 1 and so.status not in ('Closed', 'Completed') and soi.qty > ifnull(soi.delivered_qty, 0)) x
         where x.warehouse in %(whs)s and x.item_code in %(items)s group by x.item_code""",
         {"whs": tuple(warehouses), "items": tuple(item_codes)},
         as_dict=True,
