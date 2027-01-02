@@ -7,6 +7,11 @@ from frappe import _
 
 
 class LPGOutletPriceTier(Document):
+    def autoname(self):
+        # posa-0064: the format rule dropped a numeric min_qty, so a quantity tier collided with the base tier
+        mq = frappe.utils.flt(self.min_qty)
+        self.name = f"TIER-{self.item_code}-{self.customer_group}-{self.territory or ''}-{'%g' % mq if mq else ''}"
+
     def validate(self):
         self._validate_qty_range()
         self._validate_date_range()
